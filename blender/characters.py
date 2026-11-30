@@ -21,6 +21,7 @@ try:
     from . import pod as POD
     from . import pylori as PYLORI
     from . import wallcell as WALLCELL
+    from . import zendama as ZENDAMA
 except ImportError:  # blender -b -P で直接実行したとき
     import os
     import sys
@@ -31,6 +32,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import pod as POD
     from blender import pylori as PYLORI
     from blender import wallcell as WALLCELL
+    from blender import zendama as ZENDAMA
 
 
 def curve_tube(name, points, radius, mat, resolution=4, smooth=True, taper=False):
@@ -213,18 +215,8 @@ def build_wbc():
 
 
 def build_zendama():
-    green = C.material("ZendamaGreen", (0.45, 0.85, 0.5), 0.7)
-    body = C.add_sphere("zendama_body", 0.55, (0, 0, 0), 24, 16, green, scale=(1.0, 1.1, 0.85))
-    parts = [body]
-    parts += C.eyes("zendama", 0.48, 0.1, spacing=0.18, r=0.09, pupil=0.045)
-    parts.append(C.smile("zendama", 0.56, -0.1, 0.16, thickness=0.025))
-    for sx in (-1, 1):
-        parts.append(C.add_sphere(f"zendama_cheek{sx}", 0.06, (sx * 0.33, 0.45, -0.05), 8, 6, C.material("Cheek", (1.0, 0.6, 0.65), 0.8)))
-    leaf = C.material("Leaf", (0.3, 0.65, 0.3), 0.7)
-    parts.append(C.add_cone("zendama_leaf", 0.12, 0.0, 0.3, (0.05, 0.0, 0.62), (math.radians(20), math.radians(30), 0), 6, leaf))
-    o = C.join(parts, "zendama")
-    C.shade_smooth(o, 50)
-    return o
+    """ぜんだまきん。絵から 3D 化した 本番の 形は blender/zendama.py に ある。"""
+    return ZENDAMA.build_zendama()
 
 
 def build_wallcell():

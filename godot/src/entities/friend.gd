@@ -7,6 +7,8 @@ extends Node3D
 ## ゆかより SINK m 下に。上下に ゆれない）、下を 中心に ゆっくり いきを して、いつも ミクロごうの ほうを むく。
 ## 足もとに かげ。中に 小さい 当たり（FriendSolid）が あって、船は つきぬけずに まわりを すべる。
 ## モデルに MouthHappy（ひらいた 口）が あれば、おうえんされる まで かくす。おうえんの あとは ときどき うれしそうに はずむ。
+## うろうろ 動く なかま（move が "wander"。ぜんだまきん・白血球）は ゆかから 浮いて ゆれる：足もとに まるい かげ
+## （浮いた 高さで 小さく なる）。おうえんの ふくらみは モデルの いちばん 下を 中心に する（ゆかに めりこまない）。
 
 signal cheered(friend: Friend)
 
@@ -83,6 +85,11 @@ func _ready() -> void:
 		_face(_start_target(), 1.0)
 	else:
 		add_child(model)
+		_model_box = ModelLib._aabb(model)
+		if move_kind == "wander":
+			_shadow = HoverBody.make_shadow(_footprint() * 1.3)
+			_shadow.visible = false
+			add_child(_shadow)
 	find_happy_mouth()
 	area = TouchRelay.new()
 	area.collision_layer = 16   # trigger(5)
@@ -266,7 +273,14 @@ func _physics_process(delta: float) -> void:
 	_stick_to_floor(delta)
 	if move_kind == "flow" and level and level.has_method("path_is_end") and level.path_is_end(global_position):
 		global_position = level.path_start_position() + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
-	model.position.y = sin(_bob) * 0.15 + (0.1 if is_cheered else 0.0)
+	# ふくらみ（cheer() の scale）は 下を 中心に：ふくらんだ ぶん 上へ ずらす
+	var swell_lift := 0.0
+	if move_kind == "wander":
+		model.scale = Vector3.ONE * _swell
+		swell_lift = (_swell - 1.0) * -_model_box.position.y
+	model.position.y = sin(_bob) * 0.15 + (0.1 if is_cheered else 0.0) + swell_lift
+	if _shadow:
+		_place_wander_shadow()
 	if _vel.length() > 0.3:
 		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(_vel.normalized()), minf(1.0, 5.0 * delta))
 	if kind == "rbc":
@@ -282,6 +296,20 @@ func _stick_to_floor(_delta: float) -> void:
 	if not hit.is_empty():
 		var ty: float = hit["position"].y + 0.9 + radius * 0.3
 		global_position.y = lerpf(global_position.y, ty, 0.2)
+
+
+## うろうろ 動く なかまの かげ：真下の ゆかに 置き、体の 下が ゆかから はなれる ほど 小さく うすく（船の かげと 同じ 式）
+func _place_wander_shadow() -> void:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 2.0, global_position + Vector3.DOWN * 16.0, 1)
+	var hit := space.intersect_ray(q)
+	if hit.is_empty() or hit["normal"].y < 0.35:
+		_shadow.visible = false
+		return
+	var bottom: float = global_position.y + model.position.y + _model_box.position.y * model.scale.y
+	var h := clampf(bottom - float(hit["position"].y), 0.0, 4.0)
+	_shadow.visible = true
+	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], 1.0 - h * 0.6, 0.03)
 
 
 func _attack_step(delta: float) -> Vector3:
@@ -344,6 +372,10 @@ func cheer() -> void:
 	var t := create_tween()
 	if stand:
 		# 台（下が 中心）を ふくらませる：ゆかに めりこまない
+		t.tween_property(self, "_swell", 1.3, 0.12)
+		t.tween_property(self, "_swell", 1.0, 0.2)
+	elif move_kind == "wander":
+		# 大きさと 高さを 同じ コマで 合わせる（_physics_process。下を 中心に ふくらむ）
 		t.tween_property(self, "_swell", 1.3, 0.12)
 		t.tween_property(self, "_swell", 1.0, 0.2)
 	else:
