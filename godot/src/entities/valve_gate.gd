@@ -84,8 +84,9 @@ func _process(delta: float) -> void:
 	var target := deg_to_rad(80.0) if open else 0.0
 	var pl := _flap_l.get_parent() as Node3D
 	var pr := _flap_r.get_parent() as Node3D
-	pl.rotation.y = lerp_angle(pl.rotation.y, -target, minf(1.0, 8.0 * delta))
-	pr.rotation.y = lerp_angle(pr.rotation.y, target, minf(1.0, 8.0 * delta))
+	# べんは 血の 流れる 向き（船の 進む 向き ＝ −Z）へ ひらく。前は 逆（船の 来る がわへ）に ひらいて いた
+	pl.rotation.y = lerp_angle(pl.rotation.y, target, minf(1.0, 8.0 * delta))
+	pr.rotation.y = lerp_angle(pr.rotation.y, -target, minf(1.0, 8.0 * delta))
 
 
 func _apply(o: bool, silent := false) -> void:
