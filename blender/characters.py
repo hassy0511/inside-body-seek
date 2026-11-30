@@ -20,6 +20,7 @@ try:
     from . import mushiba as MUSHIBA
     from . import pod as POD
     from . import pylori as PYLORI
+    from . import villus as VILLUS
     from . import wallcell as WALLCELL
     from . import zendama as ZENDAMA
 except ImportError:  # blender -b -P で直接実行したとき
@@ -31,6 +32,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import mushiba as MUSHIBA
     from blender import pod as POD
     from blender import pylori as PYLORI
+    from blender import villus as VILLUS
     from blender import wallcell as WALLCELL
     from blender import zendama as ZENDAMA
 
@@ -225,25 +227,8 @@ def build_wallcell():
 
 
 def build_villus():
-    green = C.material("VillusGreen", (0.55, 0.85, 0.55), 0.8)
-    light = C.material("VillusLight", (0.75, 0.95, 0.7), 0.8)
-    parts = []
-    random.seed(7)
-    for i in range(9):
-        a = i * 0.7
-        r = 0.0 if i == 0 else 0.55 + (i % 3) * 0.2
-        h = 2.2 if i == 0 else 1.2 + random.random() * 0.8
-        x, y = math.cos(a) * r, math.sin(a) * r
-        stalk = C.add_cylinder(f"villus_stalk{i}", 0.28, h, (x, y, h / 2), (0, 0, 0), 12, green)
-        tip = C.add_sphere(f"villus_tip{i}", 0.3, (x, y, h), 14, 10, light)
-        parts += [stalk, tip]
-    base = C.add_sphere("villus_base", 1.2, (0, 0, 0), 20, 10, green, scale=(1.0, 1.0, 0.25))
-    parts.append(base)
-    parts += C.eyes("villus", 0.3, 2.25, spacing=0.14, r=0.08, pupil=0.04)
-    parts.append(C.smile("villus", 0.3, 2.1, 0.1, thickness=0.02))
-    o = C.join(parts, "villus")
-    C.shade_smooth(o, 50)
-    return o
+    """じゅうもう（しょうちょうの とどけ先）。絵から 3D 化した 本番の 形は blender/villus.py に ある。"""
+    return VILLUS.build_villus()
 
 
 # ------------------------------------------------------------------ アイテム
