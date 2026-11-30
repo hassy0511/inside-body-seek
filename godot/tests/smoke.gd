@@ -68,6 +68,8 @@ var _found_now: Array[String] = []   # いまの 場面で みつけた カー�
 var _cards_pending := false          # 場面が おわった：つぎは「みつけた ものしりカード」の 画面の はず
 var _cards_want: Array[String] = []  # その 画面に ならぶ はずの カード
 var _cards_screens := 0
+var _blink_seen := {}                # クリアの あと 船が 消えた 場面（1 回だけ 書く）
+var _celebrations := {}              # "ep01 scene 0" -> クリアからの コマ（見たら -1。場面ごとに 1 回）
 var _card_stop_seen := {}            # 同じ 場面の ゲームが 止まった しらせを 1 回だけ 書く
 var _chips_checked := {}             # 重なりを 見た しらせ（Control の id）
 var _chips_seen := 0
@@ -1055,6 +1057,17 @@ func _run_episode(id: String) -> void:
 				if lvl.is_pass():
 					_check_pass_level(lvl, "%s scene %d" % [id, Game.scene_index])
 			_watch_cards(lvl, "%s scene %d" % [id, Game.scene_index])
+			var ck := "%s scene %d" % [id, Game.scene_index]
+			# クリアの あとの 船は ちかちか せず 見えた まま（前は invulnerable で 0.1 秒ごとに 消えて いた）
+			if lvl.finished and lvl.player != null and not lvl.player.model.visible and not _blink_seen.has(ck):
+				_blink_seen[ck] = true
+				_fail("%s: クリアの あと 船が ちかちか 消える" % ck)
+			# クリアの おいわい：札は 1 コマ あとに 出るので、クリアから 3 コマ めで 見る
+			if lvl.finished and _celebrations.get(ck, 0) >= 0:
+				_celebrations[ck] = _celebrations.get(ck, 0) + 1
+				if _celebrations[ck] >= 3:
+					_celebrations[ck] = -1
+					_check_celebration(lvl, ck)
 			if lvl.started and not lvl.finished:
 				Autopilot.drive(lvl, get_tree())
 				if lvl.is_pass():
@@ -1120,6 +1133,14 @@ func _run_episode(id: String) -> void:
 			var pick: int = scr.quiz_answer if quiz_right else (scr.quiz_answer + 1) % scr.quiz_buttons.size()
 			scr.quiz_buttons[pick].pressed.emit()
 			continue
+		if scr is KarteScreen and scr.step == 3:
+			# ほしの 段：はずれの ときだけ「こたえ： 〜」（正しい えらび）が 出る
+			var ans: Label = scr.find_child("Answer", true, false)
+			var want_ans: String = "こたえ： %s" % ep["quiz"]["choices"][int(ep["quiz"]["answer"])]
+			if quiz_right and ans != null:
+				_fail("%s: せいかい なのに こたえが 出て いる" % id)
+			elif not quiz_right and (ans == null or String(ans.text).replace(T.WJ, "") != want_ans):
+				_fail("%s: はずれの あとに 正しい えらびが 出ない（%s）" % [id, String(ans.text) if ans != null else "なし"])
 		fo.pressed.emit()
 	var expect := _expected_phases(ep)
 	for m in ["enter", "exit"]:
@@ -1323,6 +1344,65 @@ func _check_no_dup(scr: Control, ep: Dictionary, where: String) -> void:
 				_fail("%s: %s の ひとことが ほかの 画面にも 出て いる：%s" % [where, m, t])
 
 
+## 場面の クリアの しゅんかん：ふつうの 場面は「やったね！」の 札と ほし（HUD の 部品。ポップアップで ない）、とおりみちは 何も 足さない。
+## 札と ほしは ハート・題・ピコの ふきだし（クリアの ひとこと）・ポーズ・タッチの ボタン・カードの しらせ・船に 重ならない。
+## 話の さいごの 場面だけ 題の 顔が げんきな 顔
+func _check_celebration(lvl, where: String) -> void:
+	var hud = Game.hud
+	if hud == null or not is_instance_valid(hud):
+		return
+	var banner: Control = hud.clear_banner()
+	if hud.party_waiting():
+		_fail("%s: クリアから 3 コマ たっても おいわいが 出ない" % where)
+	if lvl.is_pass():
+		if banner != null:
+			_fail("%s: とおりみちで「やったね！」の 札が 出た" % where)
+		return
+	if banner == null:
+		_fail("%s: クリアの「やったね！」の 札が ない" % where)
+		return
+	var want := "happy" if lvl.is_last_scene() else "sick"
+	if hud.title_mood != want:
+		_fail("%s: クリアの ときの 題の 顔が %s（%s の はず）" % [where, hud.title_mood, want])
+	var rects: Dictionary = hud.hud_rects()
+	var party: Dictionary = {}
+	var others: Dictionary = {}
+	for k in rects:
+		if k == "clear" or String(k).begins_with("sparkle"):
+			party[k] = rects[k]
+		elif k != "missions":   # ミッションの わくは おいわいで うすく 消える
+			others[k] = rects[k]
+	var chip: Control = hud.card_chip()
+	if chip != null:
+		others["chip"] = chip.get_global_rect()
+	# 船：船の まわり 1.4 m の はこを 画面に うつした 四角
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and lvl.player != null:
+		var c: Vector3 = lvl.player.global_position + Vector3.UP * 0.3
+		var sr := Rect2()
+		var first := true
+		for i in 8:
+			var q := c + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.5, 0.7 if i & 4 else -0.7)
+			if cam.is_position_behind(q):
+				continue
+			var pp := cam.unproject_position(q)
+			sr = Rect2(pp, Vector2.ZERO) if first else sr.expand(pp)
+			first = false
+		if not first:
+			others["ship"] = sr.grow(-10.0)
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	for k in party:
+		if not view.encloses(party[k]) and k == "clear":
+			_fail("%s: 「やったね！」の 札が 画面の 外 %s" % [where, party[k]])
+		for o in others:
+			if (party[k] as Rect2).intersects(others[o]):
+				_fail("%s: おいわいの %s %s が %s %s に 重なる" % [where, k, party[k], o, others[o]])
+	if party.size() < 5:
+		_fail("%s: おいわいの ほしが %d こ しか 出ない（ほかの 部品を よけて）" % [where, party.size() - 1])
+	_info("%s: おいわい ほし %d こ、札 %s、船 %s" % [where, party.size() - 1, party.get("clear"), others.get("ship")])
+	_check_texts(banner, where + " おいわい")
+
+
 # ---------------------------------------------------------------- ものしりカード
 ## 場面が 動いて いる あいだ：ゲームが 止まって いない（ポーズメニュー いがい）・カードの ポップアップが 無い。
 ## みつけた しらせは HUD の 部品（ハート・題・ミッション・ピコ・ポーズ・ポケット・てびき・タッチの ボタン）に 重ならない
@@ -1446,6 +1526,9 @@ func _check_cards_screen() -> void:
 			_fail("cards: ひらいた カードの ボタンに フォーカスが ない")
 		_check_texts(scr.popup, "cards popup")
 		_check_layout(scr.popup, "cards popup")
+		# うしろの「つぎへ」は カードの わくの 下に 帯で 見えない（かくれて いる）
+		if scr.button.is_visible_in_tree():
+			_fail("cards: カードを 開いて いる あいだも うしろの「つぎへ」が 見える")
 		# 矢印で 下の 画面へ 出て いかない
 		await _tap_expect("ui_down", scr.popup.button(), "ひらいた カード")
 		await _tap_expect("ui_right", scr.popup.button(), "ひらいた カード")
@@ -1456,6 +1539,8 @@ func _check_cards_screen() -> void:
 			t += get_process_delta_time()
 		if scr.popup != null or Game.screen() != scr:
 			_fail("cards: カードを とじても もどらない")
+		if not scr.button.is_visible_in_tree():
+			_fail("cards: カードを とじても「つぎへ」が 出ない")
 		if get_viewport().gui_get_focus_owner() != scr.tiles[n - 2]:
 			_fail("cards: カードを とじた あと 同じ タイルに フォーカスが もどらない（%s）" % _ctl_name(get_viewport().gui_get_focus_owner()))
 		if SaveData.card_is_new(most, k2) or not SaveData.card_is_new(most, keys2[0]):
@@ -1837,6 +1922,7 @@ func _check_zukan() -> void:
 		return
 	_check_texts(scr, "zukan")
 	_check_layout(scr, "zukan")
+	await _check_zukan_focus(scr)
 	var first := true
 	for id in EpisodeDB.ids():
 		if not SaveData.card_seen(id, "karte"):
@@ -1895,6 +1981,59 @@ func _check_zukan() -> void:
 		elif get_viewport().gui_get_focus_owner() != b2:
 			_fail("zukan: もどるで カードを とじた あと フォーカスが もどらない")
 		break
+	# ぜんぶ 見た セーブ（ボタンが いちばん 多く、スクロールが いる）でも 矢印で ぜんぶ たどれて、フォーカスが 見える
+	var keep: Dictionary = SaveData.data.duplicate(true)
+	for id in EpisodeDB.ids():
+		SaveData.mark_card(id, "karte")
+	for sid in EpisodeDB.used_places():
+		for key in StageDB.get_stage(sid)["cards"].keys() + ["summary"]:
+			SaveData.mark_card(sid, key)
+	Game.show_zukan()
+	for i in 10:
+		await get_tree().process_frame
+	_check_layout(Game.screen(), "zukan all")
+	await _check_zukan_focus(Game.screen())
+	SaveData.data = keep
+	SaveData.save()
+
+
+## ずかんの 矢印：→ を 押しつづけると 押せる ボタンを 読む じゅんに ぜんぶ 通り（さいごで とまる）、← で もどる。
+## フォーカスの ある ボタンは いつも スクロールの 見える ところに ある。ボタンの 絵は のばさない（PIC の 中に 入る）
+func _check_zukan_focus(scr) -> void:
+	var pills: Array = scr.pills
+	if pills.is_empty():
+		_fail("zukan: 押せる ボタンが ない")
+		return
+	pills[0].grab_focus()
+	await get_tree().process_frame
+	var seen := 1
+	for i in range(1, pills.size() + 1):
+		await _tap("ui_right")
+		for k in 3:
+			await get_tree().process_frame
+		var fo := get_viewport().gui_get_focus_owner()
+		var want: Button = pills[mini(i, pills.size() - 1)]
+		if fo != want:
+			_fail("zukan: → の %d かいめで「%s」に ゆかない（%s）" % [i, want.get_meta("title", ""), fo.get_meta("title", fo.name) if fo != null else "なし"])
+			break
+		seen += 1 if i < pills.size() else 0
+		var vis: Rect2 = scr.scroll.get_global_rect()
+		# フォーカスの わく（ボタンの 外 6 px）まで 見える
+		if not vis.grow(0.5).encloses(fo.get_global_rect().grow(6.0)):
+			_fail("zukan: フォーカスの「%s」が 見えない（%s。見える ところ %s）" % [fo.get_meta("title", ""), fo.get_global_rect(), vis])
+	await _tap("ui_left")
+	await get_tree().process_frame
+	if pills.size() > 1 and get_viewport().gui_get_focus_owner() != pills[pills.size() - 2]:
+		_fail("zukan: ← で 1 つ もどらない")
+	for b in pills:
+		var pic: Control = b.find_child("Pic", true, false)
+		if pic == null:
+			_fail("zukan: 「%s」に 絵が ない" % b.get_meta("title", ""))
+		elif pic.size.x > ZukanScreen.PIC.x + 0.5 or pic.size.y > ZukanScreen.PIC.y + 0.5:
+			_fail("zukan: 「%s」の 絵が のびて いる（%s）" % [b.get_meta("title", ""), pic.size])
+	_info("zukan focus: %d / %d ボタンを → で たどった" % [seen, pills.size()])
+	pills[0].grab_focus()
+	await get_tree().process_frame
 
 
 ## アクションを 1 回 押して はなす（キーボード・ゲームパッドと 同じ 道：Input → Viewport → フォーカス中の Control）

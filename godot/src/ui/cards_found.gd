@@ -9,13 +9,15 @@ signal finished
 
 const CardPopup := preload("res://src/ui/card.gd")
 const TILE := Vector2(184, 262)
+const TILE_SHORT := 212.0     # どの だいめいも 1 行の ときの タイルの 高さ（2〜3 行の だいめいが 1 つでも あれば TILE.y）
 const PIC := Vector2(132, 132)
 const TITLE_SIZE := 22       # だいめいの 字（ことばの とちゅうで 折れない ように、入らなければ TITLE_MIN まで 小さく する）
 const TITLE_MIN := 18
 const TITLE_LINES := 3
 const GAP := 12.0
 const MAX_TILES := 6          # 1 列に ならぶ 数（どの 場面でも これより 多くは みつからない。テストが 見る）
-const ROW_Y := 168.0
+const ROW_Y := 168.0          # ピコの ふきだしの 下の はし（56 ＋ 高さ）が ROW_Y − 8 まで。タイルの 列は この 下と 主ボタンの 上の あいだの まんなか
+const BUTTON_Y := 548.0
 const SAY_TEXT := "えらぶと よめるよ。あとで ずかんでも よめるよ。"
 
 var stage_id := ""
@@ -24,6 +26,7 @@ var tiles: Array[Button] = []    # テストが 押す
 var button: Button               # 主ボタン「つぎへ ▶」
 var popup: Control = null        # いま 開いて いる カード（テストが 見る）
 var _titles: Array[Label] = []
+var row_y := ROW_Y               # タイルの 列の 上の はし（box の 中。テストが 見る）
 var _bubble: PanelContainer
 
 
@@ -51,23 +54,33 @@ func _ready() -> void:
 	say.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	say.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bh.add_child(say)
-	# タイルの ならび（まんなかに よせる）
+	# タイルの ならび（よこは まんなかに よせる。たては ふきだしと 主ボタンの あいだの まんなか）。
+	# だいめいが みんな 1 行なら タイルを ひくく する（2 行の だいめいが ある 場所は わざと 折って いるので ひくく しない）
 	var n := keys.size()
 	var row_w := n * TILE.x + maxf(n - 1, 0) * GAP
 	var x0 := (1180.0 - row_w) * 0.5
+	var tile := Vector2(TILE.x, TILE.y)
+	var one_line := true
+	for key in keys:
+		var t0 := String(StageDB.card(stage_id, key).get("title", ""))
+		if title_lines(t0, title_size(t0)).size() > 1:
+			one_line = false
+	if one_line:
+		tile.y = TILE_SHORT
+	row_y = ROW_Y + floorf((BUTTON_Y - ROW_Y - tile.y) * 0.5)
 	for i in n:
 		var key: String = keys[i]
 		var card := StageDB.card(stage_id, key)
 		var b := Button.new()
 		b.name = "Tile_%s" % key
-		b.position = Vector2(x0 + i * (TILE.x + GAP), ROW_Y)
-		b.size = TILE
-		b.custom_minimum_size = TILE
+		b.position = Vector2(x0 + i * (tile.x + GAP), row_y)
+		b.size = tile
+		b.custom_minimum_size = tile
 		_style_tile(b, false)
 		var vb := VBoxContainer.new()
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vb.position = Vector2(10, 10)
-		vb.size = Vector2(TILE.x - 20, TILE.y - 20)
+		vb.size = Vector2(tile.x - 20, tile.y - 20)
 		vb.add_theme_constant_override("separation", 6)
 		b.add_child(vb)
 		var pic := CardPopup.picture(key, stage_id, PIC, false)   # タイルは 止まった 絵（ななめ前）
@@ -86,7 +99,7 @@ func _ready() -> void:
 		tiles.append(b)
 	# 右下：主ボタン（はじめから 押せる。読まなくても 進める）
 	button = T.button("つぎへ ▶", 32)
-	button.position = Vector2(810, 548)
+	button.position = Vector2(810, BUTTON_Y)
 	button.size = Vector2(370, 82)
 	T.colored_button(button, T.YELLOW, T.YELLOW_DARK)
 	button.pressed.connect(func():
@@ -221,9 +234,12 @@ func open(i: int) -> void:
 	p.setup(StageDB.card(stage_id, key), key, stage_id)
 	Game.add_overlay(p)
 	popup = p
+	# うしろの「つぎへ」は カードを 開いて いる あいだ かくす（カードの わくの 下に 帯の ように 見えて いた）
+	button.visible = false
 	SaveData.open_card(stage_id, key)
 	p.closed.connect(func():
 		popup = null
+		button.visible = true
 		_style_tile(tiles[i], true)
 		lock()
 		set_focus(tiles[i]))
@@ -256,6 +272,11 @@ func overflow() -> String:
 				return "タイル %s の だいめいの 行「%s」が じょしで はじまる" % [keys[i], ln]
 	if _bubble.get_combined_minimum_size().y > ROW_Y - 56.0 - 8.0:
 		return "ふきだしが 高い"
+	for b in tiles:
+		if b.position.y < ROW_Y or b.position.y + b.size.y > BUTTON_Y - 8.0:
+			return "タイル %s が ふきだしと 主ボタンの あいだに 入らない（y %.0f〜%.0f）" % [b.name, b.position.y, b.position.y + b.size.y]
+		if absf((b.position.y - ROW_Y) - (BUTTON_Y - b.position.y - b.size.y)) > 2.0:
+			return "タイルの 列が ふきだしと 主ボタンの まんなかに ない"
 	return ""
 
 

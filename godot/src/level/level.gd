@@ -831,7 +831,7 @@ func finish() -> void:
 	var no_damage := not damage_taken
 	player.control_enabled = false
 	player.velocity = Vector3.ZERO
-	player.invulnerable = 1.0e9
+	player.invulnerable = 1.0e9   # player.CLEAR_SAFE より 大きい：船は ちかちか せずに 見えた まま
 	player.hitbox.set_deferred("monitoring", false)
 	for e in get_tree().get_nodes_in_group("enemy"):
 		e.set_physics_process(false)
@@ -842,11 +842,24 @@ func finish() -> void:
 	say_story(cs, 3.0)
 	if stage.has("ep"):
 		Game.find_card(stage_id, "stage", true)   # 場所の カードは はじめて クリアした ときに みつかる（カルテの 場面だけ）。音は クリアの 曲に まかせる
+	# おいわい（HUD の「やったね！」と 船の まわりの ほし）。とおりみちは いままで どおり ひとことだけ。
+	# 話の さいごの 場面は 題の 顔が げんきな 顔に なり、少し 長く 見せる
+	var last := is_last_scene()
+	if not is_pass() and Game.hud != null and is_instance_valid(Game.hud):
+		Game.hud.celebrate(last)
 	var t := create_tween()
 	# なみに のった きょりを 足した ときは 長めに 見せる（読みおわる 前に つぎの 画面に ならない）
-	var hold := 3.6 if peristalsis != null and peristalsis.ride_m >= 1.0 else 1.6
+	var hold := 3.6 if peristalsis != null and peristalsis.ride_m >= 1.0 else (2.5 if last else 1.6)
 	t.tween_interval(0.2 if Game.testing else hold)
 	t.tween_callback(func(): cleared.emit(stage_id, no_damage))
+
+
+## カルテの 話の さいごの 場面か（ここを クリアすると 患者が げんきに なる）。場所モードは false
+func is_last_scene() -> bool:
+	if not stage.has("ep"):
+		return false
+	var ep := EpisodeDB.get_episode(stage["ep"])
+	return not ep.is_empty() and int(stage.get("scene", -1)) == EpisodeDB.scene_count(ep["id"]) - 1
 
 
 func respawn_position() -> Vector3:

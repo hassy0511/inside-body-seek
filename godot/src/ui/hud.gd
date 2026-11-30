@@ -192,15 +192,36 @@ func _refresh_missions() -> void:
 	if level == null:
 		return
 	for m in level.missions:
+		# 1 行 ＝ しるし（○／●）の ラベル ＋ 折りかえす 文の ラベル。2 行めは しるしの 下で なく 文の 下から はじまる。
 		# 数（0 / 6）は さいごの ことばと 同じ 行に（数だけが 下の 行に のこらない）
-		var txt: String = ("● " if m.done else "○ ") + (m.text if m.is_reach() else m.text + T.glue("  %d / %d" % [m.current, m.count]))
-		var l := T.body(txt, 24, Color(0.45, 0.7, 0.5) if m.done else T.INK, false)
-		_mission_box.add_child(l)
+		var col := Color(0.45, 0.7, 0.5) if m.done else T.INK
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 0)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var mark := T.label("●" if m.done else "○", MISSION_SIZE, col)
+		mark.name = "Mark"
+		mark.custom_minimum_size.x = _mark_width()
+		mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		row.add_child(mark)
+		var txt: String = m.text if m.is_reach() else m.text + T.glue("  %d / %d" % [m.current, m.count])
+		var l := T.body(txt, MISSION_SIZE, col, false)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		_mission_box.add_child(row)
 		_mission_labels.append(l)
+
+
+const MISSION_SIZE := 24
+## しるしの 列の 幅（前の 1 つの 文「○ 」と 同じ：しるし ＋ 空白）
+func _mark_width() -> float:
+	return ceilf(Game.font_bold.get_string_size("○ ", HORIZONTAL_ALIGNMENT_LEFT, -1, MISSION_SIZE).x)
 
 
 func _process(delta: float) -> void:
 	_msg_hold = maxf(_msg_hold - delta, 0.0)
+	if _sparkles != null and _sparkle_t <= SPARKLE_SEC:
+		_sparkle_t += delta
+		_sparkles.queue_redraw()
 	if _chip != null and is_instance_valid(_chip):
 		_chip_timer -= delta
 		if _chip_timer <= 0.0:
@@ -242,6 +263,206 @@ func say(text: String, seconds := 4.0, hold := 0.0) -> bool:
 	var t := create_tween()
 	t.tween_property(_msg_panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	return true
+
+
+## 場面の クリアの おいわい（Level.finish() が よぶ。とおりみちは よばない）：
+## 「やったね！」の 札（ふつうは 船の 上の まんなか。入らなければ 右上）と、船の 左右へ とぶ ほし。
+## ミッションの わくは ぜんぶ おわったので うすく 消す（札と 重ならない ように）。ポップアップでは ない：Level は 下で 動いた まま。
+## last（話の さいごの 場面）なら 題の 顔を 患者の げんきな 顔に かえる。札と ほしの 四角は hud_rects() に 入る
+const CLEAR_BANNER_Y := 236.0       # カードの しらせ（〜y 232）の 下
+const CLEAR_BANNER_Y_MAX := 300.0
+const CLEAR_SIZE := 42
+const CLEAR_TEXT := "やったね！"
+const SPARKLE_N := 12
+const SPARKLE_SEC := 1.4
+var _banner: PanelContainer = null
+var _sparkles: Control = null
+var _sparkle_t := 0.0
+var _sparkle_at := Vector2.ZERO
+var _sparkle_r0 := 110.0
+var _sparkle_on: Array[bool] = []
+var title_mood := "sick"   # 題の 顔（テストが 見る）
+var _party_waiting := false
+
+
+func celebrate(last: bool) -> void:
+	if _banner != null or _party_waiting:
+		return
+	# 題の 顔：さいごの 場面なら げんきに なった 顔
+	if last and level != null and level.stage.has("ep"):
+		var ep := EpisodeDB.get_episode(level.stage["ep"])
+		if not ep.is_empty():
+			for c in _title_face.get_children():
+				c.queue_free()
+			var face := T.portrait(ep["patient"], "happy", Vector2(TITLE_FACE, TITLE_FACE), EpisodeDB.speaker(ep["patient"])["color"])
+			_title_face.add_child(face)
+			title_mood = "happy"
+			_title_face.pivot_offset = Vector2(TITLE_FACE, TITLE_FACE) * 0.5
+			_title_face.scale = Vector2(1.4, 1.4)
+			create_tween().tween_property(_title_face, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	# ミッションの わく：ぜんぶ ● に なった ところを 少し 見せてから うすく 消す
+	var mt := create_tween()
+	mt.tween_interval(0.25)
+	mt.tween_property(_mission_panel, "modulate:a", 0.0, 0.25)
+	mt.tween_callback(func(): _mission_panel.visible = false)
+	_party_waiting = true
+	# 札と ほしは つぎの コマで 置く（いま 出した ピコの クリアの ひとこと の わくの 大きさが まだ きまって いない）
+	get_tree().process_frame.connect(_place_party, CONNECT_ONE_SHOT)
+
+
+## おいわいを 置く ところを きめて 出す
+func _place_party() -> void:
+	_party_waiting = false
+	if not is_inside_tree():
+		return
+	# 船と、よける HUD の 部品（ピコの ふきだし（クリアの ひとこと）・ハート・題・カードの しらせ・てびき・タッチの ボタン）
+	var ship := _ship_rect()
+	var block := hud_rects()
+	block.erase("missions")   # ミッションの わくは いま 消える
+	if ship.has_area():
+		block["ship"] = ship
+	var chip := card_chip()
+	if chip != null:
+		block["chip"] = chip.get_global_rect()
+	var view := get_viewport().get_visible_rect()
+	# 札
+	var b := PanelContainer.new()
+	b.name = "ClearBanner"
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := T.rounded(Color(T.YELLOW, 0.96), 26, 5, Color.WHITE)
+	sb.content_margin_top = 0
+	sb.content_margin_bottom = 2
+	b.add_theme_stylebox_override("panel", sb)
+	var m := MarginContainer.new()
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_theme_constant_override("margin_left", 58)
+	m.add_theme_constant_override("margin_right", 58)
+	b.add_child(m)
+	var l := T.label(CLEAR_TEXT, CLEAR_SIZE, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+	l.name = "Text"
+	m.add_child(l)
+	# 札の 左右の ほし（字で なく 形で 描く）
+	b.draw.connect(func():
+		var h := b.size.y * 0.5
+		for sx in [32.0, b.size.x - 32.0]:
+			b.draw_colored_polygon(T.star_points(Vector2(sx, h + 2.0), 19.0), Color(0, 0, 0, 0.12))
+			b.draw_colored_polygon(T.star_points(Vector2(sx, h), 19.0), Color.WHITE)
+			b.draw_colored_polygon(T.star_points(Vector2(sx, h), 13.0), T.YELLOW_DARK))
+	add_child(b)
+	b.reset_size()
+	# 置く ところ：まんなか（船の 上。CLEAR_BANNER_Y〜CLEAR_BANNER_Y_MAX）。船が 画面の 上の ほうに いて 入らない ときは、
+	# 右上（ミッションの わくの あと）
+	var w := view.size.x if view.size.x > 0.0 else 1280.0
+	var y := CLEAR_BANNER_Y_MAX
+	if ship.has_area():
+		y = clampf(ship.position.y - 8.0 - b.size.y, CLEAR_BANNER_Y, CLEAR_BANNER_Y_MAX)
+	var spots: Array[Vector2] = [Vector2((w - b.size.x) * 0.5, y), Vector2(w - 24.0 - b.size.x, 110.0)]
+	b.position = spots[0]
+	for at in spots:
+		var r := Rect2(get_global_rect().position + at, b.size)
+		var free := view.encloses(r)
+		for k in block:
+			if r.intersects(block[k]):
+				free = false
+		if free:
+			b.position = at
+			break
+	b.pivot_offset = b.size * 0.5
+	b.scale = Vector2(0.3, 0.3)
+	var bt := b.create_tween()
+	bt.tween_property(b, "scale", Vector2(1.08, 1.08), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	bt.tween_property(b, "scale", Vector2.ONE, 0.12)
+	_banner = b
+	# 船の まわりの ほし：船の 左右から よこへ とぶ。よける 部品に かかる ほしは 出さない
+	# （札の うしろは よい：札が 上に 描かれる）
+	_sparkle_at = ship.get_center() if ship.has_area() else Vector2(640, 450)
+	_sparkle_r0 = maxf(SPARKLE_R0, ship.size.x * 0.5 + 34.0)
+	_sparkle_on.clear()
+	for i in SPARKLE_N:
+		var ok := true
+		for n in 11:
+			var r := _sparkle_rect(i, n / 10.0)
+			if not view.encloses(r):
+				ok = false
+			for k in block:
+				if r.intersects(block[k]):
+					ok = false
+		_sparkle_on.append(ok)
+	_sparkles = Control.new()
+	_sparkles.name = "ClearSparkles"
+	_sparkles.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sparkles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sparkles.draw.connect(_draw_sparkles)
+	add_child(_sparkles)
+	move_child(_sparkles, 0)   # ほかの HUD の 部品の うしろ
+	_sparkle_t = 0.0
+
+
+## 船が 画面に うつる 四角（船の まわり 1.4 m の はこを うつす。カメラが 無ければ 空）
+func _ship_rect() -> Rect2:
+	var cam := get_viewport().get_camera_3d()
+	if level == null or level.player == null or cam == null:
+		return Rect2()
+	var c: Vector3 = level.player.global_position + Vector3.UP * 0.3
+	var out := Rect2()
+	var first := true
+	for i in 8:
+		var q := c + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.5, 0.7 if i & 4 else -0.7)
+		if cam.is_position_behind(q):
+			return Rect2()
+		var pp := cam.unproject_position(q)
+		out = Rect2(pp, Vector2.ZERO) if first else out.expand(pp)
+		first = false
+	return out
+
+
+## ほし i の いまの 位置と 大きさ（t ＝ 0〜1）。船の ひだり（-190°〜-140°）と みぎ（10°〜-40°）の 2 つの おうぎを、
+## よこ長の だ円（たては SPARKLE_FLAT 倍）に そって SPARKLE_FLY だけ 外へ とぶ。
+## まうえへは とばさない（札の うしろに かくれる。上の カードの しらせ（〜y 250）にも とどかない）
+const SPARKLE_R0 := 110.0   # いちばん 近い 半径（船が 大きく うつる ときは 船の 半分の 幅 ＋ 34）
+const SPARKLE_FLY := 140.0  # とぶ きょり
+const SPARKLE_FLAT := 0.6
+func _sparkle(i: int, t: float) -> Array:
+	var half := SPARKLE_N >> 1
+	var k := float(i % half) / float(half - 1)
+	var deg := lerpf(-190.0, -140.0, k) if i < half else lerpf(10.0, -40.0, k)
+	var a := deg_to_rad(deg)
+	var r := lerpf(_sparkle_r0, _sparkle_r0 + SPARKLE_FLY + (i % 3) * 16.0, 1.0 - pow(1.0 - t, 2.0))
+	var p := _sparkle_at + Vector2(cos(a), sin(a) * SPARKLE_FLAT) * r
+	var s := (17.0 + (i % 3) * 5.0) * (1.0 - 0.3 * t)
+	return [p, s]
+
+
+## ほし i が t（0〜1）の ときに いる 四角（白い ふち こみ）
+func _sparkle_rect(i: int, t: float) -> Rect2:
+	var ps := _sparkle(i, t)
+	var h: float = ps[1] + 3.0
+	return Rect2(ps[0] - Vector2(h, h), Vector2(h, h) * 2.0)
+
+
+const SPARKLE_COLORS := [Color(1.0, 0.86, 0.35), Color(1.0, 0.72, 0.8), Color(0.62, 0.86, 1.0), Color(0.6, 0.9, 0.75)]
+func _draw_sparkles() -> void:
+	var t := clampf(_sparkle_t / SPARKLE_SEC, 0.0, 1.0)
+	if t >= 1.0:
+		return
+	var alpha := 1.0 if t < 0.6 else 1.0 - (t - 0.6) / 0.4
+	for i in SPARKLE_N:
+		if not _sparkle_on[i]:
+			continue
+		var ps := _sparkle(i, t)
+		var col: Color = SPARKLE_COLORS[i % SPARKLE_COLORS.size()]
+		_sparkles.draw_colored_polygon(T.star_points(ps[0], ps[1] + 3.0), Color(1, 1, 1, alpha))
+		_sparkles.draw_colored_polygon(T.star_points(ps[0], ps[1]), Color(col, alpha))
+
+
+## おいわいの 札（無ければ null。テストが 見る）
+func clear_banner() -> Control:
+	return _banner
+
+
+## おいわいを 出して いる とちゅう（札を 置く 前）
+func party_waiting() -> bool:
+	return _party_waiting
 
 
 ## ものしりカードを みつけた しらせ：カードの 絵と だいめいだけ、CHIP_SECONDS 秒。つぎが 来たら 入れかえる
@@ -309,7 +530,7 @@ func ride_readout() -> Control:
 ## しらせが 重なっては いけない HUD の 部品の 画面の 上の 四角（見えている ものだけ）。テストが 使う
 func hud_rects() -> Dictionary:
 	var out := {"hearts": _heart_box.get_global_rect(), "title": _top.get_global_rect(), "pause": _pause_btn.get_global_rect()}
-	if _mission_box.get_child_count() > 0:
+	if _mission_box.get_child_count() > 0 and _mission_panel.visible:
 		out["missions"] = _mission_panel.get_global_rect()
 	if _pocket.text != "":
 		out["pocket"] = _pocket.get_global_rect()
@@ -320,6 +541,13 @@ func hud_rects() -> Dictionary:
 		# いちばん ふくらんだ ときの 大きさ（まんなかを 中心に ふくらむ）
 		var r := Rect2(ro.global_position, ro.size)
 		out["readout"] = r.grow_individual(r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5, r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5)
+	if _banner != null:
+		out["clear"] = Rect2(get_global_rect().position + _banner.position, _banner.size)   # ふくらむ 前の 大きさ（さいごの 大きさ）
+	if _sparkles != null and _sparkle_t < SPARKLE_SEC:
+		var st := clampf(_sparkle_t / SPARKLE_SEC, 0.0, 1.0)
+		for i in SPARKLE_N:
+			if _sparkle_on[i]:
+				out["sparkle%d" % i] = _sparkle_rect(i, st)   # いま いる ところ
 	var g := get_node_or_null("SteerGuide")
 	if g != null and g.visible:
 		out["guide"] = (g as Control).get_global_rect()

@@ -40,6 +40,7 @@ const TUBE_START_GUARD := 2.5   # くだの 場所：道の はじめから こ�
 ## いまの まわる はやさ（rad/s。ひだりまわりが ＋）
 var turn_rate := 0.0
 var invulnerable := 0.0
+const CLEAR_SAFE := 1.0e8      # invulnerable が これより 大きい ＝ クリアの あと（ちかちか しない）
 var shot_timer := 0.0
 var level: Node = null
 var camera: Node3D = null
@@ -183,7 +184,8 @@ func _physics_process(delta: float) -> void:
 	if invulnerable > 0.0:
 		invulnerable -= delta
 		_blink += delta
-		model.visible = fmod(_blink, 0.2) < 0.1
+		# クリアの あと（Level.finish() が とても 長く する）は ちかちか しない（おいわいの あいだ 船が 見えて いる）
+		model.visible = invulnerable > CLEAR_SAFE or fmod(_blink, 0.2) < 0.1
 	else:
 		model.visible = true
 

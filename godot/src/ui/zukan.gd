@@ -9,6 +9,13 @@ const CardPopup := preload("res://src/ui/card.gd")
 var karte_buttons: Dictionary = {}   # ep_id -> Button（テストが 見る）
 var popup: Control = null            # いま 開いている カード（テストが 見る）
 var new_marks: Dictionary = {}       # "場所id/key" -> まだ 開いて いない しるし（テストが 見る）
+var pills: Array[Button] = []        # 押せる ボタン（読む じゅん。テストが 矢印で たどる）
+var scroll: ScrollContainer
+
+## ボタンの 小さい 絵（カードの 挿絵。無ければ 場所の いろの しるし）。絵は のばさない（よこ長・たて長は 比を たもって まん中）
+const PIC := Vector2(56, 56)
+const KARTE_MARK := Color(1.0, 0.86, 0.35)
+const UNSEEN := Color(0.82, 0.79, 0.8)
 
 
 func _ready() -> void:
@@ -36,8 +43,11 @@ func _ready() -> void:
 	sc.offset_right = -32
 	sc.offset_bottom = -20
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.follow_focus = true
+	# フォーカスの ボタンへの スクロールは 自分で する（_show_focused）。follow_focus は ボタンの ふちに ぴったり
+	# あわせるので、外がわに 6 px でる フォーカスの わくが スクロールの ふちで 切れた
+	sc.follow_focus = false
 	add_child(sc)
+	scroll = sc
 	# まわりに すきま（フォーカスの わくが スクロールの ふちで 切れない ように）
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -62,10 +72,11 @@ func _ready() -> void:
 		total += 1
 		if kseen:
 			seen_total += 1
-		var kb := T.button(("カルテ %d　%s" % [ep["no"], ep["title"]]) if kseen else "？？？", 22)
+		var kb := _pill(("カルテ %d　%s" % [ep["no"], ep["title"]]) if kseen else "？？？", "cards/card_%s_karte" % id, KARTE_MARK, kseen)
 		if kseen:
 			T.colored_button(kb, T.CREAM, T.YELLOW)
 			kb.pressed.connect(func(): _open(EpisodeDB.karte_card(ep), "karte", id))
+			pills.append(kb)
 		else:
 			kb.disabled = true
 			kb.focus_mode = Control.FOCUS_NONE
@@ -77,6 +88,7 @@ func _ready() -> void:
 	# 2. 場所の 段（どれかの カルテで 行く 場所だけ）
 	for sid in EpisodeDB.used_places():
 		var s := StageDB.get_stage(sid)
+		var place_mark := _place_color(s)
 		vb.add_child(T.label("%s（%s）" % [s["name"], s["kanji"]], 28, Color(0.9, 0.35, 0.5)))
 		var flow := HFlowContainer.new()
 		flow.add_theme_constant_override("h_separation", 10)
@@ -89,10 +101,11 @@ func _ready() -> void:
 			total += 1
 			if seen:
 				seen_total += 1
-			var b := T.button(card["title"] if seen else "？？？", 22)
+			var b := _pill(card["title"] if seen else "？？？", "cards/card_%s_%s" % [sid, key], place_mark, seen)
 			if seen:
 				T.colored_button(b, T.CREAM, T.PINK)
 				b.pressed.connect(func(): _open(card, key, sid))
+				pills.append(b)
 				if SaveData.card_is_new(sid, key):
 					var dot := _new_mark()
 					b.add_child(dot)
@@ -105,10 +118,82 @@ func _ready() -> void:
 				first_btn = b
 		vb.add_child(flow)
 	head.text = "からだの ずかん　（%d / %d）" % [seen_total, total]
+	# 矢印の ←→ は 読む じゅん（カルテの 段 → 場所の 段、ひだりから みぎ）に 1 つずつ。段の はしでは つぎの 段へ。
+	# ↑↓ は ならびの 形の まま（上下の ボタン）
+	for i in pills.size():
+		var pb := pills[i]
+		pb.focus_neighbor_left = NodePath(".") if i == 0 else pb.get_path_to(pills[i - 1])
+		pb.focus_neighbor_right = NodePath(".") if i == pills.size() - 1 else pb.get_path_to(pills[i + 1])
+		pb.focus_next = pb.focus_neighbor_right
+		pb.focus_previous = pb.focus_neighbor_left
+		pb.focus_entered.connect(func(): _show_focused.call_deferred(pb))
 	if first_btn:
 		first_btn.grab_focus()
 	else:
 		back.grab_focus()
+
+
+## フォーカスの ボタンを わく（FOCUS_PAD）ごと スクロールの 見える ところへ
+const FOCUS_PAD := 8.0   # フォーカスの わくの 外がわ（T.focus_ring の 6）＋ すこし。pad の すきま（8）と 同じ
+func _show_focused(b: Control) -> void:
+	if not is_instance_valid(b) or not b.is_inside_tree():
+		return
+	var view := scroll.get_global_rect()
+	var r := b.get_global_rect().grow(FOCUS_PAD)
+	if r.position.y < view.position.y:
+		scroll.scroll_vertical -= ceili(view.position.y - r.position.y)
+	elif r.end.y > view.end.y:
+		scroll.scroll_vertical += ceili(r.end.y - view.end.y)
+
+
+## ずかんの ボタン 1 つ：左に 小さい 絵（挿絵 art が あれば それ、無ければ mark の いろの しるし。まだの カードは 灰色の しるし）、右に だいめい
+func _pill(title: String, art: String, mark: Color, seen: bool) -> Button:
+	var b := T.button("", 22)
+	var m := MarginContainer.new()
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_theme_constant_override("margin_left", 10)
+	m.add_theme_constant_override("margin_right", 20)
+	m.add_theme_constant_override("margin_top", 6)
+	m.add_theme_constant_override("margin_bottom", 6)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_theme_constant_override("separation", 10)
+	m.add_child(hb)
+	var pic: Control = T.art_rect(art, PIC) if seen else null
+	if pic == null:
+		pic = _mark(mark if seen else UNSEEN, seen)
+	pic.name = "Pic"
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(pic)
+	var l := T.label(title, 22, T.INK if seen else Color(0.5, 0.45, 0.5))
+	l.name = "Title"
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(l)
+	b.add_child(m)
+	# ボタンの 大きさは 中身（絵 ＋ だいめい）に 合わせる（テーマの 字が とどいて から も はかりなおす）
+	b.custom_minimum_size = m.get_combined_minimum_size()
+	m.minimum_size_changed.connect(func(): b.custom_minimum_size = m.get_combined_minimum_size())
+	b.set_meta("title", title)
+	return b
+
+
+## 絵の まだ 無い カードの しるし：場所の いろの まるい 四角に 白い まる（まだの カードは 灰色）
+func _mark(col: Color, seen: bool) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = PIC
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func():
+		var r := Rect2(Vector2(4, 4), PIC - Vector2(8, 8))
+		var sb := T.rounded(col.lightened(0.35) if seen else col, 14, 3, col.darkened(0.12) if seen else col.darkened(0.08))
+		c.draw_style_box(sb, r)
+		c.draw_circle(PIC * 0.5, 9.0, Color(1, 1, 1, 0.85 if seen else 0.6)))
+	return c
+
+
+## 場所の いろ（ゆかの いろ。無ければ ピンク）
+static func _place_color(s: Dictionary) -> Color:
+	var f = s.get("look", {}).get("surfaces", {}).get("floor", {}).get("color")
+	return f if f is Color else T.PINK
 
 
 ## まだ 開いて いない しるし：ボタンの 右上の ピンクの まる（字で なく 形で 描く）

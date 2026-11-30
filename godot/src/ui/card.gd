@@ -25,6 +25,9 @@ const PIC_SUN := 0.36
 const PIC_SUN_DEG := Vector3(-40, 145, 0)
 const PIC_AMBIENT := 0.73
 const PIC_AMBIENT_COLOR := Color(1, 1, 1)
+## いえきの かわりの 絵の いろ（いけの こはく色。W4-02 の 発注書と 同じ #F5981F）
+const ACID := Color("#F5981F")
+const ACID_RIM := Color("#FFC46B")
 
 var _panel: PanelContainer
 var _btn: Button
@@ -167,6 +170,19 @@ static func _model_picture(kind: String, size: Vector2, spin: bool) -> Control:
 	var model := ModelLib.instance("characters/" + model_name)
 	if model == null and ModelLib.PLACEHOLDER_COLORS.has(model_name):
 		model = ModelLib.placeholder(model_name, 0.7)
+	if model == null and kind == "acid":
+		# いえき：まだ 挿絵（card_stomach_acid.png。W4-02 B2 #43）が 無い あいだの かわり。いけと 同じ こはく色の しずく の
+		# まるに、明るい ふちと 2 つの ひかり（カードの 文「オレンジいろに して いる」と あわせる）。挿絵が とどけば そちらが 出る
+		var ra := minf(size.x, size.y) * 0.32
+		box.draw.connect(func():
+			var c := box.size * 0.5
+			box.draw_circle(c + Vector2(0, ra * 0.06), ra * 1.04, Color(0.55, 0.3, 0.05, 0.18))
+			box.draw_circle(c, ra, ACID_RIM)
+			box.draw_circle(c, ra * 0.84, ACID)
+			box.draw_circle(c + Vector2(ra * 0.1, ra * 0.12), ra * 0.62, ACID.darkened(0.08))
+			_draw_oval(box, c + Vector2(-ra * 0.36, -ra * 0.38), Vector2(ra * 0.26, ra * 0.14), -0.6, Color(1, 1, 1, 0.75))
+			_draw_oval(box, c + Vector2(-ra * 0.08, -ra * 0.56), Vector2(ra * 0.08, ra * 0.06), 0.0, Color(1, 1, 1, 0.65)))
+		return box
 	if model == null:
 		var r := minf(size.x, size.y) * 0.3
 		box.draw.connect(func():
@@ -223,6 +239,15 @@ static func _model_picture(kind: String, size: Vector2, spin: bool) -> Control:
 			tw.tween_property(pivot, "rotation:y", deg_to_rad(-SWAY_DEG), SWAY_SEC * 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			tw.tween_property(pivot, "rotation:y", deg_to_rad(STILL_DEG), SWAY_SEC * (SWAY_DEG + STILL_DEG) / (4.0 * SWAY_DEG)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN))
 	return box
+
+
+## だ円（中心 c、半径 r、回転 rot）を ぬる
+static func _draw_oval(ci: CanvasItem, c: Vector2, r: Vector2, rot: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 24:
+		var a := TAU * i / 24.0
+		pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y).rotated(rot))
+	ci.draw_colored_polygon(pts, col)
 
 
 ## 3D の 絵の 光（カード・しらせ・タイル・ずかんで 共通。どの モデルも これ 1 つ）。

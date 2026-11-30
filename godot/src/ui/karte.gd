@@ -224,6 +224,13 @@ func _show_stars() -> void:
 	var id: String = ep["id"]
 	var flags := SaveData.star_flags(id)
 	_vb.add_child(T.label("せいかい！" if _correct else "おしい！", 44, Color(0.9, 0.35, 0.5) if _correct else Color(0.4, 0.5, 0.7), HORIZONTAL_ALIGNMENT_CENTER))
+	# はずれの ときは 正しい えらびを 見せる（わけの 上。せいかいの ときは 出さない）
+	if not _correct:
+		var q: Dictionary = ep["quiz"]
+		var ans := T.body("こたえ： %s" % q["choices"][int(q["answer"])], 30, GREEN, false)
+		ans.name = "Answer"
+		ans.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_vb.add_child(ans)
 	# クイズの 答えの わけ（ピコの ひとこと）
 	var ex := HBoxContainer.new()
 	ex.add_theme_constant_override("separation", 14)

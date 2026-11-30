@@ -5,7 +5,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ## --frames=N で待つフレーム数。--play=秒 で自動操縦してから撮る。--touch で タッチそうさの 見た目。
 ## --stage= に 書ける もの（「,」で ならべると 1 回の 起動で 何枚も 撮る。その ときの --out= は フォルダ。
 ## ファイル名は「:」「+」を「_」に した もの）：
-##   title / zukan（い（胃）の カードは まだ 開いて いない しるし つき） / card / card:<場所 id>:<カードの キー>（card:mouth:mushiba。「みつけた ものしりカード」の
+##   title / zukan（い（胃）の カードは まだ 開いて いない しるし つき。+fresh はじめて、+all 1〜3 話 クリア、+bottom いちばん 下へ） / card / card:<場所 id>:<カードの キー>（card:mouth:mushiba。「みつけた ものしりカード」の
 ##                     画面から その カードを 開いた ところ） / pause / model:<キャラクター id>
 ##   chip:<場所 id>:<カードの キー>   場所だけで 遊んで いる とき（＋ --play=秒）に その カードを みつけた しらせ
 ##                     （HUD の ひだりの 小さい ふだ。ピコの はじめの ひとことも 出て いる。+touch で タッチの ボタンと いっしょに）
@@ -31,6 +31,8 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   karte:ep03[:n]    カルテ画面の 段 0（n ＝ 1 紙／2 クイズ／3 ほし）
 ##   review:ep02[:n]   クリアずみの カルテの 読みかえし（紙から。n ＝ 1 クイズ／2 ほし）
 ##   zukan_karte:ep02  ずかんで カルテを 開いた ところ
+##   clear:ep01:0      場面 0 を クリアした しゅんかん（ミッションを ぜんぶ おえた ことに して Level.finish()。つぎの 画面へは 行かない。
+##                     --frames= で 何コマ あとを 撮るか。＋ --play=秒 で 自動操縦してから。+t30 で おいわいの ほしを 30 ％ の 所で 止める）
 ##   ep03:1            3 話の 2 つめの 場面（＋ --play=秒。ep03:0 は くちの とおりみち、ep03:1 は しょくどうの とおりみち）
 ##   <場所 id>         場所だけを 既定の ミッションで（＋ --play=秒）
 ## 1 枚ごとの しるし（「+」で つなぐ。例：after:ep03:0+hit+p1、karte:ep02:3+wrong+hurt、guess:ep01+touch）：
@@ -217,16 +219,28 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 			else:
 				await _press(1)
 	elif stage == "zukan" or mode == "zukan_karte":
-		for id in ["ep01", "ep02", "ep03"] if mode == "zukan_karte" else ["ep01", "ep02"]:
+		# +fresh：はじめての セーブ（何も みつけて いない）。+all：1〜3 話を クリアして、その 場所の カードを ぜんぶ 見た。
+		# +bottom：さいごの ボタンに フォーカス（いちばん 下まで スクロール）
+		var eps: Array = [] if flags.has("fresh") else (["ep01", "ep02", "ep03"] if mode == "zukan_karte" or flags.has("all") else ["ep01", "ep02"])
+		for id in eps:
 			SaveData.record_clear(id)
 			SaveData.mark_card(id, "karte")
-		for sid in ["mouth", "esophagus", "stomach"]:
-			for key in StageDB.get_stage(sid)["cards"].keys():
-				if sid == "stomach":
+		var sids: Array = [] if flags.has("fresh") else (EpisodeDB.used_places() if flags.has("all") else ["mouth", "esophagus", "stomach"])
+		for sid in sids:
+			var ks: Array = StageDB.get_stage(sid)["cards"].keys()
+			if flags.has("all"):
+				ks.append("summary")
+			for key in ks:
+				if sid == "stomach" and not flags.has("all"):
 					SaveData.find_card(sid, key)   # い（胃）は みつけたが まだ 開いて いない（ピンクの まる）
 				else:
 					SaveData.mark_card(sid, key)
 		Game.show_zukan()
+		if flags.has("bottom"):
+			await get_tree().process_frame
+			var zp: Array = Game.screen().pills
+			if not zp.is_empty():
+				zp[zp.size() - 1].grab_focus()
 		if mode == "zukan_karte":
 			await get_tree().process_frame
 			Game.screen().karte_buttons[ep_id].pressed.emit()
@@ -275,6 +289,35 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		Game.hud._chip_timer = 1.0e9   # ソフトウェア描画は おそく、待つ あいだに 2.5 秒 すぎて 消える ので とめておく
 		if Game.level != null:
 			Game.level._card_cd = 1.0e9    # 撮る までに ほかの カードを みつけて 入れかわらない ように
+	elif mode == "clear":
+		# clear:ep01:0 ＝ 場面を クリアした しゅんかん（ミッションを ぜんぶ おえて Level.finish()）。
+		# つぎの 画面へ 行かない ように cleared の つなぎを はずして から（撮る までに 0.2 秒 すぎても のこる）
+		Game.start_episode(ep_id, "scene", num)
+		var waited := 0
+		while (Game.level == null or not Game.level.started) and waited < 600:
+			await get_tree().process_frame
+			waited += 1
+		if _play > 0.0 and Game.level:
+			var t := 0.0
+			while t < _play and Game.level and not Game.level.finished:
+				await get_tree().physics_frame
+				t += get_physics_process_delta_time()
+				Autopilot.drive(Game.level, get_tree())
+		var lv = Game.level
+		for c in lv.cleared.get_connections():
+			lv.cleared.disconnect(c["callable"])
+		for m in lv.missions:
+			m.current = m.count
+			m.done = true
+		lv.missions_changed.emit()
+		lv.finish()
+		# +t<N>：おいわいの ほしを N ％ の 所で 止める（HUD の _process を 止める。ソフトウェア描画は おそくて ほしが すぐ おわる）
+		for f in flags:
+			if f.begins_with("t") and f.substr(1).is_valid_int() and Game.hud != null:
+				await get_tree().process_frame
+				Game.hud._sparkle_t = Game.hud.SPARKLE_SEC * progress / 100.0
+				Game.hud.set_process(false)
+				Game.hud._sparkles.queue_redraw()
 	elif stage == "pause":
 		# 場面 2 の とちゅうで ポーズ（おえた 場面が あるので「つづきから できるよ」が 出る）
 		SaveData.set_resume("ep02", 1, "stomach")
