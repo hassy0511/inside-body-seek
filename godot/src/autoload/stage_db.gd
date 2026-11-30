@@ -238,8 +238,26 @@ const STAGES: Array[Dictionary] = [
 	{
 		"id": "vessel", "order": 5, "name": "けっかん", "kanji": "血管", "title": "どきどき ハイウェイ",
 		"difficulty": 2, "env": "stage_vessel", "kind": "tube", "bgm": "bgm_tube",
-		"fog": Color(0.75, 0.15, 0.2), "ambient": Color(1.0, 0.6, 0.6), "fog_density": 0.02,
+		"fog": Color("#B02436"), "ambient": Color(0.97, 1.0, 1.04), "fog_density": 0.02,
 		"flow_speed": 4.0,
+		# 見た目：納品の 雰囲気画 mood_vessel.png に 合わせた（docs/art_orders/W3_01_血管_取り込みの結果.md）。キーの 説明は src/level/stage_look.gd の 先頭。
+		# 形は blender/stage_vessel.py（ゆかの すじ 3 本・かべの 弧・流れの 帯・つぶ）。おくは 暗い 赤で 黒い 穴に しない。
+		# キャラクターの 光は しょうちょうと 同じ 作り：たいようを 弱く、まわりの 光を ほぼ 白に して、せっけっきゅうが 自分の こい 赤で
+		# 見える（ゆかと とけこまない）。面は 3 つの 積を たもつ。つぶ・帯は つやなし（あわに 見えない）。
+		"look": {
+			"background": Color("#A82034"), "fog_color": Color("#B02436"), "fog_depth": [10.0, 70.0], "fog_curve": 1.0,
+			"tonemap": "linear", "exposure": 1.0,
+			"ambient_energy": 0.62, "sun": Vector3(-40, 10, 0), "sun_energy": 0.1, "sun_color": Color("#FFD9D0"),
+			"light_gain": 0.45 / 0.1, "light_wrap": 0.7, "lamp_gain": 0.24 * 0.1 / 0.45,
+			"fill": Vector3(-12, 0, 0), "fill_energy": 0.24 * 0.1 / 0.45, "fill_color": Color("#FFD9D0"),
+			"glow": 0.5, "glow_bloom": 0.03,
+			"hemi_up": Color(0.7, 0.68, 0.68), "hemi_down": Color(1.0, 0.92, 0.94),
+			"surfaces": {
+				"floor": {"color": Color("#F87D77"), "tex_tint": Color(1.04, 1.1, 1.15)}, "wall": {"color": Color("#C44C52"), "tex_tint": Color(1.25, 1.2, 1.12)},
+				"arc": {"color": Color("#E45159")}, "grain": {"color": Color("#F79593"), "rim": 0.0}, "band": {"color": Color("#F58982")},
+				"deep": {"color": Color("#8A1A2A")},
+			},
+		},
 		"missions": [
 			{"type": "cheer", "target": "rbc", "count": 5, "text": "せっけっきゅうを おうえんしよう"},
 			{"type": "reach", "text": "しんぞうの いりぐちへ いこう"},

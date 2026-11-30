@@ -27,6 +27,7 @@ try:
     from . import stage_esophagus as SE
     from . import stage_stomach as SS
     from . import stage_intestine as SI
+    from . import stage_vessel as SV
 except ImportError:
     import os
     import sys
@@ -37,6 +38,7 @@ except ImportError:
     from blender import stage_esophagus as SE
     from blender import stage_stomach as SS
     from blender import stage_intestine as SI
+    from blender import stage_vessel as SV
 
 
 # ------------------------------------------------------------------ 道（スプライン）
@@ -246,31 +248,11 @@ def build_intestine():
 
 # ------------------------------------------------------------------ 5. けっかん
 def build_vessel():
-    wall = C.material("VesselWall", (0.75, 0.12, 0.18), 0.8)
-    ctrl = [(0, 0, 0), (0, 30, -1), (-14, 60, -3), (10, 95, -5), (-8, 130, -6), (12, 165, -8), (0, 200, -10), (0, 225, -11)]
-    pts = catmull_rom(ctrl, 8)
-    R = 4.6
-    objs = [tube("Vessel", pts, R, wall, 0.3, 3.0)]
-    objs.append(scatter_on_floor("Cholesterol", lambda i: CH.build_cholesterol(), 7, pts, R, 41, (0.2, 0.9), 0.5, 0.6, floor_obj=objs[0]))
-    # 血しょうの つぶ（かざり）
-    random.seed(5)
-    dots = []
-    plasma = C.material("Plasma", (1.0, 0.75, 0.75), 0.5, emission=(0.5, 0.2, 0.2), emission_strength=0.6)
-    for i in range(40):
-        pos, d = along(pts, random.uniform(0.02, 0.98))
-        p = pos + side_of(d, random.uniform(-0.6, 0.6) * R) + Vector((0, 0, random.uniform(-0.5, 0.6) * R))
-        dots.append(C.add_sphere(f"plasma{i}", random.uniform(0.15, 0.35), p, 8, 6, plasma))
-    objs.append(C.join(dots, "NC_Plasma"))
-    path_markers(pts, 8.0)
-    mk("MK_player", floor_point(pts, 0.01, R, 0.0, 1.2))
-    mk("MK_goal", floor_point(pts, 0.985, R, 0.0, 0.8))
-    mk("MK_checkpoint_1", floor_point(pts, 0.35, R, 0.0, 0.5))
-    mk("MK_checkpoint_2", floor_point(pts, 0.7, R, 0.0, 0.5))
-    for i, f in enumerate([0.05, 0.14, 0.24, 0.36, 0.5, 0.62, 0.74]):
-        mk(f"MK_friend_rbc_{i + 1}", floor_point(pts, f, R, 0.3 * (-1) ** i, 1.0))
-    mk("MK_pickup_heart_item_1", floor_point(pts, 0.55, R, 0.0, 1.0))
-    mk("MK_card_cholesterol", floor_point(pts, 0.2, R, 0.0, 1.0))
-    mk("MK_sign_heart", floor_point(pts, 0.96, R, 0.0, 1.0))
+    """けっかんは 式から 作る（blender/stage_vessel.py）。コレステロールの かたまりは 前と 同じ 乱数・同じ 道で
+    作りなおした ゆかの 上に 置く（話の 予定が hide_nodes で "Cholesterol" を かくす）。"""
+    objs, route = SV.build()
+    pts = catmull_rom(SV.CTRL, SV.PER)
+    objs.append(scatter_on_floor("Cholesterol", lambda i: CH.build_cholesterol(), 7, pts, SV.R, 41, (0.2, 0.9), 0.5, 0.6, floor_obj=objs[0]))
     return objs
 
 
