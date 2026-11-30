@@ -148,13 +148,13 @@ func _steam(at: Vector3) -> void:
 		var sm := SphereMesh.new()
 		sm.radius = 0.32
 		sm.height = 0.5
-		sm.radial_segments = 10
-		sm.rings = 5
+		sm.radial_segments = 20
+		sm.rings = 10
 		puff.mesh = sm
 		var m := StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.albedo_color = Color(1.0, 0.96, 0.9, 0.75)
+		m.albedo_color = Color(1.0, 0.96, 0.9, 0.6)
 		puff.material_override = m
 		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(puff)
