@@ -33,6 +33,10 @@ const STAGES: Array[Dictionary] = [
 		# とおりみち（"pass"）の ときは むしばの あなを ぬりつぶす（ほかの 人の くちに むしばが あるように 見せない）。
 		# {メッシュ名: [[中心（GLB の 中の 位置）, 半径 m], …]}。まるの 中の 頂点の 色を まわりの はの 色に する（Level._clean_spots）。
 		# GLB を 作りなおす ときは あなを べつの 部品（Cavity_*）に して、これは 消す
+		# ゴールの おくの のどの くだを ふさぐ 見えない 箱（[中心, 半分の 大きさ]。Godot の 座標。Level._build_plugs）。
+		# ゴール（MK_goal、z ≈ -76）の 3.5 m おく。ゴールの 当たり（半径 2.4 m）には かからない。
+		# GLB を 作りなおす ときに blender/stage_mouth.py で のどを ふさいだら、これは 消す
+		"plugs": [[Vector3(0.0, -4.0, -79.5), Vector3(12.0, 12.0, 0.5)]],
 		"pass_clean": {"Teeth": [[Vector3(-8.38, 0.39, 4.74), 1.5], [Vector3(8.32, 0.26, 4.58), 1.5]]},
 		"missions": [
 			{"type": "defeat", "target": "mushiba", "count": 4, "text": "むしばきんを やっつけよう"},

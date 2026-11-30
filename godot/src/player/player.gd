@@ -237,7 +237,9 @@ func _physics_process(delta: float) -> void:
 			target_vel += carry_dir * (carry_speed - along)
 	steer(target_vel, ACCEL if hit_stun <= 0.0 else 5.0, delta)
 	velocity = _tube_start_guard(velocity, true)   # はねかえり（hurt・bump）も はじめから 外へ 出さない
-	if dir.length() > 0.1 and not is_steering():
+	if _tube_heads():
+		_tube_heading(dir, delta)
+	elif dir.length() > 0.1 and not is_steering():
 		# slerp は 反対向きのとき 軸の正規化エラーを出すことがあるので、普通の補間＋正規化にする
 		var h := heading.lerp(dir, minf(1.0, 10.0 * delta))
 		heading = h.normalized() if h.length() > 0.05 else dir
@@ -398,6 +400,31 @@ func _free_step(dir: Vector3, want: float) -> float:
 	if (g["normal"] as Vector3).y < 0.3:
 		return 0.0
 	return dist
+
+
+## くだの 場所で 船の 向きを 道に そわせるか（道の ある くだ）。自動操縦でも
+func _tube_heads() -> bool:
+	return _in_tube() and level != null and level.has_method("path_direction_at") and level.path != null and level.path.is_valid()
+
+
+## くだの 場所の 船の 向き：はなは いつも 道の まえ。よこへ よける あいだだけ よける がわへ TUBE_TURN_DEG まで まがり、
+## 手を はなすと もどる。うごきは 前と 同じ（dir。カメラ基準）で、向きだけ。
+## 前は ←→ の 向きへ 船ごと まわり、はなしても そのまま：ちょんと 1 回 おすと 70〜90° よこを むいた まま くだを
+## くだり、カメラの ほうを むいて とんだ（ep02 の 見なおし）
+const TUBE_TURN_DEG := 25.0
+const TUBE_TURN_RATE := 6.0   # よける 角を 合わせる はやさ（1/s）
+var _tube_turn := 0.0         # いまの 道からの ずれ（rad。＋ ＝ ひだり）
+func _tube_heading(dir: Vector3, delta: float) -> void:
+	var fwd: Vector3 = level.path_direction_at(global_position)
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		return
+	fwd = fwd.normalized()
+	var right := Vector3(-fwd.z, 0.0, fwd.x)
+	var side := clampf(dir.dot(right), -1.0, 1.0) if dir.length() > 0.1 else 0.0
+	# 道からの ずれの 角だけを なめらかに する（道が まがっても はなは おくれずに 道に そう）
+	_tube_turn = lerpf(_tube_turn, -side * deg_to_rad(TUBE_TURN_DEG), minf(1.0, TUBE_TURN_RATE * delta))
+	heading = fwd.rotated(Vector3.UP, _tube_turn)
 
 
 ## のりものの 操作を つかうか（ひろい 場所で、自動操縦で ない とき）
@@ -591,8 +618,8 @@ func _shoot() -> void:
 		to.y = 0.0
 		if to.length() > 0.01:
 			dir = to.normalized()
-			# のりものの ときは 船の むきを かえない（たまは 船の まえの ほうへ とぶ）
-			if not steering:
+			# のりものの ときは 船の むきを かえない（たまは 船の まえの ほうへ とぶ）。くだでも かえない（はなは 道の まえ：_tube_heading）
+			if not steering and not _tube_heads():
 				heading = dir
 	var p := Projectile.new()
 	p.direction = dir

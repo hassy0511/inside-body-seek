@@ -458,6 +458,25 @@ func _spawn_all() -> void:
 		goal.position = path.end()
 		add_child(goal)
 		goal.reached.connect(_on_goal_reached)
+	_build_plugs()
+
+
+## 場所の "plugs"：[[中心, 半分の 大きさ], …]（Godot の 座標・m）。見えない 当たるだけの 箱（ゆかと かべと 同じ レイヤー 1。
+## 船の かべの はねかえり（player.gd の _wall_glide）も これを かべと 見る）。GLB の 形が まだ ふさいで いない ところを
+## 遊ぶ 時に ふさぐ（口：ゴールの おくの のどの くだ。前は ↑ だけで ゴールを とおりこして、くだの おくで 30 びょう かべだけ 見えた）
+func _build_plugs() -> void:
+	for pl in stage.get("plugs", []):
+		var body := StaticBody3D.new()
+		body.name = "StagePlug"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.position = pl[0]
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = (pl[1] as Vector3) * 2.0
+		cs.shape = box
+		body.add_child(cs)
+		add_child(body)
 
 
 func spawn_enemy_at(kind: String, pos: Vector3) -> Node:

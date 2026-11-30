@@ -30,6 +30,8 @@ const STEER_PLACES := ["mouth", "heart"]
 ## ↓ を 押しつづけても へやの 外へ 出ないかを 見る 場所（作りなおした ひろい 場所と、くだの 場所。
 ## ちの くだ・はなは はじめが ひらいて いる：player.gd の TUBE_START_GUARD が おちない ように する）
 const BACK_PLACES := ["mouth", "stomach", "intestine", "vessel", "nose"]
+## くだの 場所で ←→ を ちょんと おしても 船の はなが 道の まえに もどるかを 見る 場所（_check_tube_heading）
+const TUBE_STEER_PLACES := ["esophagus", "intestine", "vessel", "nose"]
 const MAX_UI_SECONDS := 30.0
 ## 物語の ひとことは 出てから 2 秒 上書きされない（level.gd の say_story）。その 間を フレームで 数える（少し 短めに 見る）
 const HOLD_FRAMES := 110
@@ -159,10 +161,14 @@ func _ready() -> void:
 			for id in STEER_PLACES:
 				if _only_place == "" or id == _only_place:
 					await _check_steering(id)
+			for id in TUBE_STEER_PLACES:
+				if _only_place == "" or id == _only_place:
+					await _check_tube_heading(id)
 			if _only_place == "" or _only_place == "mouth":
 				await _check_sign_fade()
 				await _check_no_floor_back()
 				await _check_lip_stay()
+				await _check_mouth_plug()
 			if _only_place == "" or _only_place == "esophagus":
 				await _check_esophagus()
 			if _only_place == "" or _only_place == "stomach":
@@ -2338,10 +2344,21 @@ func _check_esophagus() -> void:
 	var hearts0: int = p.hearts
 	var bumps0: int = peri.bumps
 	t = 0.0
+	var near_seen := 0
+	var near_faded := 1.0
 	while peri.bumps == bumps0 and t < 3.0:
 		Input.action_press("move_up")
-		await get_tree().physics_frame
-		t += get_physics_process_delta_time()
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		# 船の まえで ふちが 2 m いない の かたまりは こい まま（lump.gd の KEEP_NEAR。よけるのが ずるく ならない）
+		var to: Vector3 = lp.global_position - p.global_position
+		if to.length() - lp.radius <= 2.0 and to.dot(lvl.path_direction_at(p.global_position)) >= -lp.radius:
+			near_seen += 1
+			near_faded = minf(near_faded, lp.alpha if lp._body.visible else 0.0)
+	if near_seen == 0:
+		_fail("esophagus: まえに おいた かたまりが 船の 2 m いない に こない（この テストが 何も 見て いない）")
+	elif near_faded < 0.999:
+		_fail("esophagus: 船の まえ 2 m いない の かたまりが うすく なった（こさ %.2f）" % near_faded)
 	if peri.bumps == bumps0:
 		_fail("esophagus: まえに おいた かたまりに ぶつからない")
 	else:
@@ -2362,6 +2379,16 @@ func _check_esophagus() -> void:
 	if p.hearts < hearts0 or lvl.damage_taken:
 		_fail("esophagus: かたまりで ハートが へった")
 	Input.action_release("move_up")
+	# 船の うしろ、カメラの すぐ そばの かたまりは うすく なる（カメラの 前を ぬけて 画面を ふさがない。lump.gd の _fade）
+	var cam3: Camera3D = get_viewport().get_camera_3d()
+	pp = lvl.path.progress_at(cam3.global_position)
+	lp.prog = pp
+	lp.side = _side_on_path(lvl, cam3.global_position, pp)
+	for i in 3:
+		await get_tree().process_frame
+	_info("esophagus lump fade: カメラから %.1f m の かたまりの こさ %.2f" % [cam3.global_position.distance_to(lp.global_position), lp.alpha if lp._body.visible else 0.0])
+	if lp._body.visible and lp.alpha > 0.5:
+		_fail("esophagus: カメラの そばの かたまりが うすく ならない（%.1f m、こさ %.2f）" % [cam3.global_position.distance_to(lp.global_position), lp.alpha])
 	await _eso_lost()
 	# 4. ep02 を はじめから ↑ だけで（ものしりカード「food」も 見つかる：どの かたまりの そばでも）
 	Game.start_episode("ep02", "scene", 1)
@@ -2555,6 +2582,13 @@ func _eso_left(lvl, tag: String, a: Array, sa: float, b: Array, sb: float) -> vo
 		_fail("esophagus %s: さいごに ゴールに つかない（%.1f 秒）" % [tag, t])
 
 
+## 道の まんなかから 右へ 何 m か（peristalsis._side_of と 同じ）
+func _side_on_path(lvl, pos: Vector3, prog: float) -> float:
+	var smp: Dictionary = lvl.path.sample(prog)
+	var dd: Vector3 = smp["direction"]
+	return (pos - (smp["position"] as Vector3)).dot(Vector3(dd.x, 0.0, dd.z).normalized().cross(Vector3.UP))
+
+
 ## ↑ だけを 押して ゴールまで。{done, t, max_speed, rides, bumps, hurt, squeezed}
 func _eso_forward(lvl, limit: float, tag: String) -> Dictionary:
 	var peri = lvl.peristalsis
@@ -2658,6 +2692,54 @@ func _check_steering(id: String) -> void:
 	await get_tree().process_frame
 	if guide_first:
 		await _check_guide_touch()
+
+
+## くだの 場所：→ を 0.7 びょう、はなして 2 びょう、← を 0.7 びょう、はなして 2 びょう（steer_trace と 同じ）。
+## おして いる あいだ 船の はなは 道の 向きから 30° いない、はなして 2 びょう あとは 5° いない（player._tube_heading）。
+## よこへは うごく（2 m いじょう）。前は ちょんと おすと 70〜90° よこを むいた まま くだを くだった
+func _check_tube_heading(id: String) -> void:
+	Game.start_stage(id)
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e):
+			e.queue_free()
+	for i in 30:
+		await get_tree().physics_frame
+	var p = lvl.player
+	var where := "tube heading %s" % id
+	var lat := func() -> float:
+		var smp: Dictionary = lvl.path.sample(lvl.path.progress_at(p.global_position))
+		var dd: Vector3 = smp["direction"]
+		return (p.global_position - (smp["position"] as Vector3)).dot(Vector3(dd.x, 0.0, dd.z).normalized().cross(Vector3.UP))
+	var off := func() -> float:
+		return rad_to_deg(absf(angle_difference(HoverBody.yaw_for(lvl.path_direction_at(p.global_position)), HoverBody.yaw_for(p.heading))))
+	await _hold([], 3.0)
+	var notes: Array[String] = []
+	for side in ["move_right", "move_left"]:
+		var l0: float = lat.call()
+		var worst := 0.0
+		var t := 0.0
+		Input.action_press(side)
+		while t < 0.7 - 0.0001:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			worst = maxf(worst, off.call())
+		Input.action_release(side)
+		var moved: float = absf(lat.call() - l0)
+		await _hold([], 2.0)
+		var after: float = off.call()
+		notes.append("%s %.1f°→%.1f°（よこ %.1f m）" % ["→" if side == "move_right" else "←", worst, after, moved])
+		if worst > 30.0:
+			_fail("%s: %s を おして いる あいだ 船が 道から %.0f° まがった（30° いない の はず）" % [where, side, worst])
+		if after > 5.0:
+			_fail("%s: %s を はなして 2 びょう あとも 船が 道から %.0f° まがった まま（5° いない の はず）" % [where, side, after])
+		if moved < 2.0:
+			_fail("%s: %s で よこへ %.1f m しか うごかない（この テストが 何も 見て いない）" % [where, side, moved])
+	_info("%s: %s" % [where, "、".join(PackedStringArray(notes))])
+	Game.unload_level()
+	await get_tree().process_frame
 
 
 ## そうじゅうの てびき：出て いる・文の きまり・ピコの ふきだしにも ミクロごうにも かからない
@@ -3132,6 +3214,46 @@ func _check_lip_stay() -> void:
 	_info("%s: %d 回 ↑ だけで くちびるへ（じどうで まがった %d 回）" % [where, runs, touched])
 	if runs < 12 or touched < 6:
 		_fail("%s: しらべた 回数 %d・じどうで まがった 回数 %d（この テストが 何も 見て いない）" % [where, runs, touched])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 口で ↑ だけを 30 びょう：しまった ゴールの おくの のどの くだ（StageDB の "plugs"、Level._build_plugs）を こえず、
+## はねかえって 口の 中（ゴールより 手前）に もどって いる。前は ゴールを とおりこして くだの おくで 30 びょう かべだけ 見えた
+func _check_mouth_plug() -> void:
+	Game.start_stage("mouth")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	var where := "mouth plug"
+	var plugs: Array = lvl.stage.get("plugs", [])
+	if plugs.is_empty() or lvl.goal == null:
+		_fail("%s: 口に のどを ふさぐ 「plugs」か ゴールが ない" % where)
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	var face: float = (plugs[0][0] as Vector3).z + (plugs[0][1] as Vector3).z   # ふたの 手前の 面（z）
+	var gz: float = lvl.goal.global_position.z
+	p.invulnerable = 9999.0
+	Input.action_press("move_up")
+	var t := 0.0
+	var minz := INF
+	var near_goal := INF
+	while t < 30.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		minz = minf(minz, p.global_position.z)
+		near_goal = minf(near_goal, p.global_position.distance_to(lvl.goal.global_position))
+	Input.action_release("move_up")
+	var end: Vector3 = p.global_position
+	_info("%s: ↑ だけ 30 びょう：いちばん おく z %.1f（ふた %.1f）、ゴールに %.1f m まで、さいご z %.1f" % [where, minz, face, near_goal, end.z])
+	if near_goal > 6.0:
+		_fail("%s: ↑ だけで ゴールに ちかづかない（%.1f m。この テストが 何も 見て いない）" % [where, near_goal])
+	if minz < face or minz < gz - 4.0:
+		_fail("%s: ↑ だけで のどの ふたを こえた（z %.1f、ふた %.1f、ゴール %.1f）" % [where, minz, face, gz])
+	if end.z < gz or not p.floor_found:
+		_fail("%s: 30 びょう あとに 口の 中に いない（z %.1f、ゴール %.1f）" % [where, end.z, gz])
 	Game.unload_level()
 	await get_tree().process_frame
 

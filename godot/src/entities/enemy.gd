@@ -7,7 +7,9 @@ signal died(enemy: Enemy)
 
 const CONFIG := {
 	# roam：うろつく 広さ（m。すみかからの きょり）。むしばきんは は（歯）の すきまから あまり はなれない
-	"mushiba": {"hp": 1, "speed": 3.0, "radius": 0.7, "behavior": "wander", "touch_r": 0.9, "roam": [0.8, 2.6]},
+	# face_player：船が この m より 近いと、顔（と ドリル）を 船へ ゆっくり 向ける（うごく 向きでは なく）。0 か なしで 向けない。
+	#   前は うごく 向きだけを むき、は（歯）の かげで くらい せなかを 見せて「はいいろの 小石」に 見えた（ep01 の 見なおし）
+	"mushiba": {"hp": 1, "speed": 3.0, "radius": 0.7, "behavior": "wander", "touch_r": 0.9, "roam": [0.8, 2.6], "face_player": 12.0},
 	"pylori": {"hp": 1, "speed": 3.4, "radius": 0.7, "behavior": "orbit", "touch_r": 0.9},
 	"akudama": {"hp": 2, "speed": 2.8, "radius": 0.8, "behavior": "chase", "touch_r": 0.6},
 	"virus": {"hp": 1, "speed": 4.2, "radius": 0.6, "behavior": "jitter", "touch_r": 0.8},
@@ -32,6 +34,11 @@ var _orbit_angle := 0.0
 var _orbit_center := Vector3.INF
 var _bob := 0.0
 var _flash := 0.0
+var face_player := 0.0
+## 船へ 向く ときの いちばん はやい まわりかた（rad/s。約 170°/s）。まうしろから でも 1 びょうほどで ふりむく（くるっと まわらない）
+const FACE_TURN_MAX := 3.0
+## FACE_BLEND m の はばで、うごく 向き と 船の 向きを まぜる（face_player の 線を こえた ときに ぱっと かわらない）
+const FACE_BLEND := 3.0
 
 
 static func create(k: String) -> Enemy:
@@ -48,6 +55,7 @@ func _ready() -> void:
 	speed = c["speed"]
 	radius = c["radius"]
 	behavior = c["behavior"]
+	face_player = float(c.get("face_player", 0.0))
 	hover_height = 0.9 + radius * 0.3
 	hover_spring = 6.0
 	collision_layer = 4           # enemy(3)
@@ -141,7 +149,9 @@ func _physics_process(delta: float) -> void:
 	# 見た目
 	_bob += delta * 3.0
 	model.position.y = sin(_bob) * 0.12
-	if move.length() > 0.2:
+	if face_player > 0.0 and player != null:
+		_face(player, move, delta)
+	elif move.length() > 0.2:
 		var yaw := HoverBody.yaw_for(move.normalized())
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, minf(1.0, 6.0 * delta))
 	if behavior == "jitter":
@@ -151,6 +161,26 @@ func _physics_process(delta: float) -> void:
 		model.scale = Vector3.ONE * (1.0 + _flash * 0.6)
 	else:
 		model.scale = Vector3.ONE
+
+
+## face_player の 向き：船が face_player m より 近いと 船の ほう、遠いと うごく 向き。あいだ（FACE_BLEND m）は まぜる。
+## まわる はやさは FACE_TURN_MAX まで（船が まわりを まわっても すっと ついて くる。はやく まわらない）
+func _face(player: Node3D, move: Vector3, delta: float) -> void:
+	var cur := model.rotation.y
+	var want := cur
+	if move.length() > 0.2:
+		want = HoverBody.yaw_for(move.normalized())
+	var to := player.global_position - global_position
+	to.y = 0.0
+	var d := to.length()
+	if d > 0.05:
+		var w := 1.0 - smoothstep(face_player - FACE_BLEND, face_player, d)
+		if w > 0.0:
+			want = cur + angle_difference(cur, want)   # 近い まわりかたで
+			want = lerp_angle(want, HoverBody.yaw_for(to / d), w)
+	var diff := angle_difference(cur, want)
+	var step := clampf(diff * minf(1.0, 6.0 * delta), -FACE_TURN_MAX * delta, FACE_TURN_MAX * delta)
+	model.rotation.y = wrapf(cur + step, -PI, PI)
 
 
 const ORBIT_R := 3.5
@@ -231,36 +261,126 @@ func _die() -> void:
 	remove_from_group("enemy")
 	Sfx.play("pop", randf_range(0.9, 1.15))
 	died.emit(self)
+	# やっつけた 見た目（約 0.5 びょう。ミッションの 数と died は 上で もう すんで いる）：
+	# モデルが ぎゅっと つぶれて ぽんと ふくらみ、きえる。そこへ ふわっと けむりの 玉と わ、てきの 色の ほし
 	var t := create_tween()
-	t.set_parallel(true)
-	t.tween_property(model, "scale", Vector3.ONE * 1.5, 0.12)
-	t.chain().tween_property(model, "scale", Vector3.ONE * 0.01, 0.25).set_ease(Tween.EASE_IN)
-	t.chain().tween_callback(queue_free)
-	_spawn_sparkles()
+	t.tween_property(model, "scale", Vector3(1.45, 0.5, 1.45), 0.08).set_ease(Tween.EASE_OUT)
+	t.tween_property(model, "scale", Vector3.ONE * 1.55, 0.09).set_ease(Tween.EASE_OUT)
+	t.tween_property(model, "scale", Vector3.ONE * 0.01, 0.2).set_ease(Tween.EASE_IN)   # ぜんぶで 0.37 びょう（前と 同じ。てきが きえる 時間を かえない）
+	t.tween_callback(queue_free)
+	_spawn_defeat_fx()
 
 
-func _spawn_sparkles() -> void:
-	var p := GPUParticles3D.new()
-	p.amount = 18
-	p.one_shot = true
-	p.explosiveness = 1.0
-	p.lifetime = 0.7
-	var mat := ParticleProcessMaterial.new()
-	mat.direction = Vector3(0, 1, 0)
-	mat.spread = 180.0
-	mat.initial_velocity_min = 3.0
-	mat.initial_velocity_max = 6.0
-	mat.gravity = Vector3(0, -4, 0)
-	mat.scale_min = 0.1
-	mat.scale_max = 0.25
-	mat.color = Color(1.0, 0.95, 0.5)
-	p.process_material = mat
+## やっつけた ときの けむりと ほし（ねんどの 絵の ような 平らな 色。光を 受けない）。15 m 先からも わかる 大きさ。
+## 船の すぐ そばで やっつけた ときは わを 小さく して 船を かくさない。どの てきでも（色は ModelLib の てきの 色）
+const DEFEAT_FX_TIME := 0.5
+const DEFEAT_STARS := 9
+const DEFEAT_RING := 3.4      # わの いちばん 大きい 半径（m）
+const PUFF_COLOR := Color("#FFF6EA")   # けむりと わ：あたたかい 白（てきの 色を すこし まぜる）
+func _spawn_defeat_fx() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var base: Color = ModelLib.PLACEHOLDER_COLORS.get(kind, Color(0.9, 0.85, 1.0))
+	var tint := Color.from_hsv(base.h, maxf(base.s, 0.4), maxf(base.v, 0.82))   # ほしの 色：てきの 色あいの まま あかるく（くらい てきでも 見える）
+	var center := global_position + Vector3.UP * (0.3 + radius * 0.5)
+	var fx := Node3D.new()
+	fx.name = "DefeatFx"
+	parent.add_child(fx)
+	fx.global_position = center
+	var cam := get_viewport().get_camera_3d()
+	var to_cam := Vector3.BACK
+	if cam != null and cam.global_position.distance_to(center) > 0.1:
+		to_cam = (cam.global_position - center).normalized()
+	var ring_r := DEFEAT_RING
+	var player := _player()
+	if player != null:
+		ring_r = clampf(player.global_position.distance_to(center) - 1.2, 1.0, DEFEAT_RING)
+	# けむりの 玉（うすい てきの 色 → きえる）
+	var puff := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 1.0
-	p.draw_pass_1 = sm
-	p.material_override = ModelLib.flat_material(Color(1.0, 0.95, 0.5), Color(1.0, 0.8, 0.2))
-	get_parent().add_child(p)
-	p.global_position = global_position
-	p.emitting = true
-	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 20
+	sm.rings = 10
+	puff.mesh = sm
+	var pm := _fx_material(PUFF_COLOR.lerp(base, 0.12), 0.6)
+	puff.material_override = pm
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	puff.scale = Vector3.ONE * radius * 0.6
+	fx.add_child(puff)
+	# わ（カメラへ 向けた ドーナツが ひろがる）
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.74
+	tm.outer_radius = 1.0
+	tm.rings = 32
+	tm.ring_segments = 8
+	ring.mesh = tm
+	var rm := _fx_material(PUFF_COLOR.lerp(base, 0.2), 0.95)
+	ring.material_override = rm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fx.add_child(ring)
+	ring.global_transform.basis = Basis(Quaternion(Vector3.UP, to_cam))
+	ring.scale = Vector3.ONE * 0.4
+	var tw := fx.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(puff, "scale", Vector3.ONE * minf(radius * 2.6, ring_r * 0.7), 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(pm, "albedo_color:a", 0.0, 0.35).set_ease(Tween.EASE_IN)
+	tw.tween_property(ring, "scale", Vector3.ONE * ring_r, 0.42).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(rm, "albedo_color:a", 0.0, 0.42).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	# ほし（白い ふちの 上に てきの 色と クリーム色を かわりばんこ。いつも 画面に 向く）
+	var star_out := _star_mesh(0.62, 0.0)
+	var star_in := _star_mesh(0.46, 0.02)
+	var outline := _fx_material(Color.WHITE, 1.0, true)
+	# ゲームの らんすう（うろつき など）を つかわない：見た目を 足しても あそびの うごきが かわらない
+	var rng := RandomNumberGenerator.new()
+	for i in DEFEAT_STARS:
+		var st := Node3D.new()
+		fx.add_child(st)
+		var a := TAU * (float(i) + rng.randf_range(-0.2, 0.2)) / DEFEAT_STARS
+		var dir := Vector3(cos(a), rng.randf_range(0.5, 1.1), sin(a)).normalized()
+		var o := MeshInstance3D.new()
+		o.mesh = star_out
+		o.material_override = outline
+		st.add_child(o)
+		var c := MeshInstance3D.new()
+		c.mesh = star_in
+		c.material_override = _fx_material(tint if i % 2 == 0 else Color("#FFF1B8"), 1.0, true)
+		st.add_child(c)
+		for m in [o, c]:
+			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		st.scale = Vector3.ONE * 0.2
+		var dist := rng.randf_range(2.4, 3.4) * minf(1.0, ring_r / DEFEAT_RING + 0.2)
+		tw.tween_property(st, "position", dir * dist, DEFEAT_FX_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(st, "scale", Vector3.ONE * rng.randf_range(0.9, 1.2), 0.12).set_ease(Tween.EASE_OUT)
+		tw.tween_property(st, "scale", Vector3.ONE * 0.05, DEFEAT_FX_TIME - 0.15).set_delay(0.15).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(fx.queue_free)
+
+
+static func _fx_material(color: Color, alpha: float, billboard := false) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(color.r, color.g, color.b, alpha)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if alpha < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if billboard:
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	return m
+
+
+## 5 つの とがりの ほし（画面に 平らな 形。r ＝ とがりの 先までの 半径 m、z ＝ 画面の 手前へ ずらす 量）
+static func _star_mesh(r: float, z: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts: Array[Vector3] = []
+	for i in 10:
+		var a := PI / 2.0 + TAU * i / 10.0
+		var rr := r if i % 2 == 0 else r * 0.45
+		pts.append(Vector3(cos(a) * rr, sin(a) * rr, z))
+	for i in 10:
+		st.add_vertex(Vector3(0.0, 0.0, z))
+		st.add_vertex(pts[i])
+		st.add_vertex(pts[(i + 1) % 10])
+	return st.commit()
