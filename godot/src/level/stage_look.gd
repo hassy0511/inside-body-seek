@@ -21,6 +21,8 @@ class_name StageLook
 ##   "light_gain": 1.0、"light_wrap": 0.6   たいようの 光を 面が 受ける 強さと、かげの さかいの やわらかさ
 ##   "lamp_gain": 1.0             ミクロごうの ライトを 面が 受ける 強さ（light_gain に かける）
 ##   "fill": Vector3（度）、"fill_energy": 0.4、"fill_color": Color   面だけを てらす 2 つめの 光（かげなし。キャラクターには 当たらない）
+##     "surfaces" の 無い 場所（GLB の 材質の まま）でも "fill" は 場所の 面だけを てらす。たいようと 同じ 向き・色で
+##     "sun_energy" ＋ "fill_energy" ＝ 前の たいよう（0.75）に すると、場所の 見た目は 同じで キャラクターの 光だけ 弱く なる（しょうちょう）
 ## 動き（apply() の 中）：
 ##   "sway": {"NC_Uvula": [ゆれる 角度（度）, 1 往復の 秒]}
 ##   "bubbles": {"count": 14, "center": Vector3, "extents": Vector3, "size": [0.2, 0.6], "color": Color}
@@ -98,6 +100,11 @@ static func environment(level: Node3D, stage: Dictionary) -> void:
 static func apply(env: Node3D, stage: Dictionary) -> void:
 	var look: Dictionary = stage.get("look", {})
 	var surfaces: Dictionary = look.get("surfaces", {})
+	if surfaces.is_empty() and look.has("fill"):
+		# 面の 材質を 変えない 場所でも "fill" は 場所の 面だけを てらす。たいようを 2 つに 分けて
+		# （"sun_energy" ＝ キャラクターにも 当たる 分、"fill_energy" ＝ 場所だけの 分）、場所の 見た目を 変えずに キャラクターの 光を 弱く できる
+		for n in env.find_children("*", "MeshInstance3D", true, false):
+			(n as MeshInstance3D).layers |= STAGE_LAYER
 	if not surfaces.is_empty():
 		var made := {}
 		for n in env.find_children("*", "MeshInstance3D", true, false):

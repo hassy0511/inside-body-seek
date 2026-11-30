@@ -103,6 +103,7 @@ func _ready() -> void:
 	_check_scripts()
 	_check_data()
 	_check_spawn_rules()
+	_check_split_sun()
 	_check_journey_rules()
 	_check_route_rules()
 	await _check_sheets()
@@ -595,6 +596,28 @@ func _check_route_rules() -> void:
 
 
 ## spawn の ルール（skip／swap）の 読みかえ。番号は のこる。かえられない マーカーは そのまま
+## 面の 材質を 変えない 場所（"surfaces" の 無い "look"）で たいようを 2 つに 分けた とき（"fill"）：
+## 2 つは 同じ 向き・同じ 色で、足すと 前の たいよう（0.75、色 1.0・0.97・0.9、向き −55・30・0）に なる こと。
+## ちがうと 場所の 見た目が 変わる（色を 変えて エネルギーで 合わせても 同じに ならない：色は 明るさの 曲線を 通る）
+func _check_split_sun() -> void:
+	var n := 0
+	for id in StageDB.stage_ids():
+		var look: Dictionary = StageDB.get_stage(id).get("look", {})
+		if not look.has("fill") or not (look.get("surfaces", {}) as Dictionary).is_empty():
+			continue
+		n += 1
+		var sun := float(look.get("sun_energy", 0.75))
+		var fill := float(look.get("fill_energy", 0.4))
+		if absf(sun + fill - 0.75) > 0.001:
+			_fail("split sun %s: たいよう %.3f ＋ 場所だけの 光 %.3f が 0.75 で ない" % [id, sun, fill])
+		if look["fill"] != look.get("sun", Vector3(-55, 30, 0)):
+			_fail("split sun %s: 場所だけの 光の 向き %s が たいよう %s と ちがう" % [id, look["fill"], look.get("sun", Vector3(-55, 30, 0))])
+		var c: Color = look.get("fill_color", Color(1.0, 0.95, 0.9))
+		if not c.is_equal_approx(look.get("sun_color", Color(1.0, 0.97, 0.9))):
+			_fail("split sun %s: 場所だけの 光の 色 %s が たいようの 色と ちがう" % [id, c])
+	_info("split sun: たいようを 分けた 場所 %d こ（足して 0.75・同じ 向き・同じ 色）" % n)
+
+
 func _check_spawn_rules() -> void:
 	var rules := {
 		"skip": ["enemy_pylori_4", "card_acid", "pickup_nutrient_1", "goal"],

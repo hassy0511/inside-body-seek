@@ -142,6 +142,9 @@ const STAGES: Array[Dictionary] = [
 		"difficulty": 2, "env": "stage_intestine", "kind": "tube", "bgm": "bgm_tummy",
 		"fog": Color(0.98, 0.75, 0.7), "ambient": Color(1.0, 0.9, 0.85), "fog_density": 0.018,
 		"flow_speed": 0.8,
+		# たいようを 2 つに 分ける：キャラクターにも 当たる 分（0.035）と、場所の 面だけの 分（"fill"。同じ 向き・同じ 色で、足すと 前の 0.75）。
+		# 場所の 見た目は 前と 同じで、キャラクターの 色が 絵の 色に 近づく（球で 測って 1.32 倍 → 1.10 倍。のこりは まわりの 光と きりの 色）
+		"look": {"sun_energy": 0.035, "fill": Vector3(-55, 30, 0), "fill_energy": 0.75 - 0.035, "fill_color": Color(1.0, 0.97, 0.9)},
 		"missions": [
 			{"type": "collect", "target": "nutrient", "count": 6, "text": "えいようを あつめよう"},
 			{"type": "deliver", "target": "villus", "count": 6, "text": "えいようを じゅうもうに とどけよう"},

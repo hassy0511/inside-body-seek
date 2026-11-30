@@ -9,6 +9,9 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##     高さ z を 書くと そこから 下の ゆかを さがす（下って いく くだ など、ゆかが 高さ 0 から 遠い 場所）
 ## --play=秒 で 自動操縦してから。--hud で HUD を 出した まま。--unlock で ゴールを 開いた 色に。--frames=N（既定 30）。
 ## --still で 船を 止める（ながれ・しょくどうの なみで 動かない。ソフトウェア描画は おそいので、待つ あいだに 物理が 何秒も すすむ）。
+## --ball=#836681[,きょり m] で、色の わかった 球（半径 0.5 m。キャラクターと 同じ つやの ない 材質）を 船の 前（既定 4 m）に 置く。
+##   ゲームの カメラの 絵（start／@…）の ときだけ。球の 画面での 位置と 半径を「ball <名前> x y r」で 出す（場所の 光で キャラクターの 色が
+##   どれだけ 変わるかを 測る。tools/ball_measure.py）。
 
 var _frames := 30
 
@@ -21,7 +24,15 @@ func _ready() -> void:
 	var hud := false
 	var unlock := false
 	var still := false
+	var ball_color := Color.TRANSPARENT
+	var ball_dist := 4.0
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ball="):
+			var bs := a.substr(7).split(",")
+			ball_color = Color(bs[0])
+			if bs.size() > 1:
+				ball_dist = float(bs[1])
+			continue
 		if a.begins_with("--stage="):
 			stage = a.substr(8)
 		elif a.begins_with("--out="):
@@ -69,6 +80,18 @@ func _ready() -> void:
 			lvl.peristalsis.process_mode = Node.PROCESS_MODE_DISABLED
 	if unlock and lvl.goal:
 		lvl.goal.set_locked(false)
+	var ball: MeshInstance3D = null
+	if ball_color.a > 0.0:
+		ball = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		ball.mesh = sm
+		var bm := StandardMaterial3D.new()
+		bm.albedo_color = ball_color
+		bm.roughness = 0.85
+		ball.material_override = bm
+		lvl.add_child(ball)
 	var free_cam := Camera3D.new()
 	free_cam.near = 0.1
 	free_cam.far = 400.0
@@ -90,6 +113,12 @@ func _ready() -> void:
 				await get_tree().physics_frame
 			lvl.camera.snap_to_target()
 			lvl.camera.camera().current = true
+			if ball != null:
+				# 船の 高さで、船の 前へ。ゆかの 上 1.2 m（キャラクターの 体の まん中くらい）
+				var bp: Vector3 = lvl.player.global_position + lvl.player.heading * ball_dist
+				var bq := PhysicsRayQueryParameters3D.create(bp + Vector3.UP * 3.0, bp + Vector3.DOWN * 20.0, 1)
+				var bhit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(bq)
+				ball.global_position = (bhit["position"] if not bhit.is_empty() else bp + Vector3.DOWN * 1.1) + Vector3.UP * 1.2
 		else:
 			var fov := 68.0
 			if spec.contains("@"):
@@ -107,6 +136,11 @@ func _ready() -> void:
 		var img := get_viewport().get_texture().get_image()
 		var file := out.path_join(name + ".png")
 		img.save_png(file)
+		if ball != null and (spec == "" or spec.begins_with("@")):
+			var cam: Camera3D = lvl.camera.camera()
+			var c2 := cam.unproject_position(ball.global_position)
+			var e2 := cam.unproject_position(ball.global_position + cam.global_transform.basis.x * 0.5)
+			print("ball %s %.1f %.1f %.1f" % [name, c2.x, c2.y, c2.distance_to(e2)])
 		print("saved ", file, " ", img.get_size())
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
 	get_tree().quit(0)
