@@ -283,9 +283,13 @@ def table(rows: list, cols: list) -> str:
 
 
 def art_state(r: dict) -> str:
-    """3 章の 1 行（発注書）を 5 つの 状態に 分ける。"""
+    """3 章の 1 行（発注書）を 6 つの 状態に 分ける。"""
     if r.get("納品", "—") != "—":
-        return "確認ずみ" if r.get("確認", "").startswith("済") else "納品ずみ"
+        seen = r.get("確認", "")
+        if seen.startswith("済"):
+            return "確認ずみ"
+        # 何回かに 分けた 発注：届いた 回は 確認ずみで、のこりの 回が ある（「順 1：済…」）
+        return "とちゅう" if "済" in seen else "納品ずみ"
     sent = r.get("出した日", "")
     if sent.startswith("済"):
         return "納品待ち"
@@ -304,7 +308,7 @@ def model_state(r: dict) -> str:
     return "絵が 届いた" if "届いた" in v else "仮"
 
 
-ART_MARK = {"確認ずみ": ("済", "done"), "納品ずみ": ("届", "now"), "納品待ち": ("待", "now"), "いま 出せる": ("今", "now"), "あとで": ("後", "")}
+ART_MARK = {"確認ずみ": ("済", "done"), "とちゅう": ("途", "now"), "納品ずみ": ("届", "now"), "納品待ち": ("待", "now"), "いま 出せる": ("今", "now"), "あとで": ("後", "")}
 
 
 def progress(data: dict, tested: bool) -> str:
@@ -327,9 +331,9 @@ def progress(data: dict, tested: bool) -> str:
     count = lambda rows, key: sum(1 for _, st in rows if st == key)
     asegs = "".join('<li class="seg %s" title="%s：%s"><b>%s</b><span>%s</span></li>'
                     % (ART_MARK[st][1], e(r.get("発注書", "")), st, e(r.get("波", "")), ART_MARK[st][0]) for r, st in arts)
-    rest = "、".join("%s %d" % (k, count(arts, k)) for k in ["納品ずみ", "納品待ち", "いま 出せる", "あとで"] if count(arts, k))
+    rest = "、".join("%s %d" % (k, count(arts, k)) for k in ["とちゅう", "納品ずみ", "納品待ち", "いま 出せる", "あとで"] if count(arts, k))
     art_card = ('<div class="card prog"><h3>絵の 発注（Codex）</h3><p class="big"><b>%d</b> / %d 本が 納品・確認ずみ</p><ol class="segs">%s</ol>'
-                '<p class="note">%s。済 ＝ 確認ずみ、今 ＝ いま 出せる、後 ＝ あとで 出す。</p></div>'
+                '<p class="note">%s。済 ＝ 確認ずみ、途 ＝ 何回かに 分けた うち 届いた 回は 確認ずみ（のこりの 回が ある）、届 ＝ 届いて 確認待ち、今 ＝ いま 出せる、後 ＝ あとで 出す。</p></div>'
                 % (count(arts, "確認ずみ"), len(arts), asegs, e(rest) if rest else "のこりは ありません"))
 
     models = [(r, model_state(r)) for r in data["models"]]
@@ -562,7 +566,7 @@ button.seam:focus-visible {{ outline: 2px solid var(--fg); outline-offset: 2px; 
 
 <section id="prompts">
   <h2>Codex に出す依頼文</h2>
-  <p class="note">「コピー」を押して、そのまま Codex に貼ります。3 本は同時に出してかまいません。</p>
+  <p class="note">「コピー」を押して、そのまま Codex に貼ります。ブランチの ちがう 依頼は 同時に 出して かまいません。同じ ブランチの 依頼（UI の 2 本、カードの 3 本）は、前の push が 済んで から 次を 貼ります。</p>
   <div class="prompts">{prompts}</div>
 </section>
 
