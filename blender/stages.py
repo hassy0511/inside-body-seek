@@ -26,6 +26,7 @@ try:
     from . import stage_mouth as SM
     from . import stage_esophagus as SE
     from . import stage_stomach as SS
+    from . import stage_intestine as SI
 except ImportError:
     import os
     import sys
@@ -35,6 +36,7 @@ except ImportError:
     from blender import stage_mouth as SM
     from blender import stage_esophagus as SE
     from blender import stage_stomach as SS
+    from blender import stage_intestine as SI
 
 
 # ------------------------------------------------------------------ 道（スプライン）
@@ -238,40 +240,8 @@ def build_stomach():
 
 # ------------------------------------------------------------------ 4. しょうちょう
 def build_intestine():
-    wall = C.material("IntestineWall", (0.98, 0.7, 0.68), 0.85)
-    villi = C.material("VilliGreen", (0.6, 0.88, 0.6), 0.8)
-    ctrl = [(0, 0, 0), (0, 30, 0), (18, 55, -2), (-12, 85, -3), (16, 115, -5), (-14, 150, -6), (0, 180, -8), (0, 205, -9)]
-    pts = catmull_rom(ctrl, 8)
-    R = 5.5
-    objs = [tube("Intestine", pts, R, wall, 0.5, 3.0)]
-    # じゅうもう（かざり・当たり判定なし）：床に たくさん
-    def villus(i):
-        # ねもとが 原点（ゆかの高さ）に来るように作る
-        h = random.uniform(0.7, 1.2)
-        o = C.add_cone(f"v{i}", 0.22, 0.12, h, (0, 0, 0), (0, 0, 0), 6, villi)
-        for v in o.data.vertices:
-            v.co.z += h / 2
-        tip = C.add_sphere(f"vt{i}", 0.16, (0, 0, h), 8, 6, villi)
-        return C.join([o, tip], f"villus{i}")
-    objs.append(scatter_on_floor("NC_Villi", villus, 260, pts, R, 31, (0.02, 0.98), 0.75, -0.1, floor_obj=objs[0]))
-    # マーカー
-    path_markers(pts, 8.0)
-    mk("MK_player", floor_point(pts, 0.01, R, 0.0, 1.2))
-    mk("MK_goal", floor_point(pts, 0.985, R, 0.0, 0.8))
-    mk("MK_checkpoint_1", floor_point(pts, 0.4, R, 0.0, 0.5))
-    mk("MK_checkpoint_2", floor_point(pts, 0.75, R, 0.0, 0.5))
-    fracs = [0.12, 0.22, 0.33, 0.47, 0.6, 0.72]
-    for i, f in enumerate(fracs):
-        side = (-0.4, 0.4, 0.0, 0.35, -0.35, 0.1)[i]
-        mk(f"MK_pickup_nutrient_{i % 3}_{i + 1}", floor_point(pts, f, R, side, 1.0))
-    mk("MK_deliver_villus_1", floor_point(pts, 0.52, R, -0.45, 0.2))
-    mk("MK_deliver_villus_2", floor_point(pts, 0.93, R, 0.45, 0.2))
-    for i, f in enumerate([0.3, 0.55, 0.8]):
-        mk(f"MK_enemy_akudama_{i + 1}", floor_point(pts, f, R, 0.3 * (-1) ** i, 1.0))
-    for i, f in enumerate([0.18, 0.45, 0.66]):
-        mk(f"MK_friend_zendama_{i + 1}", floor_point(pts, f, R, -0.3 * (-1) ** i, 1.0))
-    mk("MK_pickup_heart_item_1", floor_point(pts, 0.85, R, 0.0, 1.0))
-    return objs
+    """しょうちょうは 式から 作る（blender/stage_intestine.py）。"""
+    return SI.build()
 
 
 # ------------------------------------------------------------------ 5. けっかん

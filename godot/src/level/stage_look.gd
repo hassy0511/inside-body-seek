@@ -16,6 +16,8 @@ class_name StageLook
 ## 面（apply()）：GLB の マテリアル名「Stage<役わり>」（StageFloor、StageWall …）ごとに
 ##   "surfaces": {"floor": {"color": Color, "tile": 4.0, "rim": 0.12, "shadow": false, "glow": 0.0}, ...}
 ##   画像 res://assets/textures/stages/tex_<場所の id>_<役わり>.png が あれば 自動で はる（色は 画像の 色に なる）。
+##   "near_fade": 3.5 の 面は カメラから この m より 近い 所が あみめで うすく なり、3/4 より 近くは 消える（かべぎわの かざりが 船を かくさない）。
+##     ぬくのは 画面の まん中 〜 下（船が うつる ところ）。その 外は 0.35 倍の きょりまで。あみめは 3/4 より 先の 帯だけ（stage_clay_fade.gdshader）
 ##   "shadow": true の 面は かげを 落とす。"glow" が 0 より 大きい 面は 光る 面（光・きりを 受けない）。
 ##   "hemi_up"／"hemi_down": Color   上向き／下向きの 面の まわりの 明るさ（場所 ぜんたい）
 ##   "light_gain": 1.0、"light_wrap": 0.6   たいようの 光を 面が 受ける 強さと、かげの さかいの やわらかさ
@@ -29,6 +31,7 @@ class_name StageLook
 
 const TEX_DIR := "res://assets/textures/stages/"
 const ClayShader := preload("res://assets/shaders/stage_clay.gdshader")
+const ClayFadeShader := preload("res://assets/shaders/stage_clay_fade.gdshader")
 const GlowShader := preload("res://assets/shaders/stage_glow.gdshader")
 const BubbleShader := preload("res://assets/shaders/stage_bubble.gdshader")
 ## 場所の 面だけが 入る 描画レイヤー（"fill" の 光は ここだけを てらす）
@@ -155,7 +158,9 @@ static func material(stage_id: String, role: String, s: Dictionary, look: Dictio
 		m.set_shader_parameter("tint", color)
 		m.set_shader_parameter("energy", float(s["glow"]))
 		return m
-	m.shader = ClayShader
+	var fade := float(s.get("near_fade", 0.0))
+	# カメラの 近くを ぬく 面だけ べつの シェーダー（discard が ほかの 面の 深さの 先だしを とめない）
+	m.shader = ClayFadeShader if fade > 0.0 else ClayShader
 	var tex := texture(stage_id, role)
 	if tex != null:
 		color = s.get("tex_tint", Color.WHITE)
@@ -171,6 +176,8 @@ static func material(stage_id: String, role: String, s: Dictionary, look: Dictio
 	m.set_shader_parameter("light_gain", float(look.get("light_gain", 1.0)))
 	m.set_shader_parameter("light_wrap", float(look.get("light_wrap", 0.6)))
 	m.set_shader_parameter("lamp_gain", float(look.get("lamp_gain", 1.0)))
+	if fade > 0.0:
+		m.set_shader_parameter("near_fade", fade)
 	return m
 
 

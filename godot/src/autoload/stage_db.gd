@@ -144,11 +144,28 @@ const STAGES: Array[Dictionary] = [
 	{
 		"id": "intestine", "order": 4, "name": "しょうちょう", "kanji": "小腸", "title": "じゅうもうの もり",
 		"difficulty": 2, "env": "stage_intestine", "kind": "tube", "bgm": "bgm_tummy",
-		"fog": Color(0.98, 0.75, 0.7), "ambient": Color(1.0, 0.9, 0.85), "fog_density": 0.018,
+		"fog": Color("#D25262"), "ambient": Color(0.97, 1.0, 1.04), "fog_density": 0.012,
 		"flow_speed": 0.8,
-		# たいようを 2 つに 分ける：キャラクターにも 当たる 分（0.035）と、場所の 面だけの 分（"fill"。同じ 向き・同じ 色で、足すと 前の 0.75）。
-		# 場所の 見た目は 前と 同じで、キャラクターの 色が 絵の 色に 近づく（球で 測って 1.32 倍 → 1.10 倍。のこりは まわりの 光と きりの 色）
-		"look": {"sun_energy": 0.035, "fill": Vector3(-55, 30, 0), "fill_energy": 0.75 - 0.035, "fill_color": Color(1.0, 0.97, 0.9)},
+		# 見た目：納品の 雰囲気画 mood_intestine.png に 合わせた（docs/art_orders/W3_01_小腸_取り込みの結果.md）。キーの 説明は src/level/stage_look.gd の 先頭。
+		# 形は blender/stage_intestine.py（輪の ひだ・じゅうもうの もり・ねんえきの つぶ）。おくは 赤い ままで 暗い 穴に しない（きりは かべの 色）。
+		# キャラクターの 光は 胃と 同じ 作り：たいようを 弱く（0.08）、まわりの 光（0.6）を ほぼ 白に して、キャラクターが 自分の 色で 見える
+		# （球で 測って 光の がわ 0.95〜0.98、かげ 0.89〜0.91。記録の 4.5）。面は 3 つの 積を たもつ：たいよう × light_gain ＝ 0.45、
+		# "fill" と ミクロごうの ライトは 0.24。じゅうもう・房・ひだは カメラの 近くで あみめで ぬく（"near_fade"。船が うつる 画面の まん中 〜 下だけ。
+		# はしは 0.35 倍の きょりまで）。ねんえきの つぶは ミントに 少し よせた 水色（水たまりや 氷に 見えない）。
+		"look": {
+			"background": Color("#D04F60"), "fog_color": Color("#D45466"), "fog_depth": [16.0, 120.0], "fog_curve": 1.0,
+			"tonemap": "linear", "exposure": 1.0,
+			"ambient_energy": 0.6, "sun": Vector3(-40, 10, 0), "sun_energy": 0.08, "sun_color": Color("#FFE4D9"),
+			"light_gain": 0.45 / 0.08, "light_wrap": 0.7, "lamp_gain": 0.24 * 0.08 / 0.45,
+			"fill": Vector3(-12, 0, 0), "fill_energy": 0.24 * 0.08 / 0.45, "fill_color": Color("#FFE4D9"),
+			"glow": 0.5, "glow_bloom": 0.03,
+			"hemi_up": Color(0.7, 0.68, 0.68), "hemi_down": Color(0.86, 0.78, 0.8),
+			"surfaces": {
+				"floor": {"color": Color("#FCAEB6"), "tex_tint": Color(1.0, 1.09, 1.07)}, "wall": {"color": Color("#DF7A7C"), "tex_tint": Color(1.06, 0.82, 0.9)},
+				"fold": {"color": Color("#EE7682"), "near_fade": 2.4}, "villus": {"color": Color("#BEF06E"), "near_fade": 5.0}, "vbase": {"color": Color("#92BE52"), "near_fade": 5.0},
+				"mucus": {"color": Color("#A4E2D8"), "rim": 0.4}, "deep": {"color": Color("#B23A4C")},
+			},
+		},
 		"missions": [
 			{"type": "collect", "target": "nutrient", "count": 6, "text": "えいようを あつめよう"},
 			{"type": "deliver", "target": "villus", "count": 6, "text": "えいようを じゅうもうに とどけよう"},

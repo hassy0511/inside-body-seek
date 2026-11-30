@@ -115,7 +115,9 @@ func _ready() -> void:
 			# てきは ぜんぶ その 場に とめる（追って きて 絵に 入らない ように）。相手が てきなら、あとで 少しだけ 動かして 船の ほうを 向かせる
 			for e in get_tree().get_nodes_in_group("enemy"):
 				(e as Node).set_physics_process(false)
-			who.set_physics_process(false)
+			if np[0] != "deliver":
+				# とどけ先は うごかない。はじめの 物理の 1 コマで ゆかに 立って 顔を 向ける ので、とめると うしろを 向いた まま うつる
+				who.set_physics_process(false)
 			var dir: Vector3 = who.global_position - lvl.player.global_position
 			if lvl.get("path") != null and lvl.path.is_valid():
 				dir = lvl.path.direction_at(who.global_position)

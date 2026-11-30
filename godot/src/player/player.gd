@@ -319,7 +319,7 @@ func _only_friend_contact() -> bool:
 ## うごこうとしているのに 5 秒以上 その場から動けないときは、少し後ろへ押し戻す。
 ## それでもだめなら チェックポイントへ戻す。
 func _check_stuck(delta: float, dir: Vector3) -> void:
-	if dir.length() < 0.1 or _respawning or get_slide_collision_count() == 0 or _only_friend_contact():
+	if dir.length() < 0.1 or _respawning or get_slide_collision_count() == 0 or _only_friend_contact() or _at_tube_end(dir):
 		_stuck_time = 0.0
 		_stuck_from = global_position
 		return
@@ -357,6 +357,24 @@ func _check_stuck(delta: float, dir: Vector3) -> void:
 			_face_restart()
 			Game.say("あれ？ ぬけられない。チェックポイントから やりなおそう。", 3.0)
 		_stuck_from = global_position
+
+
+## くだの 場所で 道の おわりより 先（とじた おくの ふたの 前）に いて、まえへ おして いるか。
+## そこで とまるのは はさまった ので なく 行きどまり：「はさまっちゃった」と 言って もどさない（しょうちょうの ゴールの 先）
+func _at_tube_end(dir: Vector3) -> bool:
+	if level == null or not _in_tube() or level.get("path") == null or not level.path.is_valid():
+		return false
+	var pts: PackedVector3Array = level.path.points
+	if pts.size() < 2:
+		return false
+	var d := pts[pts.size() - 1] - pts[pts.size() - 2]
+	d.y = 0.0
+	if d.length() < 0.01:
+		return false
+	d = d.normalized()
+	var past := global_position - pts[pts.size() - 1]
+	past.y = 0.0
+	return past.dot(d) > 0.5 and dir.dot(d) > 0.3
 
 
 ## くだの 場所か（カメラが 道に そう）。自動操縦でも くだなら true
@@ -790,6 +808,38 @@ func _face_restart() -> void:
 		camera.snap_to_target()
 
 
+## 矢印が とどけ先（じゅうもう）の 顔と からだに かさなる ときは、画面の よこへ ずらす（子どもが さがして いる 顔を かくさない）。
+## とどけ先の からだは 画面の 上では ほぼ たての 線（足もとの 1.2 m 上 〜 3.4 m）と はば DELIVER_FACE_R m の まるみ
+const DELIVER_FACE_R := 1.3
+func _arrow_off_deliver(cam: Camera3D, p: Vector2, vs: Vector2, m: float) -> Vector2:
+	var ah := ARROW_HALF * vs.y
+	for z in get_tree().get_nodes_in_group("deliver"):
+		var zn := z as Node3D
+		if zn == null or zn.global_position.distance_to(global_position) > 20.0:
+			continue
+		var a := zn.global_position + Vector3.UP * 1.2
+		var b := zn.global_position + Vector3.UP * 3.4
+		if cam.is_position_behind(a) or cam.is_position_behind(b):
+			continue
+		var sa := cam.unproject_position(a)
+		var sb := cam.unproject_position(b)
+		var mid := (a + b) * 0.5
+		var r := cam.unproject_position(mid + cam.global_transform.basis.x * DELIVER_FACE_R).distance_to(cam.unproject_position(mid))
+		var near := Geometry2D.get_closest_point_to_segment(p, sa, sb)
+		var need := r + ah + 8.0
+		if p.distance_to(near) >= need:
+			continue
+		# 近い ほうの よこへ。画面から はみ出す ときは はんたいの よこへ
+		var side := signf(p.x - near.x) if absf(p.x - near.x) > 1.0 else signf(vs.x * 0.5 - near.x)
+		if side == 0.0:
+			side = 1.0
+		var x := near.x + side * need
+		if x < m or x > vs.x - m:
+			x = near.x - side * need
+		p.x = clampf(x, m, vs.x - m)
+	return p
+
+
 ## カメラが うごいた あとに よばれる（follow_camera.gd）：矢印は いまの カメラに 合わせて 置く
 func camera_moved(delta: float) -> void:
 	_update_arrow(delta)
@@ -845,6 +895,7 @@ func _update_arrow(delta: float) -> void:
 			if bar.size.y > 0.0:
 				top = maxf(m, bar.end.y + ARROW_HALF * vs.y + 8.0)
 		var inside := Vector2(clampf(sp.x, m, vs.x - m), clampf(sp.y, top, vs.y - m))
+		inside = _arrow_off_deliver(cam, inside, vs, m)
 		if inside != sp:
 			at = cam.project_position(inside, depth)
 	arrow.global_transform = Transform3D(cb.scaled(sc), at)

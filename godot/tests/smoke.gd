@@ -1028,6 +1028,8 @@ func _run_episode(id: String) -> void:
 	var journeys_seen := {}
 	var hops_seen: Array[String] = []
 	var pass_t := 0.0          # いまの とおりみちの 場面の 時間
+	var scene_t := 0.0         # いまの 場面の 時間（ふつうの 場面も。場所を 作りなおした ときに 前と くらべる）
+	var scene_logged := {}
 	# クイズは 話ごとに 正解・はずれを かわるがわる えらぶ（「せいかい！」も「おしい！」も 毎回 通る。ほしの 数も 毎回 同じ）
 	var quiz_right: bool = EpisodeDB.ids().find(id) % 2 == 0
 	var quiz_before: bool = SaveData.star_flags(id)[2]
@@ -1054,6 +1056,7 @@ func _run_episode(id: String) -> void:
 						if m["node"] != null and Level.spawn_rule_matches(String(m["node"].name).substr(3), p):
 							_fail("%s: skip が きいていない: %s" % [id, m["node"].name])
 				pass_t = 0.0
+				scene_t = 0.0
 				if lvl.is_pass():
 					_check_pass_level(lvl, "%s scene %d" % [id, Game.scene_index])
 			_watch_cards(lvl, "%s scene %d" % [id, Game.scene_index])
@@ -1070,6 +1073,7 @@ func _run_episode(id: String) -> void:
 					_check_celebration(lvl, ck)
 			if lvl.started and not lvl.finished:
 				Autopilot.drive(lvl, get_tree())
+				scene_t += dt
 				if lvl.is_pass():
 					pass_t += dt
 					if lvl.damage_taken:
@@ -1077,6 +1081,9 @@ func _run_episode(id: String) -> void:
 			if lvl.finished and lvl != kinds_level:
 				kinds_level = lvl
 				_check_mission_cards(lvl, "%s scene %d (%s)" % [id, Game.scene_index, lvl.stage_id])
+			if lvl.finished and not lvl.is_pass() and not scene_logged.has(Game.scene_index):
+				scene_logged[Game.scene_index] = true
+				_info("scene time %s scene %d (%s): %.1fs (sim)" % [id, Game.scene_index, lvl.stage_id, scene_t])
 			if lvl.finished and lvl.is_pass():
 				var key := "%s scene %d (%s)" % [id, Game.scene_index, lvl.stage_id]
 				if not _pass_times.has(key):

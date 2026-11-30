@@ -262,9 +262,13 @@ func _ensure_collisions(n: Node) -> void:
 				has_body = true
 		if not has_body:
 			m.create_trimesh_collision()
+		# 名前が ShipOnly の 面（しょうちょうの もりの 手前の さく）は 見えない、船だけが 当たる 面（レイヤー 128。カメラ・ゆかさがしには 当たらない）
+		var ship_only := m.name.begins_with("ShipOnly")
+		if ship_only:
+			m.visible = false
 		for c in m.get_children():
 			if c is StaticBody3D:
-				(c as StaticBody3D).collision_layer = 1
+				(c as StaticBody3D).collision_layer = Friend.SOLID_LAYER if ship_only else 1
 				(c as StaticBody3D).collision_mask = 0
 
 
