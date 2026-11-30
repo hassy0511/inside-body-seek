@@ -200,6 +200,9 @@ func _ready() -> void:
 				await _check_card_pictures()
 			if _only_place == "" or _only_place == "vessel":
 				await _check_vessel_cells()
+			if _only_place == "" or _only_place == "lungs":
+				_check_glb_faces()
+				await _check_attack_facing()
 			if _only_place == "" or _only_place == "brain":
 				await _check_overview_back()
 			for id in BACK_PLACES:
@@ -1597,6 +1600,37 @@ func _check_celebration(lvl, where: String) -> void:
 # ---------------------------------------------------------------- ものしりカード
 ## 場面が 動いて いる あいだ：ゲームが 止まって いない（ポーズメニュー いがい）・カードの ポップアップが 無い。
 ## みつけた しらせは HUD の 部品（ハート・題・ミッション・ピコ・ポーズ・ポケット・てびき・タッチの ボタン）に 重ならない
+## なかまの 顔：FaceBefore（ふだんの 目と 口）は おうえん まで、MouthHappy（うれしい 顔）は おうえん から 見える。
+## 遊びの あいだ 毎 フレーム 見る。はっけっきゅう（はい）は 両方の ノードが あり、前と あとの 両方を 見た ことを たしかめる
+var _face_seen := {}      # "before"／"after" → 見た なかまの 数（フレーム）
+var _face_bad := ""
+
+
+func _watch_faces(lvl, where: String) -> void:
+	for f in get_tree().get_nodes_in_group("friend"):
+		if not (f is Friend) or not lvl.is_ancestor_of(f) or f.model == null:
+			continue
+		var before: Node3D = f.model.find_child("FaceBefore", true, false)
+		var happy: Node3D = f.model.find_child("MouthHappy", true, false)
+		if before == null or happy == null:
+			continue
+		var key := "after" if f.is_cheered else "before"
+		_face_seen[key] = int(_face_seen.get(key, 0)) + 1
+		if _face_bad == "" and (before.visible == f.is_cheered or happy.visible != f.is_cheered):
+			_face_bad = "%s: %s（おうえん %s）の 顔が ちがう：FaceBefore %s、MouthHappy %s" % [where, f.kind, f.is_cheered, before.visible, happy.visible]
+
+
+func _report_faces(where: String, must_see: bool) -> void:
+	if _face_bad != "":
+		_fail("friend face: " + _face_bad)
+	elif must_see and (int(_face_seen.get("before", 0)) == 0 or int(_face_seen.get("after", 0)) == 0):
+		_fail("friend face: %s で おうえんの 前と あとの 顔を 両方 見て いない（%s）" % [where, _face_seen])
+	elif not _face_seen.is_empty():
+		_info("friend face: %s ok（前 %d・あと %d フレーム×なかま）" % [where, int(_face_seen.get("before", 0)), int(_face_seen.get("after", 0))])
+	_face_seen = {}
+	_face_bad = ""
+
+
 func _watch_cards(lvl, where: String) -> void:
 	if not lvl.started or lvl.finished:
 		return
@@ -2534,6 +2568,7 @@ func _run_place(id: String) -> void:
 		t += dt
 		if is_instance_valid(lvl):
 			_watch_cards(lvl, "place " + id)
+			_watch_faces(lvl, "place " + id)
 		if is_instance_valid(lvl) and not lvl.finished:
 			Autopilot.drive(lvl, get_tree())
 		if _debug and is_instance_valid(lvl) and fmod(t, 2.0) < dt and lvl.player:
@@ -2546,6 +2581,7 @@ func _run_place(id: String) -> void:
 		_fail("place %s did not finish in %.0fs; missions: %s" % [id, MAX_SCENE_SECONDS, _mission_state(lvl) if is_instance_valid(lvl) else "?"])
 	else:
 		_info("cleared %s in %.1fs (sim) / %.1fs (real)" % [id, t, (Time.get_ticks_msec() - t0) / 1000.0])
+	_report_faces("place " + id, id == "lungs")
 	await get_tree().process_frame
 
 
@@ -4972,6 +5008,14 @@ func _check_vessel_cells() -> void:
 			if not nd.find_children("*", "CollisionObject3D", true, false).is_empty() or not nd.get_groups().is_empty():
 				_fail("%s: ながれの せっけっきゅうに 当たりか グループが ある" % where)
 				break
+			# うれしい 顔 だけ（こまった 顔・ふだんの 口が かさならない）
+			var sh := nd.find_child("MouthHappy", true, false) as Node3D
+			var st := nd.find_child("FaceTired", true, false) as Node3D
+			var sr := nd.find_child("MouthRest", true, false) as Node3D
+			if (sh != null and not sh.visible) or (st != null and st.visible) or (sr != null and sh != null and sr.visible):
+				_fail("%s: ながれの せっけっきゅうの 顔が うれしい 顔 だけで ない（MouthHappy %s・FaceTired %s・MouthRest %s）" % [
+					where, sh.visible if sh else "-", st.visible if st else "-", sr.visible if sr else "-"])
+				break
 	var keep: Array = []   # かくしては いけない もの
 	for g in ["friend", "enemy", "pickup", "goal"]:
 		for n in get_tree().get_nodes_in_group(g):
@@ -5393,6 +5437,99 @@ func _check_orbit_spacing() -> void:
 	if pairs == 0:
 		_fail("orbit spacing stomach: 同じ なかまを まわる 2 ひきが いない（たしかめられない）")
 	_info("orbit spacing stomach: まわる ピロリきん %d ひき、同じ なかまを まわる 組 %d、いちばん 近い %.2f m" % [orb.size(), pairs, closest])
+
+
+## 顔を 切りかえる GLB（FaceBefore・MouthRest・FaceTired の どれかが ある。はっけっきゅう・せっけっきゅう）を GLB を 見せる だけの
+## 道具（ModelLib。撮影・pod_views・カード）で 出すと、ふだんの 顔 だけが 見える（顔が かさならない）。MouthHappy だけの GLB は そのまま 見える
+func _check_glb_faces() -> void:
+	var multi := 0
+	for f in DirAccess.get_files_at("res://assets/models/characters/"):
+		if not f.ends_with(".glb"):
+			continue
+		var kind := f.get_basename()
+		var m := ModelLib.character(kind, 0.7)
+		var before := m.find_child("FaceBefore", true, false) as Node3D
+		var happy := m.find_child("MouthHappy", true, false) as Node3D
+		var tired := m.find_child("FaceTired", true, false) as Node3D
+		var rest := m.find_child("MouthRest", true, false) as Node3D
+		if before != null or tired != null or rest != null:
+			multi += 1
+			if (happy != null and happy.visible) or (tired != null and tired.visible) or (before != null and not before.visible) or (rest != null and not rest.visible):
+				_fail("glb faces: %s を 見せる だけで 顔が ちがう：FaceBefore %s、MouthRest %s、FaceTired %s、MouthHappy %s（ふだんの 顔 だけの はず）" % [
+					kind, before.visible if before else "-", rest.visible if rest else "-", tired.visible if tired else "-", happy.visible if happy else "-"])
+			# うれしい 顔に 切りかえると、うれしい 顔 だけ
+			Friend.show_face(m, true)
+			if (happy != null and not happy.visible) or (tired != null and tired.visible) or (before != null and before.visible) or (rest != null and happy != null and rest.visible):
+				_fail("glb faces: %s を うれしい 顔に しても 顔が かさなる" % kind)
+		elif happy != null and not happy.visible:
+			_fail("glb faces: %s の MouthHappy が かくれた（ほかの 顔の 無い GLB は そのまま 見せる）" % kind)
+		m.free()
+	if multi < 2:
+		_fail("glb faces: 顔を 切りかえる GLB が 2 こ ない（はっけっきゅう・せっけっきゅう。あったのは %d こ）" % multi)
+	else:
+		_info("glb faces: 顔を 切りかえる GLB %d こ、ふだんの 顔だけ" % multi)
+
+
+## はっけっきゅうの たいあたり：おうえんの あと てきを たたくと はねかえるが、その あいだも てきに 顔を むけた まま
+## （うしろを 見せて にげる ように 見えない）。12 m いないに てきが いる あいだ、てきから 120° より 外を むく 時間が 0.4 秒 つづかない
+func _check_attack_facing() -> void:
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var where := "attack facing lungs"
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var f: Friend = null
+	for n in get_tree().get_nodes_in_group("friend"):
+		if n is Friend and n.kind == "wbc" and lvl.is_ancestor_of(n):
+			f = n
+			break
+	if f == null:
+		_fail("%s: はっけっきゅうが いない" % where)
+		return
+	f.cheer()
+	var hits := 0
+	var prev_cd := 0.0
+	var away := 0.0
+	var worst := 0.0
+	var t := 0.0
+	while t < 40.0 and hits < 3:
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		if f._attack_cd > prev_cd + 0.5:
+			hits += 1
+		prev_cd = f._attack_cd
+		var best: Node3D = null
+		var bd := 12.0   # はねかえると だいおうの 中心から 7 m ほど はなれる
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e is Node3D and lvl.is_ancestor_of(e) and e.get("alive"):
+				var d: float = (e as Node3D).global_position.distance_to(f.global_position)
+				if d < bd:
+					bd = d
+					best = e
+		if best == null:
+			away = 0.0
+			continue
+		var to: Vector3 = best.global_position - f.global_position
+		to.y = 0.0
+		var fwd: Vector3 = f.model.global_transform.basis * Vector3(0, 0, -1)
+		fwd.y = 0.0
+		if to.length() < 0.1 or fwd.length() < 0.1:
+			continue
+		if rad_to_deg(fwd.angle_to(to)) > 120.0:
+			away += dt
+			worst = maxf(worst, away)
+		else:
+			away = 0.0
+	if hits == 0:
+		_fail("%s: %.0f 秒で 1 回も たたかない（たしかめられない）" % [where, t])
+	elif worst > 0.4:
+		_fail("%s: たたいた あと てきに うしろを 見せる（120° より 外を %.2f 秒）" % [where, worst])
+	else:
+		_info("%s: たたいた %d 回、てきから 120° より 外を むいた いちばん 長い 時間 %.2f 秒" % [where, hits, worst])
 
 
 ## ものしりカードの 3D の 絵（card.gd）：キャラクターの GLB ぜんぶ、カード・「みつけた ものしりカード」の タイル・HUD の ふだ の

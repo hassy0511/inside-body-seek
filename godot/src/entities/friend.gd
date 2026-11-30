@@ -10,7 +10,7 @@ extends Node3D
 ## うごかない なかま（move が "static"。い（胃）の かべの さいぼう）は かべの 一部：ゆかに 立ち（モデルの いちばん 下を
 ## ゆかより SINK m 下に。上下に ゆれない）、下を 中心に ゆっくり いきを して、いつも ミクロごうの ほうを むく。
 ## 足もとに かげ。中に 小さい 当たり（FriendSolid）が あって、船は つきぬけずに まわりを すべる。
-## モデルに MouthHappy（ひらいた 口）が あれば、おうえんされる まで かくす。おうえんの あとは ときどき うれしそうに はずむ。
+## モデルに MouthHappy（ひらいた 口）が あれば、おうえんされる まで かくす（FaceBefore が あれば、おうえんで かくす）。おうえんの あとは ときどき うれしそうに はずむ。
 ## うろうろ 動く なかま（move が "wander"。ぜんだまきん・白血球）は ゆかから 浮いて ゆれる：足もとに まるい かげ
 ## （浮いた 高さで 小さく なる）。おうえんの ふくらみは モデルの いちばん 下を 中心に する（ゆかに めりこまない）。
 
@@ -79,6 +79,8 @@ var _wander_target := Vector3.ZERO
 var _wander_t := 0.0
 var _bob := 0.0
 var _attack_cd := 0.0
+## たたかう あいだ 顔を むける 先（いちばん 近い てきへの 水平の 向き。てきが いなければ ゼロ）
+var attack_look := Vector3.ZERO
 var _path_t := 0.0
 var _oxygen: Node3D
 var _rbc_side := 0.0
@@ -149,23 +151,33 @@ func _ready() -> void:
 	_pick_wander()
 
 
-## ひらいた 口（MouthHappy）・こまった 顔（FaceTired）・ふだんの 口（MouthRest）を さがして、いまの ようすの 顔に する
-## （テストは 代わりの ノードを 足して よびなおす）
+## 顔の ノード（GLB に あっても なくても よい）を さがして、いまの ようすの 顔に する（テストは 代わりの ノードを 足して よびなおす）
 func find_happy_mouth() -> void:
 	happy_mouth = model.find_child("MouthHappy", true, false) as Node3D
 	tired_face = model.find_child("FaceTired", true, false) as Node3D
 	rest_mouth = model.find_child("MouthRest", true, false) as Node3D
-	show_face()
+	show_face(model, is_cheered, true)
 
 
-## おうえん まで：FaceTired（あれば）。おうえんの あと：MouthHappy（あれば）。どちらかが 出て いる あいだは MouthRest を かくす
-func show_face() -> void:
-	if happy_mouth:
-		happy_mouth.visible = is_cheered
-	if tired_face:
-		tired_face.visible = not is_cheered
-	if rest_mouth:
-		rest_mouth.visible = not ((tired_face != null and not is_cheered) or (happy_mouth != null and is_cheered))
+## 顔を 切りかえる（どの ノードも 無くて よい）：
+##   MouthHappy  おうえんの あとの 顔
+##   FaceBefore  おうえん までの 顔ぜんたい（はっけっきゅうの ふだんの 目と 口）
+##   FaceTired   おうえん までの こまった 顔（せっけっきゅう）。ゲームの なかま（in_play）だけが 出す
+##   MouthRest   ふだんの 口。FaceTired か MouthHappy が 出て いる あいだは かくす
+## GLB を 見せる だけの 道具は show_face(m, false)：ふだんの 顔（ModelLib.rest_face）。うれしい 顔を 見せる ときは show_face(m, true)
+static func show_face(m: Node, cheered: bool, in_play := false) -> void:
+	var happy := m.find_child("MouthHappy", true, false) as Node3D
+	var before := m.find_child("FaceBefore", true, false) as Node3D
+	var tired := m.find_child("FaceTired", true, false) as Node3D
+	var rest := m.find_child("MouthRest", true, false) as Node3D
+	if happy:
+		happy.visible = cheered
+	if before:
+		before.visible = not cheered
+	if tired:
+		tired.visible = in_play and not cheered
+	if rest:
+		rest.visible = not ((tired != null and tired.visible) or (happy != null and cheered))
 
 
 ## 足もとの はば（m。モデルの よこと おくゆきの 小さい ほうの 半分）
@@ -347,8 +359,11 @@ func _physics_process(delta: float) -> void:
 		_place_wander_shadow()
 	if kind == "rbc":
 		_rbc_turn(delta)
-	elif _vel.length() > 0.3:
-		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(_vel.normalized()), minf(1.0, 5.0 * delta))
+	else:
+		# たたかう あいだは てきに 顔を むけた まま（たたいた あとの はねかえりで うしろを 見せない）
+		var look := attack_look if attack_mode and attack_look.length() > 0.1 else (_vel if _vel.length() > 0.3 else Vector3.ZERO)
+		if look != Vector3.ZERO:
+			model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(look.normalized()), minf(1.0, 5.0 * delta))
 	if _oxygen:
 		bob_oxygen(_oxygen, _bob)
 		var oc := get_viewport().get_camera_3d()
@@ -465,6 +480,7 @@ func _place_wander_shadow() -> void:
 
 func _attack_step(delta: float) -> Vector3:
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
+	attack_look = Vector3.ZERO
 	var best: Node3D = null
 	var bd := 26.0
 	for e in get_tree().get_nodes_in_group("enemy"):
@@ -478,6 +494,7 @@ func _attack_step(delta: float) -> Vector3:
 		return Vector3.ZERO
 	var to := best.global_position - global_position
 	to.y = 0.0
+	attack_look = to
 	var reach: float = 1.6 + float(best.get("radius"))
 	if to.length() < reach:
 		if _attack_cd <= 0.0:
@@ -501,7 +518,7 @@ func cheer() -> void:
 		_hearts()
 		return
 	is_cheered = true
-	show_face()
+	show_face(model, true, true)
 	Sfx.play("cheer")
 	_hearts()
 	if kind == "wbc":
@@ -544,6 +561,8 @@ func _hearts() -> void:
 	sm.height = 1.0
 	p.draw_pass_1 = sm
 	p.material_override = ModelLib.flat_material(Color(1.0, 0.4, 0.6), Color(1.0, 0.3, 0.5))
+	# ながれる なかまの つぶは なかまと いっしょに 動かす（その 場に のこすと、すすむ 船の カメラの すぐ 前を とおって 大きな 丸に なる）
+	p.local_coords = move_kind == "flow"
 	add_child(p)
 	p.position = Vector3(0, radius + 0.5, 0)
 	p.emitting = true

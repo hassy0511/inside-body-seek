@@ -13,7 +13,8 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ## --light=dark で 暗い ステージを まねた 光、--light=flat で 光なし（色と 焼いた 影だけ）、
 ## --light=shadow で ゲームの 光に 太陽の 影を 足した もの（ステージが 影を 使う ように なった ときの 見え方）に する。
 ## --size=2.6 で 正投影の 写す 幅（m。既定 1.72）を 変える（大きい キャラクター 用）。
-## --hide=Window のように 書くと、その 名前の 部品を かくして 撮る（中を 見る とき）。--no-omni で 船の 明かり（player.gd の OmniLight）を 消す。
+## --hide=Window のように 書くと、その 名前の 部品を かくして 撮る（中を 見る とき）。
+## 顔が 2 つ ある GLB（FaceBefore と MouthHappy）は ふだんの 顔で 撮る。--face=happy で おうえんの あとの 顔（Friend.show_face）。--no-omni で 船の 明かり（player.gd の OmniLight）を 消す。
 ## --stage=mouth [--play=秒] を 書くと、モデルではなく 本物の 場所を 自動操縦で 進めてから、HUD を かくして 撮る
 ## （ピコの ふきだしが 船に 重なって 見えないので）。画面 全体（stage_<id>.png）と、船の まわりを 3 倍に した 絵（stage_<id>_zoom.png）。
 ## --enemy も 書くと、てきの まわりの 3 倍の 絵と、その てきを たたいた ときの 絵も 撮る（_shoot_enemy()）。
@@ -47,6 +48,7 @@ func _ready() -> void:
 	var light := ""
 	var only := ""
 	var hide := ""
+	var happy_face := false
 	var stage := ""
 	var play := 3.0
 	for a in OS.get_cmdline_user_args():
@@ -60,6 +62,8 @@ func _ready() -> void:
 			only = a.substr(7)
 		elif a.begins_with("--hide="):
 			hide = a.substr(7)
+		elif a == "--face=happy":
+			happy_face = true
 		elif a.begins_with("--stage="):
 			stage = a.substr(8)
 		elif a.begins_with("--play="):
@@ -74,6 +78,8 @@ func _ready() -> void:
 	_build()
 	_model = ModelLib.character(id, 0.7)
 	add_child(_model)
+	if happy_face:
+		Friend.show_face(_model, true)
 	for h in hide.split(",", false):
 		var hn := _model.find_child(h, true, false)
 		if hn is Node3D:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # モデル 1 体を 決まった 向きから 撮る（Xvfb + Mesa。絵と ならべて 見る ため）。
-#   使い方: GODOT=/path/to/godot tools/pod_views.sh <出力フォルダ> [id（既定 pod）] [--light=studio|game|dark|flat|shadow] [--only=front,game] [--hide=Window]
+#   使い方: GODOT=/path/to/godot tools/pod_views.sh <出力フォルダ> [id（既定 pod）] [--light=studio|game|dark|flat|shadow] [--only=front,game] [--hide=Window] [--face=happy]
 #           GODOT=/path/to/godot tools/pod_views.sh <出力フォルダ> pod --stage=mouth [--play=秒]     本物の 場所で、HUD を かくして 撮る
 #   向きの 一覧と くわしい 説明は godot/tests/pod_views.gd の 先頭。絵と ならべた 1 枚は tools/pod_compare.py で 作る。
 set -u

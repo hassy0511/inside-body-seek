@@ -21,12 +21,19 @@ static func instance(name: String) -> Node3D:
 		if ps is PackedScene:
 			var n: Node = ps.instantiate()
 			if n is Node3D:
-				# FaceTired（せっけっきゅうの こまった 顔）は ゲームの なかまだけが 出す 顔。見せる だけの 道具（カード・ずかん）は ふだんの 顔
-				var tired := n.find_child("FaceTired", true, false) as Node3D
-				if tired:
-					tired.visible = false
+				rest_face(n)
 				return n
 	return null
+
+
+## 顔を 切りかえる GLB（FaceBefore・MouthRest・FaceTired の どれかが ある。はっけっきゅう・せっけっきゅう）は ふだんの 顔に する
+## （GLB を 見せる だけの 道具：カード・ずかん・撮影で 顔が かさならない ように。なかまは Friend.show_face() で 切りかえる）。
+## MouthHappy だけの GLB（かべの さいぼう・ぜんだまきん）は そのまま
+static func rest_face(n: Node) -> void:
+	for face in ["FaceBefore", "MouthRest", "FaceTired"]:
+		if n.find_child(face, true, false) != null:
+			Friend.show_face(n, false)
+			return
 
 
 ## キャラクターモデル。無ければ球のプレースホルダー。

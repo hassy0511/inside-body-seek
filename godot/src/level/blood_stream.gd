@@ -68,6 +68,7 @@ func _ready() -> void:
 	var ps := _player_progress()
 	for i in n:
 		var m := ModelLib.character("rbc", 0.7)
+		Friend.show_face(m, true)   # うれしい 顔
 		var root := Node3D.new()
 		root.name = "StreamCell%d" % i
 		add_child(root)

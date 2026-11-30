@@ -23,6 +23,7 @@ try:
     from . import rbc as RBC
     from . import villus as VILLUS
     from . import wallcell as WALLCELL
+    from . import wbc as WBC
     from . import zendama as ZENDAMA
 except ImportError:  # blender -b -P で直接実行したとき
     import os
@@ -36,6 +37,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import rbc as RBC
     from blender import villus as VILLUS
     from blender import wallcell as WALLCELL
+    from blender import wbc as WBC
     from blender import zendama as ZENDAMA
 
 
@@ -190,24 +192,8 @@ def build_rbc():
 
 
 def build_wbc():
-    white = C.material("WbcWhite", (0.98, 0.98, 0.94), 0.8)
-    body = C.add_ico("wbc_body", 0.6, (0, 0, 0), 3, white)
-    C.displace_noise(body, 0.12, 0.5, 6)
-    C.apply_modifiers(body)
-    parts = [body]
-    for i in range(5):
-        a = i * 1.26
-        parts.append(C.add_sphere(f"wbc_bump{i}", 0.22, (math.cos(a) * 0.5, math.sin(a) * 0.5, (i % 2) * 0.5 - 0.25), 12, 8, white))
-    parts += C.eyes("wbc", 0.5, 0.12, spacing=0.2, r=0.1, pupil=0.05)
-    parts.append(C.smile("wbc", 0.58, -0.12, 0.14, thickness=0.025))
-    # ヘルメット（ぼうえいたい）
-    blue = C.material("HelmetBlue", (0.35, 0.55, 0.9), 0.5)
-    helmet = C.add_sphere("wbc_helmet", 0.5, (0, -0.05, 0.3), 20, 12, blue, scale=(1.0, 1.0, 0.6))
-    parts.append(helmet)
-    o = C.join(parts, "wbc")
-    C.apply_modifiers(o)
-    C.shade_smooth(o, 50)
-    return o
+    """はっけっきゅう（はいの なかま）。絵から 3D 化した 本番の 形は blender/wbc.py に ある。"""
+    return WBC.build_wbc()
 
 
 def build_zendama():
