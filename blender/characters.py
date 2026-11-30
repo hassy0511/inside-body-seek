@@ -15,6 +15,7 @@ import bpy
 from mathutils import Vector
 
 try:
+    from . import akudama as AKUDAMA
     from . import common as C
     from . import mushiba as MUSHIBA
     from . import pod as POD
@@ -24,6 +25,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     import os
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from blender import akudama as AKUDAMA
     from blender import common as C
     from blender import mushiba as MUSHIBA
     from blender import pod as POD
@@ -102,22 +104,8 @@ def build_pylori():
 
 
 def build_akudama():
-    purple = C.material("AkudamaPurple", (0.55, 0.2, 0.65), 0.7)
-    body = C.add_sphere("akudama_body", 0.6, (0, 0, 0), 24, 16, purple, scale=(1.0, 1.0, 0.8))
-    C.displace_noise(body, 0.05, 0.7, 2)
-    C.apply_modifiers(body)
-    parts = [body]
-    parts += C.eyes("akudama", 0.5, 0.12, spacing=0.2, r=0.1, pupil=0.05)
-    # へのじ くち：小さいトーラスを 上下さかさに
-    frown = C.smile("akudama", 0.58, -0.24, 0.12, thickness=0.02)
-    frown.rotation_euler = (math.radians(90), math.radians(180), 0)
-    parts.append(frown)
-    for sx in (-1, 1):
-        parts.append(C.add_cone(f"akudama_brow{sx}", 0.05, 0.0, 0.22, (sx * 0.22, 0.5, 0.3), (math.radians(90), 0, math.radians(sx * -35)), 6, purple))
-    o = C.join(parts, "akudama")
-    C.apply_modifiers(o)
-    C.shade_smooth(o, 50)
-    return o
+    """あくだまきん。絵から 3D 化した 本番の 形は blender/akudama.py に ある。"""
+    return AKUDAMA.build_akudama()
 
 
 def build_virus(name="virus", radius=0.45, boss=False):
