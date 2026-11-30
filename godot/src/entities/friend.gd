@@ -309,7 +309,8 @@ func _place_wander_shadow() -> void:
 	var bottom: float = global_position.y + model.position.y + _model_box.position.y * model.scale.y
 	var h := clampf(bottom - float(hit["position"].y), 0.0, 4.0)
 	_shadow.visible = true
-	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], 1.0 - h * 0.6, 0.03)
+	# 高く 浮いた とき（ゆかの 小さい じゅうもうの 上など）に 大きさが 負に ならない ように 下を 止める
+	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], clampf(1.0 - h * 0.6, 0.35, 1.0), 0.03)
 
 
 func _attack_step(delta: float) -> Vector3:

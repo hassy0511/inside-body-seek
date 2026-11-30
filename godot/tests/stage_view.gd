@@ -7,6 +7,9 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   名前:カメラ x,y,z>見る 先 x,y,z[@画角]     すきな 位置から
 ##   名前:@x,y[,向き（度。0 = おく、90 = 右）[,高さ z]]   ミクロごうを そこへ 置いて、ゲームの カメラで（「start」だけなら スタート位置）。
 ##     高さ z を 書くと そこから 下の ゆかを さがす（下って いく くだ など、ゆかが 高さ 0 から 遠い 場所）
+##   名前:near=グループ,番号,きょり   その グループ（enemy／friend／deliver）の 番号（0 から）の ものの 手前 きょり m に 船を 置き、
+##     そちらを 向かせて ゲームの カメラで（みちの ある 場所は みちの 向きから 近づく）。相手は その 場に とめる。
+##     「near <名前> <種類> x y」で 相手の 画面での 位置を 出す
 ## --play=秒 で 自動操縦してから。--hud で HUD を 出した まま。--unlock で ゴールを 開いた 色に。--frames=N（既定 30）。
 ## --still で 船を 止める（ながれ・しょくどうの なみで 動かない。ソフトウェア描画は おそいので、待つ あいだに 物理が 何秒も すすむ）。
 ## --ball=#836681[,きょり m] で、色の わかった 球（半径 0.5 m。キャラクターと 同じ つやの ない 材質）を 船の 前（既定 4 m）に 置く。
@@ -99,7 +102,48 @@ func _ready() -> void:
 	for v in views.split(";", false):
 		var name := v.get_slice(":", 0)
 		var spec := v.substr(name.length() + 1) if v.contains(":") else ""
-		if spec == "" or spec.begins_with("@"):
+		lvl.player.set_physics_process(true)   # near= が とめた 船を、つぎの 1 枚の ために 動かす
+		if spec.begins_with("near="):
+			var np := spec.substr(5).split(",")
+			var nodes := get_tree().get_nodes_in_group(np[0]).filter(func(x): return lvl.is_ancestor_of(x))
+			var idx := int(np[1]) if np.size() > 1 else 0
+			var dist := float(np[2]) if np.size() > 2 else 5.0
+			if idx >= nodes.size():
+				print("saved nothing: %s has only %d" % [np[0], nodes.size()])
+				continue
+			var who := nodes[idx] as Node3D
+			# てきは ぜんぶ その 場に とめる（追って きて 絵に 入らない ように）。相手が てきなら、あとで 少しだけ 動かして 船の ほうを 向かせる
+			for e in get_tree().get_nodes_in_group("enemy"):
+				(e as Node).set_physics_process(false)
+			who.set_physics_process(false)
+			var dir: Vector3 = who.global_position - lvl.player.global_position
+			if lvl.get("path") != null and lvl.path.is_valid():
+				dir = lvl.path.direction_at(who.global_position)
+			dir.y = 0.0
+			dir = dir.normalized()
+			lvl.player.control_enabled = false
+			lvl.player.invulnerable = 1.0e6
+			lvl.player.heading = dir
+			for i in 30:
+				var to: Vector3 = who.global_position - dir * dist
+				lvl.player.global_position = Vector3(to.x, lvl.player.global_position.y if i > 0 else who.global_position.y + 0.5, to.z)
+				lvl.player.velocity = Vector3.ZERO
+				await get_tree().physics_frame
+			if np[0] == "enemy":
+				who.set_physics_process(true)
+				for i in 30:
+					await get_tree().physics_frame
+				who.set_physics_process(false)
+			# 船を とめて 見える ように する（invulnerable の あいだは ちかちか 消える）
+			lvl.player.set_physics_process(false)
+			lvl.player.model.visible = true
+			lvl.camera.snap_to_target()
+			lvl.camera.camera().current = true
+			for i in 6:
+				await get_tree().process_frame
+			var sp: Vector2 = lvl.camera.camera().unproject_position(who.global_position)
+			print("near %s %s %.1f %.1f" % [name, String(who.get("kind")), sp.x, sp.y])
+		elif spec == "" or spec.begins_with("@"):
 			if spec != "":
 				var n := spec.substr(1).split_floats(",")
 				var p := Vector3(n[0], n[3] if n.size() > 3 else 0.0, -n[1])
