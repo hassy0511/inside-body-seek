@@ -125,13 +125,25 @@ func _ready() -> void:
 		rsb.content_margin_bottom = 4
 		rp.add_theme_stylebox_override("panel", rsb)
 		box.add_child(rp)
-		var rv := VBoxContainer.new()
-		rv.add_theme_constant_override("separation", 0)
-		rp.add_child(rv)
-		rv.add_child(T.label("とおった みち", 18, YELLOW.darkened(0.5)))
 		route = RouteLine.new()
 		route.setup(EpisodeDB.stops(ep), -1, -1, CARD_SIZE.x - 44.0, true, false)
+		# 場所が 1 つ（1 場面の 話）：見出しと「● くち（口）」を よこ 1 行に ならべた ほそい ふだ（広い わくに まる 1 つ だと 空いて 見える）
+		var rv: BoxContainer = HBoxContainer.new() if route.single else VBoxContainer.new()
+		rv.add_theme_constant_override("separation", 18 if route.single else 0)
+		if route.single:
+			rv.alignment = BoxContainer.ALIGNMENT_CENTER
+			rsb.content_margin_top = 8
+			rsb.content_margin_bottom = 8
+		rp.add_child(rv)
+		var rh := T.label("とおった みち", 18, YELLOW.darkened(0.5))
+		rh.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		rv.add_child(rh)
+		route.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		rv.add_child(route)
+		if route.single:
+			# ほそい ふだは 患者の ふだと ピコの ふきだしの あいだの まん中に
+			var top := 34.0 + card_size().y
+			rp.position.y = roundf(top + (bubble_pos().y - top - rp.get_combined_minimum_size().y) * 0.5)
 	_bubble = PanelContainer.new()
 	_bubble.position = bubble_pos()
 	_bubble.size = Vector2(BUBBLE_SIZE.x, 0)
@@ -274,7 +286,15 @@ func captions() -> Array[String]:
 	var go: String = j["way"].get("go", "")
 	if mode == "enter":
 		return ["ちいさく なあれ……", go, "%sへ すすむよ" % place_name(), "%sに とうちゃく！" % place_name()]
-	return ["%sから でぐちへ" % place_name(), go, "もとの おおきさに もどるよ", "%s、げんきに なったね！" % who]
+	return [exit_way_caption(), go, "もとの おおきさに もどるよ", "%s、げんきに なったね！" % who]
+
+
+## exit の さいしょの ひとこと：ふつうは「〜から でぐちへ」。しょうちょうから おしりへは だいちょう（大腸）を とおる
+## （3 話の「ちょう（腸）」に 場所を あたえる。地図の 道も だいちょうの わくを まわる：EpisodeDB.ROUTE_LINKS）
+func exit_way_caption() -> String:
+	if j["place"] == "intestine" and j["way"].get("at", "") == "bottom":
+		return "だいちょう（大腸）を とおって でぐちへ"
+	return "%sから でぐちへ" % place_name()
 
 
 func _process(delta: float) -> void:
@@ -624,7 +644,7 @@ func overflow() -> String:
 		return "患者の ふだが 大きい（%s）" % ch
 	if route != null:
 		var rp: Control = route.get_parent().get_parent()
-		if ROUTE_Y + rp.get_combined_minimum_size().y > bubble_pos().y - 6.0 or 34.0 + card_size().y > ROUTE_Y - 4.0:
+		if rp.position.y + rp.get_combined_minimum_size().y > bubble_pos().y - 6.0 or 34.0 + card_size().y > rp.position.y - 4.0:
 			return "とおった みちが ふだか ふきだしに かかる（%.0f px）" % rp.get_combined_minimum_size().y
 		if not route.fits():
 			return "とおった みちの 名前が 入らない"

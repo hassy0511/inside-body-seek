@@ -8,6 +8,7 @@ extends Node
 ## - PATIENTS と PATTERNS は「"キー": {"name": "…"」の 形で 1 行に 書く（患者の 名前と、げんいんの タイプの 名前を 読む）
 ## - 文は ひらがな・カタカナ・わかち書き。漢字は「い（胃）」の ように（ ）の 中だけ（validate() が 調べる）
 ## - 大事な 種あかしは HUD（intro・goal_say など。時間で 消える）に 書かない。after（ボタンで 進む）と karte に 書く
+## - カルテの「げんいんの タイプ」の ひとことは PATTERNS の msg。話に 合わない ときは karte の "pattern_msg": {"A": "…"} で その 話だけ かえる（30 字まで）
 ## - からだの 入口と 出口は 話ごとに "enter"／"exit"：{"way": ENTRANCES／EXITS の キー, "say": ピコの ひとこと}（たびの 画面に 出る）
 ## - 場面は 入口から じゅんばんに。とちゅうの 場所も とばさない（validate_episode() の「みちの きまり」）。
 ##   とおるだけの 場所は「とおりみち」の 場面："pass": true と "say"（ピコの ひとこと：場所の 名前と しごと）と "hints": []。
@@ -66,7 +67,10 @@ const ROUTE_POS := {"throat": Vector2(0.50, 0.27), "bottom": Vector2(0.50, 0.74)
 ## 入口から さいしょの 場所へ、さいごの 場所から 出口へは、この 道を いちばん 少ない 数で たどる（route()）
 const ROUTE_LINKS := [
 	["mouth", "throat"], ["nose", "throat"], ["throat", "esophagus"], ["throat", "lungs", [Vector2(0.42, 0.33)]],
-	["esophagus", "stomach", [Vector2(0.50, 0.44)]], ["stomach", "intestine"], ["intestine", "bottom"],
+	["esophagus", "stomach", [Vector2(0.50, 0.44)]], ["stomach", "intestine"],
+	# しょうちょう → おしり は だいちょう（大腸）の わくを まわる（右下から 上へ・よこへ・左を 下へ）。
+	# 点は いまの 仮の 地図（body_map.gd の ちょうの なみ線）に 合わせた もの。絵の からだの 地図（W1-02 の 2 回目）が 来たら 置きなおす
+	["intestine", "bottom", [Vector2(0.37, 0.675), Vector2(0.37, 0.60), Vector2(0.63, 0.60), Vector2(0.63, 0.675)]],
 	["knee", "vessel", [Vector2(0.30, 0.72)]], ["vessel", "heart", [Vector2(0.30, 0.36)]], ["heart", "heart2"], ["heart", "lungs"],
 	["vessel", "brain", [Vector2(0.24, 0.30), Vector2(0.40, 0.14)]],
 ]
@@ -116,7 +120,7 @@ const EPISODES: Array[Dictionary] = [
 				"place": "mouth",
 				"intro": "おくの は（歯）に むしばきんが いるよ。やっつけよう！",
 				"hints": [
-					{"at": 1.0, "text": "← → キーで むきを かえるよ。↑ キーで まえへ すすむ。↓ キーで うしろへ。スティックでも できるよ。", "text_touch": "ひだりの まるを ゆびで よこに ひくと むきが かわるよ。うえに ひくと まえへ すすむ。"},
+					{"at": 1.0, "text": "← → で むきを かえて、↑ で すすもう！", "text_touch": "ひだりの まるで むきを かえて、うえに ひいて すすもう！"},
 					{"at": 9.0, "text": "スペースキー（Aボタン）で おくすりを だすよ。ミクロごうの まえに いる むしばきんを ねらうんだ！", "text_touch": "みぎの「おくすり」ボタンで うつよ。ミクロごうの まえに いる むしばきんを ねらうんだ！"},
 				],
 				"missions": [
@@ -135,6 +139,7 @@ const EPISODES: Array[Dictionary] = [
 			"what": "むしばきんが「さん」を だして、おくの は（歯）を とかしていた。",
 			"why": "あまい ものを たべた あと、はみがきを しないで ねてしまった。",
 			"next": "ねる まえは かならず はみがき。あなの あいた は（歯）は、はいしゃさんに なおしてもらおう。",
+			"pattern_msg": {"A": "むしばきんは はみがきで へらそう"},
 		},
 		"quiz": {"q": "むしばきんが だいすきな ものは どれ？", "choices": ["あまい ものの のこりかす", "おみず", "はブラシ"], "answer": 0, "explain": "むしばきんは あまい ものの のこりかすを たべて、は（歯）を とかす「さん」を だすよ。たべたら はみがき！"},
 	},
@@ -180,10 +185,9 @@ const EPISODES: Array[Dictionary] = [
 			},
 			{
 				"place": "stomach",
-				"intro": "ピロリきんが い（胃）の かべを いじめている！ やっつけよう。",
+				"intro": "オレンジの いけ（いえき）に はいらないで、ピロリきんを やっつけよう！",
 				"hints": [
-					{"at": 1.0, "text": "オレンジいろの いけ（いえき）に はいると ハートが へるよ。きをつけて！"},
-					{"at": 14.0, "text": "なかまには さわるだけで おうえんできるよ。"},
+					{"at": 6.0, "text": "なかまには さわるだけで おうえんできるよ。"},
 				],
 				"missions": [
 					{"type": "defeat", "target": "pylori", "count": 4, "text": "ピロリきんを やっつけよう", "done_say": "ピロリきんが へった！ かべの さいぼうも おうえんしよう。"},
@@ -194,6 +198,8 @@ const EPISODES: Array[Dictionary] = [
 				"clear_say": "おとうさんの い（胃）、もう だいじょうぶ！",
 				"after": {"banner": "ピコッと はっけん！", "lines": [
 					{"who": "pico", "text": "はやぐいの かたまりと、ピロリきん。\nふたつが い（胃）を つかれさせていたんだね。"},
+					{"who": "pico", "text": "ピロリきんは い（胃）の かべに すみついて、\nかべを よわらせていたんだ。"},
+					{"who": "pico", "text": "おうえんした かべの さいぼうは ねんえき（粘液）を だして、\nい（胃）を じぶんの いえきから まもっているんだよ。"},
 				]},
 			},
 		],
@@ -202,6 +208,7 @@ const EPISODES: Array[Dictionary] = [
 			"what": "い（胃）の かべに ピロリきんが すみついていた。おおきな かたまりも い（胃）を つかれさせていた。",
 			"why": "いそいで たべて、よく かんでいなかった。ピロリきんは、きづかない うちに い（胃）に ながく すんでいる ことが ある。",
 			"next": "ひとくち 30かい、よく かんで たべよう。ピロリきんは びょういんで しらべて、おくすりで なおせるよ。",
+			"pattern_msg": {"A": "ピロリきんは びょういんで しらべてもらおう"},
 		},
 		"quiz": {"q": "い（胃）が らくに なる たべかたは どれ？", "choices": ["よく かんで ゆっくり たべる", "かまずに のみこむ", "はしりながら たべる"], "answer": 0, "explain": "よく かむと たべものが こまかくなって、い（胃）が とかしやすく なるよ。"},
 	},
@@ -237,10 +244,9 @@ const EPISODES: Array[Dictionary] = [
 			{
 				"place": "stomach",
 				"spawn": {"skip": ["enemy_pylori"]},
-				"intro": "ここは はなちゃんの い（胃）。かべの さいぼうに さわって しらべよう！",
+				"intro": "オレンジの いけ（いえき）に はいらないで、かべの さいぼうを しらべよう！",
 				"hints": [
 					{"at": 1.0, "text": "やじるしの さきに かべの さいぼうが いるよ。さわると しらべられるんだ。"},
-					{"at": 14.0, "text": "オレンジいろの いけ（いえき）に はいると ハートが へるよ。きをつけて！"},
 				],
 				"missions": [
 					{"type": "cheer", "target": "wallcell", "count": 3, "text": "い（胃）の かべの さいぼうを しらべよう", "each_say": ["この さいぼうは げんき いっぱい！", "ここも だいじょうぶ。ねんえきも たっぷり！"]},
@@ -259,14 +265,14 @@ const EPISODES: Array[Dictionary] = [
 			{
 				"place": "intestine",
 				"arrow": "nearest",
-				"intro": "みつけた！ ちょう（腸）で あくだまきんが ふえて、ぜんだまきんが こまっている！",
+				"intro": "えいようを ひろって じゅうもうに とどけよう！",
 				"hints": [
-					{"at": 1.0, "text": "ひかる えいようを ひろって、みどりの おおきな じゅうもうに とどけよう。"},
-					{"at": 15.0, "text": "みどりの ぜんだまきんにも さわって おうえんしてね。やじるしが おしえてくれるよ。"},
+					{"at": 1.0, "text": "むらさきの あくだまきんは さわると いたいよ。おくすりで おいはらおう！"},
+					{"at": 8.0, "text": "みどりの ぜんだまきんにも さわって おうえんしてね。やじるしが おしえてくれるよ。"},
 				],
 				"missions": [
 					{"type": "collect", "target": "nutrient", "count": 6, "text": "えいようを あつめよう"},
-					{"type": "deliver", "target": "villus", "count": 6, "text": "えいようを じゅうもうに とどけよう"},
+					{"type": "deliver", "target": "villus", "count": 6, "text": "えいようを じゅうもうに とどけよう", "done_say": "ぜんだまきんが げんきだと ちょう（腸）も げんき！"},
 					{"type": "cheer", "target": "zendama", "count": 3, "text": "ぜんだまきんを おうえんしよう", "done_say": "ぜんだまきんが げんきに なった！"},
 					{"type": "reach", "text": "ちょうの おくの ゴールへ いこう"},
 				],
@@ -274,6 +280,7 @@ const EPISODES: Array[Dictionary] = [
 				"clear_say": "おなかの なかが げんきに なった！",
 				"after": {"banner": "ピコッと はっけん！", "lines": [
 					{"who": "pico", "text": "わるかったのは い（胃）じゃなくて、その おくの ちょう（腸）だったね。\nあくだまきんが ふえて、おなかの ちょうしが わるくなっていたんだ。"},
+					{"who": "pico", "text": "ちょう（腸）には しょうちょう（小腸）と だいちょう（大腸）が あるよ。\nきんが いちばん たくさん すんでいるのは だいちょうなんだ。"},
 				]},
 			},
 		],
@@ -375,7 +382,7 @@ func hop_say(ep: Dictionary, from: int, to: int) -> String:
 		return ep["scenes"][from].get("say", "")
 	var nm := place_name(ep["scenes"][to]["place"]) if to >= 0 and to < ep["scenes"].size() else ""
 	if from < 0:
-		return "とおりみちは もう しっているね。 いっきに %sまで いこう！" % nm
+		return "とおりみちは もう しっているね。いっきに %sまで いこう！" % nm
 	return "つぎは %s。\nミクロごう、しゅっぱつ！" % nm
 
 
@@ -402,6 +409,14 @@ func select_line(ep: Dictionary) -> Dictionary:
 	if ep["consult"].is_empty():   # データの まちがい（validate() が 止める）。それでも カルテえらびは 開く
 		return {"who": ep["patient"], "text": ""}
 	return ep["consult"][0]
+
+
+## カルテの「げんいんの タイプ」の ひとこと：話の karte.pattern_msg に あれば それ、無ければ PATTERNS の msg
+func pattern_msg(ep: Dictionary, key: String) -> String:
+	var over = ep.get("karte", {}).get("pattern_msg", {})
+	if over is Dictionary and over.has(key):
+		return String(over[key])
+	return String(PATTERNS.get(key, {}).get("msg", ""))
 
 
 ## パターンの 記号の 配列（"A・C" → ["A", "C"]）
@@ -779,6 +794,15 @@ func validate_episode(ep: Dictionary, no: int) -> Array[String]:
 		_check_text(bad, "%s karte.%s" % [id, key], ep["karte"].get(key, ""), MAX["karte"])
 	if ep["karte"].has("thanks"):
 		_check_text(bad, "%s karte.thanks" % id, ep["karte"]["thanks"], MAX["thanks"])
+	# げんいんの タイプの ひとことを その 話だけ かえる（PATTERNS の msg と 同じ 30 字まで。話の pattern に ある キーだけ）
+	var pmsg = ep["karte"].get("pattern_msg", {})
+	if not (pmsg is Dictionary):
+		bad.append("%s: karte.pattern_msg は {\"A\": \"…\"} の 形" % id)
+	else:
+		for key in pmsg.keys():
+			if not patterns(ep).has(key):
+				bad.append("%s: karte.pattern_msg の「%s」は この 話の pattern に ない" % [id, key])
+			_check_text(bad, "%s karte.pattern_msg %s" % [id, key], String(pmsg[key]), 30)
 	if ep["karte"].has("exit"):
 		bad.append("%s: karte.exit は もう 使わない。出口の ひとことは \"exit\": {\"way\": …, \"say\": …} の say に 書く" % id)
 	_check_journey(bad, ep, "enter")

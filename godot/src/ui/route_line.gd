@@ -4,6 +4,7 @@ extends Control
 ## やじるしや しるしは 形で えがく（ブラウザ版の フォントに 無い 字は 四角に 化ける）。
 ## - current ＝ いま いる 場所（-1 なら なし）、next ＝ つぎの 場所（-1 なら なし）。current より 前と、current と next の あいだは「とおった」（とばす ときに いっきに とおる 所）
 ## - done ＝ ぜんぶ とおった（出口の 画面）
+## - 場所が 1 つで ふだ なし（1 場面の 話の 出口の 画面）は「● くち（口）」の 1 行（single）。幅は 中身の ぶんだけ
 
 const T := preload("res://src/ui/ui_theme.gd")
 const TAG_H := 34.0           # 上の ふだ（いま ここ／つぎは ここ）の 高さ
@@ -19,6 +20,7 @@ var current := -1
 var next := -1
 var done := false
 var tags := true
+var single := false   # 場所 1 つ・ふだ なし：まる と「なまえ（漢字）」を よこに 1 行
 ## 大きさ（ふだ なしの ときは 小さめ：出口の 画面の すきまに 入れる）
 var DOT := 15.0
 var NAME_SIZE := 20
@@ -37,12 +39,35 @@ func setup(p: Array[String], cur: int, nxt: int, width: float, all_done := false
 		DOT = 12.0
 		NAME_SIZE = 18
 		KANJI_SIZE = 16
+	single = not tags and places.size() == 1
+	if single:
+		width = _single_x() + _name_w(0) + _kanji_w(0)
 	custom_minimum_size = Vector2(width, height())
 	size = custom_minimum_size
 
 
 func height() -> float:
+	if single:
+		return maxf(DOT * 2.0 + 8.0, NAME_SIZE * 1.45)
 	return _line_y() + DOT + 6.0 + NAME_SIZE * 1.45 + KANJI_SIZE * 1.45 + 4.0
+
+
+func _stage(i: int) -> Dictionary:
+	return StageDB.get_stage(places[i]) if StageDB.stage_ids().has(places[i]) else {"name": places[i], "kanji": ""}
+
+
+func _name_w(i: int) -> float:
+	return Game.font_bold.get_string_size(_stage(i)["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE).x
+
+
+func _kanji_w(i: int) -> float:
+	var k: String = _stage(i)["kanji"]
+	return 0.0 if k == "" else Game.font_regular.get_string_size("（%s）" % k, HORIZONTAL_ALIGNMENT_LEFT, -1, KANJI_SIZE).x + 2.0
+
+
+## single の ときの 名前の 左はし（まるの 右）
+func _single_x() -> float:
+	return DOT * 2.0 + 6.0 + 10.0
 
 
 func _ready() -> void:
@@ -51,6 +76,22 @@ func _ready() -> void:
 	for i in places.size():
 		var st: Dictionary = StageDB.get_stage(places[i]) if StageDB.stage_ids().has(places[i]) else {"name": places[i], "kanji": ""}
 		var col := T.INK if (done or i <= next or (next < 0 and i <= current)) else Color(0.45, 0.42, 0.46)
+		if single:
+			# まるの 右に「くち（口）」を 1 行で（名前は 太字、漢字は ふつうの 字。2 行に わけない）
+			var sn := T.label(st["name"], NAME_SIZE, col)
+			sn.position = Vector2(_single_x(), (height() - NAME_SIZE * 1.45) * 0.5)
+			sn.size = Vector2(_name_w(i) + 2.0, NAME_SIZE * 1.45)
+			sn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(sn)
+			names.append(sn)
+			if st["kanji"] != "":
+				var sk := T.label("（%s）" % st["kanji"], KANJI_SIZE, col)
+				sk.add_theme_font_override("font", Game.font_regular)
+				sk.position = Vector2(_single_x() + _name_w(i), (height() - KANJI_SIZE * 1.45) * 0.5 + 1.0)
+				sk.size = Vector2(_kanji_w(i), KANJI_SIZE * 1.45)
+				sk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				add_child(sk)
+			continue
 		var n := T.label(st["name"], NAME_SIZE, col, HORIZONTAL_ALIGNMENT_CENTER)
 		n.position = Vector2(_x(i) - w * 0.5, _line_y() + DOT + 4.0)
 		n.size = Vector2(w, NAME_SIZE * 1.45)
@@ -77,10 +118,14 @@ func _step() -> float:
 
 
 func _x(i: int) -> float:
+	if single:
+		return DOT + 3.0
 	return _step() * (i + 0.5)
 
 
 func _line_y() -> float:
+	if single:
+		return height() * 0.5
 	return LINE_Y if tags else DOT + 6.0
 
 

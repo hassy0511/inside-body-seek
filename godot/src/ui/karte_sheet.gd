@@ -87,7 +87,7 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 		chip.add_theme_stylebox_override("panel", sb)
 		chip.add_child(T.label(info["name"], 20, STAMP))
 		line.add_child(chip)
-		var ml := T.label(info["msg"], 20, Color(0.45, 0.4, 0.42))
+		var ml := T.label(EpisodeDB.pattern_msg(ep, p), 20, Color(0.45, 0.4, 0.42))   # 話ごとに かえられる（karte.pattern_msg）
 		ml.add_theme_font_override("font", Game.font_regular)
 		line.add_child(ml)
 		list.add_child(line)
