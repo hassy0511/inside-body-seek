@@ -31,6 +31,10 @@ static func drive(lvl, tree: SceneTree) -> void:
 			away = Vector3.FORWARD
 		target = target + away.normalized() * 5.5
 	var tube: bool = lvl.stage.get("kind", "arena") != "arena" and lvl.path.is_valid()
+	p.autopilot_dash = true
+	if tube and lvl.get("peristalsis") != null:
+		_drive_esophagus(lvl, p)
+		return
 	if target == Vector3.INF:
 		p.autopilot_target = Vector3.INF
 		return
@@ -59,3 +63,20 @@ static func nearest_enemy(tree: SceneTree, pos: Vector3) -> Node3D:
 			bd = d
 			best = e
 	return best
+
+
+## しょくどう：先の じゃまもの・しんぞうの かべ・とびらの ふちを よける よこの 位置（peristalsis.pilot_side）へ。
+## なみに のって いる ときは ダッシュしない（よこの はやさ 9 m/s だけで よけられる ことを 見る）
+static func _drive_esophagus(lvl, p) -> void:
+	var peri = lvl.peristalsis
+	var prog: float = lvl.path.progress_at(p.global_position)
+	var cur: float = peri._side_of(p.global_position, prog)
+	var want: float = peri.pilot_side(prog, cur)
+	p.autopilot_dash = not peri.riding
+	var ahead := 1.5 if peri.riding else 7.0   # のって いる ときは 前への はやさは なみが きめる：よこへ まっすぐ
+	var at := clampf(prog + ahead, 0.0, lvl.path.total)
+	var right: Vector3 = peri._right_at(at)
+	var t: Vector3 = lvl.path.sample(at).position + right * want
+	if absf(want - cur) < 0.25 and peri.riding:
+		t = lvl.path.sample(clampf(prog + 7.0, 0.0, lvl.path.total)).position + right * want
+	p.autopilot_target = t

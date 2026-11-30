@@ -41,6 +41,7 @@ const GoalScript := preload("res://src/entities/goal.gd")
 const CheckpointScript := preload("res://src/entities/checkpoint.gd")
 const HazardScript := preload("res://src/entities/hazard_pool.gd")
 const PeristalsisScript := preload("res://src/level/peristalsis.gd")
+const SalivaRunScript := preload("res://src/level/saliva_run.gd")
 const GateScript := preload("res://src/entities/valve_gate.gd")
 const NeuronScript := preload("res://src/entities/neuron.gd")
 const LevelPathScript := preload("res://src/level/level_path.gd")
@@ -54,6 +55,7 @@ const PASS_KEEP := ["player", "goal", "path", "checkpoint", "sign", "card"]
 ## マーカー名に 種類の ことばが 無い ときの 種類（MK_enemy_1 → mushiba）
 const DEFAULT_KIND := {"enemy": "mushiba", "friend": "zendama", "pickup": "nutrient", "deliver": "villus"}
 
+const CHECKPOINT_SAY := "チェックポイント！ ここから やりなおせるよ。"
 const SIGN_TEXT := {
 	"ra": "みぎの しんぼう", "rv": "みぎの しんしつ", "la": "ひだりの しんぼう", "lv": "ひだりの しんしつ",
 	"lung": "→ はいへ", "aorta": "だいどうみゃく\n（からだじゅうへ）", "start": "スタート", "goal": "ゴール", "heart": "→ しんぞうへ",
@@ -81,10 +83,13 @@ var card_points: Array[Dictionary] = []   # {key, position, node}。同じ key �
 var neurons: Array[Neuron] = []
 var gates: Array[ValveGate] = []
 var _hints: Array = []
+var _steered := 0.0                   # ひだり・みぎを おして いた 秒（よこに うごかす ヒントを 出すか）
+const STEERED_ENOUGH := 0.4
 var _card_cd := 0.0
 var _card_queue: Array[String] = []   # みつけたが まだ しらせて いない カード（しらせの 3 秒の あいだに みつけた もの）
 var _card_check := 0.0
 var peristalsis: Peristalsis = null   # しょくどうの なみ（場所の "waves" が ある とき）
+var saliva_run: SalivaRun = null      # 口の とおりみちの だえきの しずく（だんの 行に "saliva" が ある とき）
 var _seq: Array[int] = []
 var _seq_input := 0
 var _seq_round := 0
@@ -95,6 +100,8 @@ var _spawn_heading := Vector3.FORWARD
 var _sign_font: Font
 ## かんばん（板の Sprite3D か 文字だけの Label3D）。カメラが 近づくと うすく する（_fade_signs）
 var signs: Array[GeometryInstance3D] = []
+## とおる 遊びの けっか（A5。しょくどうは peristalsis.result()）：{"kind", "tier"（1〜3。3 が いちばん）, "value", "falls"}。無ければ 空
+var pass_result: Dictionary = {}
 var data_warnings: Array[String] = []   # データの まちがい（テストが 失敗に する）
 
 
@@ -118,6 +125,10 @@ func _ready() -> void:
 		peristalsis = PeristalsisScript.new()
 		peristalsis.setup(self)
 		add_child(peristalsis)
+	if SalivaRunScript.wanted(stage, is_pass()) and path.is_valid():
+		saliva_run = SalivaRunScript.new()
+		saliva_run.setup(self)
+		add_child(saliva_run)
 
 
 ## すぐ 遊びはじめる（場所の カードは クリアの あとに Game が 出す。遊ぶ 前の 文を へらす）
@@ -327,6 +338,15 @@ static func spawn_rule_matches(key: String, p: String) -> bool:
 
 
 ## とおりみち（とおるだけの 場面）か
+## チェックポイントの はたを 見せるか（A4）：ハートが へる 場面だけ。とおりみちと "flags": false の 場所（しょくどう）は
+## はたも「チェックポイント！」も 出さない（マーカーは ゆかが 無い ときの だまった もどり点として のこる）
+func flags_shown() -> bool:
+	if stage.get("flags_force", false) is bool and stage.get("flags_force", false):
+		return true   # テストだけ（旗の うすく なる しらべを とおりみちの 道で する。smoke.gd の _check_sign_fade）
+	var f = stage.get("flags", true)
+	return not is_pass() and not (f is bool and not f)
+
+
 func is_pass() -> bool:
 	var v = stage.get("pass", false)
 	return v is bool and v
@@ -376,11 +396,13 @@ func _spawn_all() -> void:
 				var cp := CheckpointScript.new()
 				cp.level = self
 				cp.position = pos
+				cp.hidden = not flags_shown()
 				add_child(cp)
 				cp.activated.connect(func(c):
 					if not path.is_valid() or path.progress_at(c.global_position) >= path.progress_at(respawn_point):
 						respawn_point = c.global_position
-					Game.say_soft("チェックポイント！ ここから やりなおせるよ。", 2.5))
+					if not c.hidden:
+						Game.say_soft(CHECKPOINT_SAY, 2.5))
 			"enemy":
 				spawn_enemy_at(_kind_and_index(rest, DEFAULT_KIND["enemy"])["kind"], pos)
 			"boss":
@@ -842,7 +864,11 @@ func finish() -> void:
 	Sfx.play("clear")
 	var cs: String = stage.get("clear_say", "クリア！")
 	if peristalsis != null:
-		cs = peristalsis.clear_text(cs)   # なみに のった きょり
+		cs = peristalsis.clear_text(cs)   # きれいに とおれた せまい ところの かず
+		pass_result = peristalsis.result()
+	elif saliva_run != null:
+		cs = saliva_run.clear_text(cs)   # あつめた だえきの かず
+		pass_result = saliva_run.result()
 	say_story(cs, 3.0)
 	if stage.has("ep"):
 		Game.find_card(stage_id, "stage", true)   # 場所の カードは はじめて クリアした ときに みつかる（カルテの 場面だけ）。音は クリアの 曲に まかせる
@@ -853,7 +879,7 @@ func finish() -> void:
 		Game.hud.celebrate(last)
 	var t := create_tween()
 	# なみに のった きょりを 足した ときは 長めに 見せる（読みおわる 前に つぎの 画面に ならない）
-	var hold := 3.6 if peristalsis != null and peristalsis.ride_m >= 1.0 else (2.5 if last else 1.6)
+	var hold := 3.6 if (peristalsis != null and peristalsis.gates_lit() > 0) or (saliva_run != null and saliva_run.got > 0) else (2.5 if last else 1.6)
 	t.tween_interval(0.2 if Game.testing else hold)
 	t.tween_callback(func(): cleared.emit(stage_id, no_damage))
 
@@ -1043,6 +1069,11 @@ func current_target_position() -> Vector3:
 				c /= neurons.size()
 				return c if c.distance_to(player.global_position) > 16.0 else Vector3.INF
 			"reach":
+				# 口の とおりみち：先に ある だえきの しずくを 指す（ひろわなくても ゴールへ いける）
+				if saliva_run != null:
+					var sd := saliva_run.target()
+					if sd != Vector3.INF:
+						return sd
 				if goal:
 					return goal.global_position
 	return Vector3.INF
@@ -1120,6 +1151,11 @@ func _physics_process(delta: float) -> void:
 	# ヒント
 	if _hints.size() > 0 and missions.size() > 1 and _non_reach_done():
 		_hints.clear()   # やる ことが 全部 おわったら、もう ヒントは 出さない（「さわってね」と 言われて もどって しまう）
+	# よこに うごかす ヒント（"unless": "steered"）は、もう よこに うごかして いる 子には 出さない（ふきだしが 道を ふさぐ だけ）
+	if absf(Input.get_axis("move_left", "move_right")) > 0.3:
+		_steered += delta
+	if _hints.size() > 0 and _steered >= STEERED_ENOUGH and String(_hints[0].get("unless", "")) == "steered":
+		_hints.remove_at(0)
 	if _hints.size() > 0 and elapsed >= float(_hints[0]["at"]) and not Game.hud_busy():
 		var h: Dictionary = _hints[0]
 		_hints.remove_at(0)

@@ -4,12 +4,13 @@ extends Control
 const T := preload("res://src/ui/ui_theme.gd")
 const CardPopup := preload("res://src/ui/card.gd")
 ## ものしりカードを みつけた ときの 小さい しらせ（チップ）。ひだりうえ、ハートと ポケットの 下（CHIP_POS）。
-## はじめての そうじゅうの てびきが 出て いる ときは その みぎ（CHIP_POS_GUIDE）。ピコの ふきだしは 4 行で y 413 まで
+## はじめての そうじゅうの てびきが 出て いる ときは その みぎ上（CHIP_POS_GUIDE。左上の よみだしと 同じ 高さ。
+## 前は てびきの 上から 3 ぶんの 1 の 高さで、口の とおりみちの 矢印と「のど」の かんばんを 2 秒 ふさいだ）。ピコの ふきだしは 4 行で y 413 まで
 ## のびるので、ひだりの まんなかには 置かない。幅は CHIP_MAX_W まで（ミッションの わく（x 760〜）に とどかない）、
 ## てびきの みぎでは CHIP_MAX_W_GUIDE まで。ながい だいめいは その 幅に 入らない ときだけ 字を 小さく する。
 ## ゲームは 止めない。本文は 出さない（読むのは クリアの あとの「みつけた ものしりカード」と ずかん）
 const CHIP_POS := Vector2(24, 132)
-const CHIP_POS_GUIDE := Vector2(304, 132)
+const CHIP_POS_GUIDE := Vector2(316, 84)
 const CHIP_MAX_W := 640.0
 const CHIP_MAX_W_GUIDE := 440.0
 const CHIP_TITLE_SIZE := 26
@@ -223,6 +224,7 @@ func _process(delta: float) -> void:
 		_sparkle_t += delta
 		_sparkles.queue_redraw()
 	if _chip != null and is_instance_valid(_chip):
+		_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
 		_chip_timer -= delta
 		if _chip_timer <= 0.0:
 			_chip.queue_free()
@@ -476,9 +478,7 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 	var by_guide: bool = g != null and g.visible and not g.is_queued_for_deletion()
 	chip.position = CHIP_POS_GUIDE if by_guide else CHIP_POS
 	# しょくどうの「なみに のって ○ センチ」（peristalsis.gd が HUD に 足す）が あれば その 下へ（ふくらむ 1.12 ばいも よける）
-	var ro := ride_readout()
-	if ro != null:
-		chip.position.y = maxf(chip.position.y, ro.position.y + ro.size.y * (1.0 + READOUT_PULSE * 0.5) + 8.0)
+	_chip_below_readout(chip)
 	var max_w := CHIP_MAX_W_GUIDE if by_guide else CHIP_MAX_W
 	chip.add_theme_stylebox_override("panel", T.rounded(Color(T.CREAM, 0.94), 18, 4, T.YELLOW))
 	var m := MarginContainer.new()
@@ -516,6 +516,16 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 	t.tween_property(chip, "modulate:a", 1.0, 0.15)
 
 
+## しょくどうの よみだし（peristalsis.gd が HUD に 足す。2 だん）が あれば しらせを その 下へ（ふくらむ 1.12 ばいも よける）。
+## よみだしの 大きさは まだ ならべて いない ときが あるので、中身の いちばん 小さい 大きさとも くらべる
+func _chip_below_readout(chip: Control) -> void:
+	var ro := ride_readout()
+	if ro == null:
+		return
+	var h := maxf(ro.size.y, ro.get_combined_minimum_size().y)
+	chip.position.y = maxf(chip.position.y, ro.position.y + h * (1.0 + READOUT_PULSE * 0.5) + 8.0)
+
+
 ## いま 出て いる しらせ（無ければ null。テストが 重なりを 見る）
 func card_chip() -> Control:
 	return _chip if _chip != null and is_instance_valid(_chip) and not _chip.is_queued_for_deletion() else null
@@ -539,7 +549,7 @@ func hud_rects() -> Dictionary:
 	var ro := ride_readout()
 	if ro != null:
 		# いちばん ふくらんだ ときの 大きさ（まんなかを 中心に ふくらむ）
-		var r := Rect2(ro.global_position, ro.size)
+		var r := Rect2(ro.global_position, ro.size.max(ro.get_combined_minimum_size()))
 		out["readout"] = r.grow_individual(r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5, r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5)
 	if _banner != null:
 		out["clear"] = Rect2(get_global_rect().position + _banner.position, _banner.size)   # ふくらむ 前の 大きさ（さいごの 大きさ）

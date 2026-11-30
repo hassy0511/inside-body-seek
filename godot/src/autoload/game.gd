@@ -67,6 +67,14 @@ var _found_place := ""
 
 ## 自動テスト用：true のとき カードやメッセージの待ちを短くする
 var testing := false
+## 1 話の たびの あいだ のこる もの（"saliva"：口で あつめた だえきの しずく。しょくどうで つかう）。話を はじめる たびに 空。
+## 口の とおりみちを とばした・つづきから しょくどうに 入った ときは 2（SKIP_SALIVA。とばしても そんしない）
+var trip: Dictionary = {}
+const SKIP_SALIVA := 2
+## さいごに おえた とおる 遊びの けっか（みちの ちずの スタンプ）：{"scene", "result", "new", "better"}。無ければ 空
+var last_pass: Dictionary = {}
+## テスト・記録用：場面の 辞書に 上から 書く キーと 値（{"step": 3.0} など。子どもの 画面からは 使わない）
+var test_overrides: Dictionary = {}
 
 
 func _ready() -> void:
@@ -186,6 +194,8 @@ func start_episode(ep_id: String, from_phase := "consult", from_scene := 0, gues
 	_review = false
 	skip_pass = false
 	found_cards.clear()
+	trip = {}
+	last_pass = {}
 	if from_phase == "hop":
 		# とちゅうから みちの ちずへ（撮影・テスト用）：from_scene を おえた ところ。-1 は 入口（とおりみちを とばす）
 		skip_pass = from_scene < 0
@@ -271,6 +281,7 @@ func _enter(p: String, back := false) -> void:
 					_hop(-1, EpisodeDB.next_scene(episode, -1, true)), CONNECT_ONE_SHOT)
 			_set_screen(jr)
 		"scene":
+			_fill_trip(scene_index)
 			_start_level(EpisodeDB.scene_stage(episode, scene_index))
 		"after":
 			var a: Dictionary = episode["scenes"][scene_index].get("after", {})
@@ -333,6 +344,16 @@ func _after_done() -> void:
 		_enter("exit")
 
 
+## だえきの しずく：口の とおりみちを 遊ばずに（とばした・つづきから）その あとの 場面に 来たら SKIP_SALIVA こ
+func _fill_trip(i: int) -> void:
+	if trip.has("saliva"):
+		return
+	for k in i:
+		if EpisodeDB.gives_saliva(episode, k):
+			trip["saliva"] = SKIP_SALIVA
+			return
+
+
 ## みちの ちずを 出す（from ＝ おえた 場面。-1 は 入口）
 func _hop(from: int, to: int) -> void:
 	hop_from = from
@@ -357,12 +378,21 @@ func _on_karte_finished(go_next: bool) -> void:
 func start_stage(place_id: String) -> void:
 	episode = {}
 	phase = ""
+	trip = {}   # 場所だけ（カルテで ない）：前の カルテで あつめた だえきを もちこまない
 	found_cards.clear()
 	_start_level(StageDB.get_stage(place_id))
 
 
 ## stage ＝ 場所の 辞書（場所モード）か、EpisodeDB.scene_stage() の 辞書（場所の 写し ＋ 場面の 上書き）
 func _start_level(stage: Dictionary) -> void:
+	if not test_overrides.is_empty():
+		stage = stage.duplicate(true)
+		for k in test_overrides:
+			stage[k] = test_overrides[k]
+		if test_overrides.has("step"):
+			stage["step"] = int(test_overrides["step"])
+			if stage.has("ladder"):
+				stage["rung"] = StageDB.ladder_row(stage, stage["step"])
 	unload_level()
 	_clear_screen()
 	current_stage_id = stage["id"]
@@ -419,6 +449,7 @@ func _on_level_cleared(place_id: String, no_damage: bool) -> void:
 		return
 	var id: String = episode["id"]
 	SaveData.record_scene(id, scene_index, no_damage)          # ハートの 印は 場面ごと・回を またいで たまる
+	_record_pass()
 	# ここまでは「つづきから」で もどれる。つづきの 記録は 1 つだけ なので、クリアずみの 話を
 	# 遊びなおして いる ときは、ほかの 話（まだ とちゅう）の つづきを 上書きしない
 	var r := SaveData.resume()
@@ -433,6 +464,18 @@ func _on_level_cleared(place_id: String, no_damage: bool) -> void:
 	else:
 		_found_place = place_id
 		_enter("cards")
+
+
+## とおる 遊びの けっか（Level.pass_result）：いちばん よい けっかと ease を のこし、みちの ちずの スタンプに わたす。
+## 口の だえきは この 話の しょくどうへ もって いく
+func _record_pass() -> void:
+	if level == null or not is_instance_valid(level) or level.pass_result.is_empty():
+		return
+	var r: Dictionary = level.pass_result
+	var got := SaveData.record_pass(episode["id"], scene_index, r)
+	last_pass = {"scene": scene_index, "result": r, "new": got["new"], "better": got["better"]}
+	if r.get("kind") == "saliva" and level.saliva_run != null:
+		trip["saliva"] = level.saliva_run.keep()
 
 
 func show_ending() -> void:

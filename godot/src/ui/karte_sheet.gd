@@ -64,7 +64,7 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 	rrow.name = "Route"
 	rrow.add_theme_constant_override("separation", 12)
 	rrow.add_child(T.label("とおった みち", 18, ROUTE_INK))
-	rrow.add_child(RouteLine.inline(EpisodeDB.stops(ep), 18, T.INK))
+	rrow.add_child(RouteLine.inline(EpisodeDB.stops(ep), 18, T.INK, ep["id"]))
 	foot.add_child(rrow)
 	# げんいんの タイプ：はんこの ような ふだ ＋ ひとこと を 1 行ずつ
 	var prow := HBoxContainer.new()

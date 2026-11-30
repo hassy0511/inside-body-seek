@@ -15,7 +15,10 @@ const TITLE_SIZE := 22       # だいめいの 字（ことばの とちゅう�
 const TITLE_MIN := 18
 const TITLE_LINES := 3
 const GAP := 12.0
-const MAX_TILES := 6          # 1 列に ならぶ 数（どの 場面でも これより 多くは みつからない。テストが 見る）
+const MAX_TILES := 6          # 1 列に ならぶ 数。これより 多い ときは 2 列（ROW2_*）
+const MAX_ALL := 8            # 2 列で ならぶ 数（どの 場面でも これより 多くは みつからない。テストが 見る。しょくどうは 8 まい）
+const ROW2_PIC := Vector2(84, 84)   # 2 列の ときの 絵（タイルを ひくく する）
+const ROW2_GAP := 10.0
 const ROW_Y := 168.0          # ピコの ふきだしの 下の はし（56 ＋ 高さ）が ROW_Y − 8 まで。タイルの 列は この 下と 主ボタンの 上の あいだの まんなか
 const BUTTON_Y := 548.0
 const SAY_TEXT := "えらぶと よめるよ。あとで ずかんでも よめるよ。"
@@ -26,6 +29,7 @@ var tiles: Array[Button] = []    # テストが 押す
 var button: Button               # 主ボタン「つぎへ ▶」
 var popup: Control = null        # いま 開いて いる カード（テストが 見る）
 var _titles: Array[Label] = []
+var rows := 1                    # タイルの 列の かず（7 まい いじょうで 2。テストが 見る）
 var row_y := ROW_Y               # タイルの 列の 上の はし（box の 中。テストが 見る）
 var _bubble: PanelContainer
 
@@ -57,8 +61,10 @@ func _ready() -> void:
 	# タイルの ならび（よこは まんなかに よせる。たては ふきだしと 主ボタンの あいだの まんなか）。
 	# だいめいが みんな 1 行なら タイルを ひくく する（2 行の だいめいが ある 場所は わざと 折って いるので ひくく しない）
 	var n := keys.size()
-	var row_w := n * TILE.x + maxf(n - 1, 0) * GAP
-	var x0 := (1180.0 - row_w) * 0.5
+	# 7 まい いじょうは 2 列（上の 列に 半分 より 1 まい 多く）。タイルの 幅は 同じ（だいめいの 折りかたを かえない）
+	rows = 2 if n > MAX_TILES else 1
+	var cols := int(ceil(float(n) / float(rows)))
+	var pic_size := ROW2_PIC if rows == 2 else PIC
 	var tile := Vector2(TILE.x, TILE.y)
 	var one_line := true
 	for key in keys:
@@ -67,23 +73,31 @@ func _ready() -> void:
 			one_line = false
 	if one_line:
 		tile.y = TILE_SHORT
-	row_y = ROW_Y + floorf((BUTTON_Y - ROW_Y - tile.y) * 0.5)
+	if rows == 2:
+		# 上と 下に 8 px ずつ あけて まんなかに（主ボタンの 上 8 px は あける）
+		tile.y = floorf((BUTTON_Y - ROW_Y - 16.0 - ROW2_GAP) * 0.5)
+	var block_h := tile.y * rows + ROW2_GAP * (rows - 1)
+	row_y = ROW_Y + floorf((BUTTON_Y - ROW_Y - block_h) * 0.5)
 	for i in n:
 		var key: String = keys[i]
 		var card := StageDB.card(stage_id, key)
 		var b := Button.new()
 		b.name = "Tile_%s" % key
-		b.position = Vector2(x0 + i * (tile.x + GAP), row_y)
+		var r := i / cols
+		var c := i % cols
+		var in_row := mini(cols, n - r * cols)
+		var x0 := (1180.0 - (in_row * TILE.x + maxf(in_row - 1, 0) * GAP)) * 0.5
+		b.position = Vector2(x0 + c * (tile.x + GAP), row_y + r * (tile.y + ROW2_GAP))
 		b.size = tile
 		b.custom_minimum_size = tile
 		_style_tile(b, false)
 		var vb := VBoxContainer.new()
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.position = Vector2(10, 10)
-		vb.size = Vector2(tile.x - 20, tile.y - 20)
-		vb.add_theme_constant_override("separation", 6)
+		vb.position = Vector2(10, 8 if rows == 2 else 10)
+		vb.size = Vector2(tile.x - 20, tile.y - (16 if rows == 2 else 20))
+		vb.add_theme_constant_override("separation", 2 if rows == 2 else 6)
 		b.add_child(vb)
-		var pic := CardPopup.picture(key, stage_id, PIC, false)   # タイルは 止まった 絵（ななめ前）
+		var pic := CardPopup.picture(key, stage_id, pic_size, false)   # タイルは 止まった 絵（ななめ前）
 		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		vb.add_child(pic)
 		var tt := String(card.get("title", ""))
@@ -109,10 +123,16 @@ func _ready() -> void:
 			finished.emit())
 	box.add_child(button)
 	# 矢印の 行き先：タイルの 下は 主ボタン、主ボタンの 上と ひだりは タイル。はしでは とまる
+	# 2 列の ときは 上の 列の 下 ＝ 下の 列（同じ 位置か いちばん 近い もの）、下の 列の 上 ＝ 上の 列
 	for i in tiles.size():
 		var b := tiles[i]
+		var r := i / cols
 		b.focus_neighbor_bottom = b.get_path_to(button)
 		b.focus_neighbor_top = NodePath(".")
+		if rows == 2 and r == 0:
+			b.focus_neighbor_bottom = b.get_path_to(_nearest_tile(b, 1, cols))
+		elif rows == 2 and r == 1:
+			b.focus_neighbor_top = b.get_path_to(_nearest_tile(b, 0, cols))
 		b.focus_neighbor_left = NodePath(".") if i == 0 else b.get_path_to(tiles[i - 1])
 		b.focus_neighbor_right = b.get_path_to(button) if i == tiles.size() - 1 else b.get_path_to(tiles[i + 1])
 	button.focus_neighbor_right = NodePath(".")
@@ -125,6 +145,17 @@ func _ready() -> void:
 		button.focus_neighbor_left = button.get_path_to(tiles[tiles.size() - 1])
 	set_focus(button)
 	lock()
+
+
+## 列 row の タイルで、b と よこの 位置が いちばん 近い もの
+func _nearest_tile(b: Button, row: int, cols: int) -> Button:
+	var best: Button = null
+	for k in tiles.size():
+		if k / cols != row:
+			continue
+		if best == null or absf(tiles[k].position.x - b.position.x) < absf(best.position.x - b.position.x):
+			best = tiles[k]
+	return best
 
 
 ## だいめいの 折れて よい ところ：空白の あと・「（」の 前・ひらがなと カタカナの さかい（「かぜ｜ウイルス｜だいおう」）。
@@ -247,8 +278,8 @@ func open(i: int) -> void:
 
 ## はみ出し（テストが 見る）
 func overflow() -> String:
-	if keys.size() > MAX_TILES:
-		return "カードが %d まい（%d まいまで）" % [keys.size(), MAX_TILES]
+	if keys.size() > MAX_ALL:
+		return "カードが %d まい（%d まいまで）" % [keys.size(), MAX_ALL]
 	for i in _titles.size():
 		var l := _titles[i]
 		if l.get_line_count() > TITLE_LINES:
@@ -272,11 +303,19 @@ func overflow() -> String:
 				return "タイル %s の だいめいの 行「%s」が じょしで はじまる" % [keys[i], ln]
 	if _bubble.get_combined_minimum_size().y > ROW_Y - 56.0 - 8.0:
 		return "ふきだしが 高い"
+	var top := INF
+	var bottom := -INF
 	for b in tiles:
 		if b.position.y < ROW_Y or b.position.y + b.size.y > BUTTON_Y - 8.0:
 			return "タイル %s が ふきだしと 主ボタンの あいだに 入らない（y %.0f〜%.0f）" % [b.name, b.position.y, b.position.y + b.size.y]
-		if absf((b.position.y - ROW_Y) - (BUTTON_Y - b.position.y - b.size.y)) > 2.0:
-			return "タイルの 列が ふきだしと 主ボタンの まんなかに ない"
+		top = minf(top, b.position.y)
+		bottom = maxf(bottom, b.position.y + b.size.y)
+		# だいめいが タイルの 中に 入る（2 列の ひくい タイル）
+		for t in _titles:
+			if t.get_parent().get_parent() == b and t.get_combined_minimum_size().y + t.get_parent().position.y + t.position.y > b.size.y + 0.5:
+				return "タイル %s の だいめいが タイルの 下に はみ出す" % b.name
+	if not tiles.is_empty() and absf((top - ROW_Y) - (BUTTON_Y - bottom)) > 2.0:
+		return "タイルの 列が ふきだしと 主ボタンの まんなかに ない"
 	return ""
 
 

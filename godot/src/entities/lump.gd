@@ -11,6 +11,10 @@ var radius := 1.4
 var prog := 0.0          # 道の 上の 位置（m）
 var side := 0.0          # よこの ずれ（m。右が ＋）
 var base_speed := 4.0
+var carried := false     # なみの わが おして はこんで いる（船に ぶつからない）
+var gone := false        # い（胃）に 入った
+var ghost := false       # 5 かい おちた あと：すけて ぶつからない（peristalsis.gd の やさしく）
+var spent := 0.0         # ぶつかった・すべった あと この 秒は もう ぶつからない
 var _wobble := 0.0       # ゆれの 大きさ（ぶつかると 1）
 var _t := 0.0
 var _body: Node3D
@@ -36,8 +40,10 @@ func _ready() -> void:
 	collision_mask = 0
 	monitoring = false
 	var cs := CollisionShape3D.new()
-	var s := SphereShape3D.new()
+	# 当たりは たての 円柱（球だと、まるい くだの かべぎわを とおる 船は 1.4 m ほど 高く、よこに ならんでも 上を ぬけた）
+	var s := CylinderShape3D.new()
 	s.radius = radius * 0.85
+	s.height = radius * 2.0 + 3.0
 	cs.shape = s
 	add_child(cs)
 	_body = Node3D.new()
@@ -79,6 +85,7 @@ func wobble() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	spent = maxf(spent - delta, 0.0)
 	_wobble = maxf(_wobble - delta * 1.2, 0.0)
 	var a := 0.04 + 0.22 * _wobble
 	var w := sin(_t * (5.0 + 9.0 * _wobble)) * a
@@ -95,6 +102,8 @@ func _fade() -> void:
 	var a := lerpf(1.0, smoothstep(HIDE_NEAR, FADE_FAR, camd), _behind()) * smoothstep(CLOSE_HIDE, CLOSE_FADE, camd)
 	if a < 1.0 and _near_ship():
 		a = 1.0
+	if ghost:
+		a = minf(a, 0.35)
 	alpha = a
 	_body.visible = a > 0.01
 	if a >= 0.99:

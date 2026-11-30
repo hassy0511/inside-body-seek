@@ -33,6 +33,8 @@ var external_push := Vector3.ZERO
 ## なみ（ぜんどううんどう）に のって いる あいだ、この むきに この はやさ（m/s）より おそく ならない（毎フレーム 0 に もどる。peristalsis.gd が 入れる）
 var carry_dir := Vector3.ZERO
 var carry_speed := 0.0
+## なみに のって いる あいだは 前への はやさを なみと ぴったり 同じに する（↑ も ↓ も きかない。しょくどう）。毎フレーム 0 に もどる
+var carry_exact := false
 ## やわらかい ものに ぶつかって ゆっくりに なって いる のこりの 秒（ハートは へらない）
 var slow_time := 0.0
 const SLOW_MULT := 0.45
@@ -99,6 +101,7 @@ var _in_pool_now := false
 ## テスト用：ここに座標を入れると その方向へ自動で動く
 var autopilot_target: Vector3 = Vector3.INF
 var autopilot_shoot := false
+var autopilot_dash := true    # 自動操縦で ダッシュするか（しょくどうの なみの 上では しない：テストが ダッシュに たよらない）
 
 
 func _ready() -> void:
@@ -213,7 +216,7 @@ func _physics_process(delta: float) -> void:
 			if to.length() > 0.6:
 				dir = to.normalized()
 			shoot = autopilot_shoot
-			dash = true
+			dash = autopilot_dash
 		else:
 			dash = Input.is_action_pressed("dash")
 			shoot = Input.is_action_pressed("action")
@@ -238,7 +241,7 @@ func _physics_process(delta: float) -> void:
 	if carry_speed > 0.0 and hit_stun <= 0.0:
 		# なみに のって いる：前へは なみの はやさまで おされる（よこは じぶんで うごける）
 		var along := target_vel.dot(carry_dir)
-		if along < carry_speed:
+		if along < carry_speed or carry_exact:
 			target_vel += carry_dir * (carry_speed - along)
 	steer(target_vel, ACCEL if hit_stun <= 0.0 else 5.0, delta)
 	velocity = _tube_start_guard(velocity, true)   # はねかえり（hurt・bump）も はじめから 外へ 出さない
@@ -279,6 +282,7 @@ func _physics_process(delta: float) -> void:
 	speed_mult = 1.0
 	external_push = Vector3.ZERO
 	carry_speed = 0.0
+	carry_exact = false
 	# ふつうは カメラが うごいた あとに 置く（camera_moved）。カメラが 無い・とめて ある ときは ここで
 	if camera == null or not camera.has_method("_step") or not camera.can_process():
 		_update_arrow(delta)
@@ -319,7 +323,7 @@ func _only_friend_contact() -> bool:
 ## うごこうとしているのに 5 秒以上 その場から動けないときは、少し後ろへ押し戻す。
 ## それでもだめなら チェックポイントへ戻す。
 func _check_stuck(delta: float, dir: Vector3) -> void:
-	if dir.length() < 0.1 or _respawning or get_slide_collision_count() == 0 or _only_friend_contact() or _at_tube_end(dir):
+	if dir.length() < 0.1 or _respawning or get_slide_collision_count() == 0 or _only_friend_contact() or _at_tube_end(dir) or _held_by_door():
 		_stuck_time = 0.0
 		_stuck_from = global_position
 		return
@@ -357,6 +361,14 @@ func _check_stuck(delta: float, dir: Vector3) -> void:
 			_face_restart()
 			Game.say("あれ？ ぬけられない。チェックポイントから やりなおそう。", 3.0)
 		_stuck_from = global_position
+
+
+## しょくどうの い（胃）の とびらが しまって いて、まって いる（はさまった ことに しない。つぎの なみで ひらく）
+func _held_by_door() -> bool:
+	if level == null:
+		return false
+	var peri = level.get("peristalsis")
+	return peri != null and bool(peri.get("door_holding"))
 
 
 ## くだの 場所で 道の おわりより 先（とじた おくの ふたの 前）に いて、まえへ おして いるか。

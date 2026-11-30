@@ -35,6 +35,10 @@
   "recipe": "c70de7f221e58556",
   "md5": "9746a0f9a41fcbfb56c2942dd5e157a0"
  },
+ "bubble_bump": {
+  "recipe": "52710887a2f352d0",
+  "md5": "f4413777ca61a21990fc3c7682b6d5a4"
+ },
  "card": {
   "recipe": "a4751728aa9dde7b",
   "md5": "6d39f2c794d418a3eb2e2ba071573eab"
@@ -71,6 +75,10 @@
   "recipe": "725656504548437d",
   "md5": "9aa83d82929b4ecc75c95e87e1ce83ee"
  },
+ "gate_lit": {
+  "recipe": "776a5d937bc00959",
+  "md5": "be115395da699b4cb0ee2449d1887688"
+ },
  "gate_open": {
   "recipe": "65152fffd8b5049d",
   "md5": "176e1edcad8ab67a3c2e656494d1d057"
@@ -83,9 +91,17 @@
   "recipe": "8bd0f35522224aee",
   "md5": "70ff88e56bdb150f9ba25851655d745e"
  },
+ "gulp": {
+  "recipe": "d8e2decd7d59ef8a",
+  "md5": "019c0973cd777ac23f530542ffd8bbc7"
+ },
  "heal": {
   "recipe": "e8db4ade5b4d4e28",
   "md5": "2485ef7e5ad7b31957935cc5713968c4"
+ },
+ "heartbeat": {
+  "recipe": "afb1869da00b4441",
+  "md5": "2248b9c093826a06db425f4b0fc2bdf9"
  },
  "hit": {
   "recipe": "65584b15e44abefb",
@@ -115,9 +131,21 @@
   "recipe": "2ef74d747efaa96e",
   "md5": "867033ff6403856b12be4a7d5bbcc5c9"
  },
+ "saliva": {
+  "recipe": "cbfd98c19be00728",
+  "md5": "ba6b1e28c77f84ac71a4e3049d8255b8"
+ },
  "shoot": {
   "recipe": "6b6633f022eeb6da",
   "md5": "004e652b09a7ebbb3bf04f58828309df"
+ },
+ "slip": {
+  "recipe": "8c640c4efdb1b32d",
+  "md5": "1a5ecfca519ed619e7a6e601a3a732a0"
+ },
+ "stamp": {
+  "recipe": "109ccb701fdcef3a",
+  "md5": "2f21c772e0e2de84819afc3bfa6a34f2"
  },
  "valve_pass": {
   "recipe": "82cc9f9861284f2d",

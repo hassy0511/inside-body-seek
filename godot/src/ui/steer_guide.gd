@@ -64,6 +64,10 @@ func texts() -> Array[String]:
 
 
 func _process(delta: float) -> void:
+	# 左上の よみだし（口の だえき・しょくどうの なみ。"RideReadout"）が あれば その 下へ（あとから できる）
+	var ro := get_parent().get_node_or_null("RideReadout") as Control if get_parent() != null else null
+	if ro != null and ro.visible:
+		position.y = maxf(POS.y, ro.position.y + maxf(ro.size.y, ro.get_combined_minimum_size().y) * 1.08 + 8.0)
 	if _closing:
 		modulate.a = maxf(modulate.a - delta * 2.5, 0.0)
 		if modulate.a <= 0.0:

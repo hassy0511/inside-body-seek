@@ -24,7 +24,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##                     enter:ep02+cleared で クリアずみ（遊びなおし）：「とおりみちを とばす」の ボタンが 出る
 ##   hop:ep02:0        みちの ちず：場面 0 を おえた あと（つぎの 場面へ）。hop:ep02:-1 は「とおりみちを とばす」を
 ##                     えらんだ とき（入口 → さいしょの ふつうの 場面）。+t0／+t50／+t100 で ミクロごうの 動き。
-##                     +as_kenta などで ほかの 患者の 地図に して 見る
+##                     +as_kenta などで ほかの 患者の 地図に して 見る。+tier1〜3 で おえた 場面の けっか（スタンプ）を セーブに 入れて から
 ##   guide:mouth       はじめての そうじゅうの てびき（場所だけ。+touch で タッチの 絵）
 ##   bodymaps          4 人の からだの地図を ならべる（絵が 無い 人は コードで 描く 仮の 地図）
 ##   after:ep03:0      場面 0 の あとの はなし
@@ -233,6 +233,13 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		for f in flags:
 			if f.begins_with("as_"):
 				who = f.substr(3)
+		# +tier1／+tier2／+tier3：おえた 場面の とおる 遊びの けっかを セーブに 入れて おく（スタンプが 出る）
+		for f in flags:
+			if f.begins_with("tier") and num >= 0:
+				var place: String = EpisodeDB.get_episode(ep_id)["scenes"][num]["place"]
+				var tier := int(f.substr(4))
+				var kind := "saliva" if place == "mouth" else "wave"
+				SaveData.record_pass(ep_id, num, {"kind": kind, "tier": tier, "value": [0, 1, 3][tier - 1]})
 		Game.start_episode(ep_id, "hop", num, guess)
 		if who != "":
 			# ほかの 患者の 地図で 見る（+as_kenta など。まだ その 患者の 話が 無くても 地図の 形を 見られる）

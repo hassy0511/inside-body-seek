@@ -6,6 +6,9 @@ signal activated(cp: Checkpoint)
 
 var active := false
 var level: Node = null
+## はたを 出さない（ハートが へらない 場面：とおりみち・しょくどう。Level.flags_shown()）。
+## さわると だまって もどる 点に なるだけ（ゆかが 無い ときの もどし）
+var hidden := false
 var _flag: MeshInstance3D
 var _pole: MeshInstance3D
 ## 旗と さおの こさ（0 ＝ 見えない）。カメラが 近づくと うすく する（テストも 見る）
@@ -34,6 +37,10 @@ func _ready() -> void:
 	s.radius = 3.0
 	cs.shape = s
 	add_child(cs)
+	add_to_group("checkpoint")
+	if hidden:
+		set_process(false)
+		return
 	var pole := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
 	pm.top_radius = 0.08
@@ -51,7 +58,6 @@ func _ready() -> void:
 	_flag.position = Vector3(0.7, 2.5, 0)
 	_flag.material_override = ModelLib.flat_material(Color(0.7, 0.7, 0.75))
 	add_child(_flag)
-	add_to_group("checkpoint")
 
 
 static func flag_alpha_at(dist: float) -> float:
@@ -83,6 +89,9 @@ func on_player_touch(_player: Node) -> void:
 	if active:
 		return
 	active = true
+	if hidden:
+		activated.emit(self)
+		return
 	_flag.material_override = ModelLib.flat_material(Color(0.3, 0.9, 0.5), Color(0.2, 0.8, 0.3))
 	_apply_alpha()
 	Sfx.play("checkpoint")

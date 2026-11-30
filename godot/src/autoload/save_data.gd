@@ -3,6 +3,7 @@ extends Node
 ## v3：ハートの 印（nd）は 場面の キーごと（scene_key：場所の id。同じ 場所の 2 回め からは「nose#1」）。
 ##     場面の 番号は とおりみちが 入ると ずれるので 使わない。つづきには おえた 場面の キーも 書く。
 ## v2（場面の 番号ごと）は V2_PLACES で 場所に 読みかえて 引きつぐ（とおりみちを 入れる 前の 場面）。
+## とおる 遊びの けっか（pass_best・pass_ease・pass_last）は v3 の まま 足した キー。無い セーブ（前の v3・v2）は 空で 読む。
 
 const VERSION := 3
 ## v2 の ときの 各話の 場面の 場所（v2 の nd と つづきの 番号を 場所に 読みかえる。かえない こと）
@@ -26,6 +27,9 @@ func _defaults() -> Dictionary:
 		"cards_new": [],       # みつけたが まだ 開いて いない カード（cards_seen の 一部。ずかんに しるし）。無い セーブは みんな 読んだ ことに する
 		"opening_seen": false,
 		"steer_guide_seen": false,   # はじめての そうじゅうの てびき（steer_guide.gd）を おえた
+		"pass_best": {},       # とおる 遊びの いちばん よい けっか：ep_id -> {場面の キー: {"kind": 文字, "tier": 1〜3, "value": 数}}（よく なった ときだけ かわる）
+		"pass_ease": {},       # 場所 -> 0〜2。つづけて うまく いかなかった 場所を その だん だけ やさしく する（EpisodeDB.place_ease。口には 出さない）
+		"pass_last": {},       # 場所 -> さいごの 2 かいの tier（ease を きめる）
 		"settings": {"volume": 0.8, "touch": "auto", "unlock_all": false},
 	}
 
@@ -72,6 +76,7 @@ func load_data() -> void:
 		data["opening_seen"] = parsed["opening_seen"]
 	if parsed.get("steer_guide_seen") is bool:
 		data["steer_guide_seen"] = parsed["steer_guide_seen"]
+	_read_pass(parsed)
 	if parsed.get("episodes") is Dictionary:
 		for id in parsed["episodes"].keys():
 			var e = parsed["episodes"][id]
@@ -87,6 +92,40 @@ func load_data() -> void:
 		# v2 から 読みかえた：元の ファイルは 写して のこし、新しい 形で 書きなおす
 		DirAccess.copy_absolute(path, "%s.v%d.json" % [path.get_basename(), ver])
 		save()
+
+
+## とおる 遊びの けっかを 読む（型が ちがう ものは すてる。JSON の 数は float で くる）
+func _read_pass(parsed: Dictionary) -> void:
+	var pb = parsed.get("pass_best")
+	if pb is Dictionary:
+		for ep_id in pb.keys():
+			if not (pb[ep_id] is Dictionary) or not EpisodeDB.ids().has(String(ep_id)):
+				continue
+			var out := {}
+			for k in pb[ep_id].keys():
+				var r = pb[ep_id][k]
+				if k is String and r is Dictionary and r.get("kind") is String and _num(r.get("tier")) and _num(r.get("value")):
+					out[k] = {"kind": r["kind"], "tier": clampi(int(r["tier"]), 1, 3), "value": int(r["value"])}
+			if not out.is_empty():
+				data["pass_best"][String(ep_id)] = out
+	var pe = parsed.get("pass_ease")
+	if pe is Dictionary:
+		for k in pe.keys():
+			if k is String and _num(pe[k]):
+				data["pass_ease"][k] = clampi(int(pe[k]), 0, EASE_MAX)
+	var pl = parsed.get("pass_last")
+	if pl is Dictionary:
+		for k in pl.keys():
+			if k is String and pl[k] is Array:
+				var tiers: Array = []
+				for t in pl[k]:
+					if _num(t):
+						tiers.append(clampi(int(t), 1, 3))
+				data["pass_last"][k] = tiers.slice(maxi(tiers.size() - 2, 0))
+
+
+static func _num(v) -> bool:
+	return v is int or v is float
 
 
 ## ハートの 印を {場面の キー: bool} に する。v2 は 場面の 番号の 配列（V2_PLACES で 場所に 読みかえる。v2 の 話に 同じ 場所の くりかえしは ないので キー ＝ 場所。知らない 話は すてる）
@@ -211,6 +250,48 @@ func record_scene(ep_id: String, scene: int, no_damage: bool) -> void:
 		var key := scene_key(EpisodeDB.get_episode(ep_id), scene)
 		e["nd"][key] = _yes(e["nd"].get(key)) or no_damage
 	save()
+
+
+## とおる 遊びの けっか（Level.pass_result）を のこす。いちばん よい けっかは tier か value が よく なった ときだけ かわる。
+## ease（場所ごと）：さいごの 2 かいが どちらも tier 1 なら ＋1（EASE_MAX まで）、tier 3 なら −1。
+## 返す：{"new": はじめての けっか, "better": 前より よい（new も ふくむ）, "best": いちばん よい けっか}
+const EASE_MAX := 2
+
+func record_pass(ep_id: String, scene: int, result: Dictionary) -> Dictionary:
+	var ep := EpisodeDB.get_episode(ep_id) if EpisodeDB.ids().has(ep_id) else {}
+	var key := scene_key(ep, scene)
+	var tier := clampi(int(result.get("tier", 1)), 1, 3)
+	var value := int(result.get("value", 0))
+	var r := {"kind": String(result.get("kind", "")), "tier": tier, "value": value}
+	if key == "" or r["kind"] == "":
+		return {"new": false, "better": false, "best": r}
+	if not data["pass_best"].has(ep_id):
+		data["pass_best"][ep_id] = {}
+	var old = data["pass_best"][ep_id].get(key)
+	var is_new: bool = not (old is Dictionary)
+	var better: bool = is_new or tier > int(old["tier"]) or (tier == int(old["tier"]) and value > int(old["value"]))
+	if better:
+		data["pass_best"][ep_id][key] = r
+	var place: String = ep["scenes"][scene].get("place", "")
+	var last: Array = data["pass_last"].get(place, [])
+	last = last + [tier]
+	last = last.slice(maxi(last.size() - 2, 0))
+	data["pass_last"][place] = last
+	var ease := int(data["pass_ease"].get(place, 0))
+	if tier >= 3:
+		ease -= 1
+	elif last.size() >= 2 and last[0] == 1 and last[1] == 1:
+		ease += 1
+	data["pass_ease"][place] = clampi(ease, 0, EASE_MAX)
+	save()
+	return {"new": is_new, "better": better, "best": data["pass_best"][ep_id][key]}
+
+
+## いちばん よい けっか（無ければ 空）
+func pass_best(ep_id: String, scene: int) -> Dictionary:
+	var ep := EpisodeDB.get_episode(ep_id) if EpisodeDB.ids().has(ep_id) else {}
+	var r = data["pass_best"].get(ep_id, {}).get(scene_key(ep, scene))
+	return r if r is Dictionary else {}
 
 
 func record_clear(ep_id: String) -> void:

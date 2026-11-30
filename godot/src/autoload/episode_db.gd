@@ -17,12 +17,15 @@ extends Node
 const SEASON_COMPLETE := false   # 10 話 そろったら true（さいごの カルテの あとに エンディングを 出す）
 
 const PATIENTS := {
-	"hana": {"name": "はなちゃん", "color": Color(1.0, 0.72, 0.8)},
-	"kenta": {"name": "けんたくん", "color": Color(0.62, 0.86, 1.0)},
-	"papa": {"name": "おとうさん", "color": Color(0.6, 0.9, 0.75)},
-	"jiji": {"name": "おじいちゃん", "color": Color(1.0, 0.86, 0.35)},
+	"hana": {"name": "はなちゃん", "color": Color(1.0, 0.72, 0.8), "adult": false, "bpm": 90},
+	"kenta": {"name": "けんたくん", "color": Color(0.62, 0.86, 1.0), "adult": false, "bpm": 90},
+	"papa": {"name": "おとうさん", "color": Color(0.6, 0.9, 0.75), "adult": true, "bpm": 70},
+	"jiji": {"name": "おじいちゃん", "color": Color(1.0, 0.86, 0.35), "adult": true, "bpm": 70},
 }
 const PICO := {"name": "ドクター・ピコ", "color": Color(0.75, 0.92, 1.0)}
+
+## adult：おとなか（しょくどうの 左上に センチを 出すのは おとなだけ）。bpm：しずかな ときの しんぱく（1 ぷんに うつ かず。
+## しょくどうの となりの しんぞうの どくん どくん。こどもは おとなより はやい）
 
 ## 不調の パターン（story.md 3 章）。カルテの 紙に「げんいんの タイプ」として 出る
 const PATTERNS := {
@@ -88,7 +91,7 @@ const MAX := {
 	"title": 24, "line": 90, "q": 40, "say": 70, "label": 20, "enter": 60, "exit": 60,
 	"intro": 45, "goal_say": 45, "clear_say": 30, "hint": 60, "mission": 30, "each_say": 30, "done_say": 30,
 	"banner": 20, "thanks": 60, "karte": 62, "quiz_q": 40, "quiz_choice": 20, "explain": 90,
-	"pass_say": 70, "pass_to": 30,
+	"pass_say": 70, "pass_to": 30, "twist": 40,
 }
 ## 1 話の 場面の 数：ぜんぶで MAX_SCENES こまで、とおりみちで ない 場面は MAX_PLAY_SCENES こまで
 const MAX_SCENES := 5
@@ -163,15 +166,16 @@ const EPISODES: Array[Dictionary] = [
 			{
 				"place": "mouth",
 				"pass": true,
-				"say": "ここは くち（口）。は（歯）で たべものを かみくだいて、だえきで やわらかく する ところだよ。",
+				"say": "くちの だえきは、たべものを やわらかく して、つるっと のみこみやすく するよ。",
+				"to": "だえきを あつめて のどへ いこう",
 				"hints": [],
 			},
 			{
 				"place": "esophagus",
-				"intro": "かまずに のみこんだ かたまりが ごろごろ！ よけながら なみに のって くだろう。",
+				"intro": "かたまりが ごろごろ！ よけて なみに のろう！",
 				"lumps": 9,
 				"hints": [
-					{"at": 9.0, "text": "← → キーで かたまりを よけよう。ぶつかると なみから おちちゃう。", "text_touch": "ひだりの まるを よこに ひいて かたまりを よけよう。ぶつかると なみから おちちゃう。"},
+					{"at": 7.0, "unless": "steered", "text": "← → キーで かたまりを よけよう。", "text_touch": "まるを よこに ひいて かたまりを よけよう。"},
 				],
 				"missions": [
 					{"type": "reach", "text": "かたまりを よけて い（胃）へ いこう"},
@@ -180,7 +184,7 @@ const EPISODES: Array[Dictionary] = [
 				"after": {"banner": "てがかり はっけん！", "lines": [
 					{"who": "pico", "text": "しょくどうの きんにくは なみの ように じゅんばんに しまって、たべものを い（胃）へ おくるんだ。\nこれを「ぜんどううんどう」と いうよ。"},
 					{"who": "pico", "text": "でも おおきな かたまりが いっぱい だったね。\nよく かまないと、い（胃）は たくさん はたらかないと いけないんだ。"},
-					{"who": "pico", "text": "たべものは しょくどうに のこらないよ。のみこんで から 10びょう くらいで い（胃）に つくんだ。\nつぎは い（胃）の なかを しらべよう！"},
+					{"who": "pico", "text": "ごっくん 1かいで、なみが 1つ。とちゅうで のこった ものが あると、しょくどうは もういちど おして くれるんだ。\nつぎは い（胃）の なかを しらべよう！"},
 				]},
 			},
 			{
@@ -232,13 +236,16 @@ const EPISODES: Array[Dictionary] = [
 			{
 				"place": "mouth",
 				"pass": true,
-				"say": "ここは くち（口）。は（歯）で たべものを かみくだいて、だえきで やわらかく する ところだよ。",
+				"say": "だえきは たべものを つるっと のみこみやすく するんだ。",
+				"to": "だえきを あつめて のどへ いこう",
+				"intro": "だえきが ぴゅっと でた ときに とろう！",
 				"hints": [],
 			},
 			{
 				"place": "esophagus",
 				"pass": true,
-				"say": "ここは しょくどう（食道）。かべが なみの ように うごいて、たべものを い（胃）へ おくる くだだよ。",
+				"say": "ここは しょくどう（食道）。すぐ そばで しんぞうが どくん どくん。かべの なみが のみこんだ ものを い（胃）へ おくるよ。",
+				"to": "あわを よけて い（胃）へ いこう",
 				"hints": [],
 			},
 			{
@@ -377,13 +384,59 @@ func pass_to(ep: Dictionary, i: int) -> String:
 
 ## みちの ちずの ピコの ひとこと（from ＝ おえた 場面。-1 は 入口。to ＝ つぎの 場面）。
 ## とおりみちの あとは その say（場所の 名前と しごと）。ふつうの 場面の あとは つぎの 場所の 名前
+## つぎの 場所が 2 だんめ いじょう（A1。やさしく した あと）なら、その だんの 新しい こと（"twist"）を 行を かえて 足す（D2）
 func hop_say(ep: Dictionary, from: int, to: int) -> String:
+	var tw := hop_twist(ep, to)
+	var base := ""
 	if is_pass(ep, from):
-		return ep["scenes"][from].get("say", "")
-	var nm := place_name(ep["scenes"][to]["place"]) if to >= 0 and to < ep["scenes"].size() else ""
-	if from < 0:
-		return "とおりみちは もう しっているね。いっきに %sまで いこう！" % nm
-	return "つぎは %s。\nミクロごう、しゅっぱつ！" % nm
+		base = ep["scenes"][from].get("say", "")
+	else:
+		var nm := place_name(ep["scenes"][to]["place"]) if to >= 0 and to < ep["scenes"].size() else ""
+		if from < 0:
+			base = "とおりみちは もう しっているね。いっきに %sまで いこう！" % nm
+		else:
+			base = "つぎは %s。\nミクロごう、しゅっぱつ！" % nm
+	return base if tw == "" else base + "\n" + tw
+
+
+## 場面 to の だん（A1。やさしく した あと）の 新しい こと（2 だんめ から。無ければ ""）
+func hop_twist(ep: Dictionary, to: int) -> String:
+	return String(place_rung(ep, to).get("twist", "")) if hop_step(ep, to) >= 2 else ""
+
+
+## みちの ちずの だんの しるしの かず（つぎの 場所が "ladder" の ある 場所で 2 だんめ いじょうの とき その だん。ほかは 0）
+func hop_step(ep: Dictionary, to: int) -> int:
+	if to < 0 or to >= ep.get("scenes", []).size():
+		return 0
+	var st := StageDB.get_stage(ep["scenes"][to]["place"])
+	if not st.has("ladder"):
+		return 0
+	var step := maxi(1, place_step(ep["id"], to) - place_ease(ep["scenes"][to]["place"]))
+	return step if step >= 2 else 0
+
+
+## 場面 i の だんの 行（"ladder" が 無ければ 空）
+func place_rung(ep: Dictionary, i: int) -> Dictionary:
+	if i < 0 or i >= ep.get("scenes", []).size():
+		return {}
+	var st := StageDB.get_stage(ep["scenes"][i]["place"])
+	if not st.has("ladder"):
+		return {}
+	return StageDB.ladder_row(st, maxi(1, place_step(ep["id"], i) - place_ease(ep["scenes"][i]["place"])))
+
+
+## 場面 i が 口の だえきの しずくを くれる とおりみちか（Game が とばした ときの だえきを きめる）
+func gives_saliva(ep: Dictionary, i: int) -> bool:
+	return is_pass(ep, i) and place_rung(ep, i).get("saliva") is Dictionary
+
+
+## けっかの ことば（スタンプ）："kind" ごとに tier 1・2・3
+const RESULT_WORDS := {"wave": ["とうちゃく", "なみのり", "ひとのみ"], "saliva": ["とうちゃく", "しっとり", "つるつる"]}
+
+
+static func result_word(r: Dictionary) -> String:
+	var w: Array = RESULT_WORDS.get(String(r.get("kind", "")), [])
+	return "" if w.is_empty() else String(w[clampi(int(r.get("tier", 1)), 1, 3) - 1])
 
 
 ## どれかの 話が 使う 場所（はじめて 出てくる 順）。ずかんが 使う
@@ -468,7 +521,45 @@ func scene_stage(ep: Dictionary, i: int) -> Dictionary:
 		st.erase("goal_say")
 	st["ep"] = ep["id"]
 	st["scene"] = i
+	# だん（何回め に とおるか）と その だんの 数（"ladder" の ある 場所）。ease は つづけて うまく いかなかった 場所を やさしく する（口には 出さない）
+	var story := place_step(ep["id"], i)
+	st["step_story"] = story
+	st["step"] = maxi(1, story - place_ease(sc["place"]))
+	if st.has("ladder"):
+		st["rung"] = StageDB.ladder_row(st, st["step"])
+		# やさしく した だんが からっぽ（かたまりも あわも 無い）なら、あわを 少し のこす（何も しなくて よい くだに もどさない）
+		var rung: Dictionary = st["rung"]
+		if int(st["step"]) < story and int(st.get("lumps", 0)) == 0 and rung.has("bubbles") and int(rung["bubbles"]) == 0:
+			rung["bubbles"] = int(st.get("ease_bubbles", 0))
 	return st
+
+
+## 場所の だん（A1）：1 ＋ それより 前の 場面で 同じ 場所を とおった かず（前の 話の 場面 ぜんぶ、この 話の 前の 場面。
+## 遊ぶ 場面も とおりみちも 数える）。話の 順は 話の 番号。場所だけで 遊ぶ ときは 1（scene_stage を 通らない）
+func place_step(ep_id: String, scene_index: int) -> int:
+	var ep := get_episode(ep_id)
+	if ep.is_empty() or scene_index < 0 or scene_index >= ep["scenes"].size():
+		return 1
+	var place: String = ep["scenes"][scene_index]["place"]
+	var n := 0
+	for e in EPISODES:
+		var scs: Array = e["scenes"]
+		var upto := scene_index if e["id"] == ep_id else scs.size()
+		for k in upto:
+			if scs[k].get("place", "") == place:
+				n += 1
+		if e["id"] == ep_id:
+			break
+	return n + 1
+
+
+## つづけて うまく いかなかった 場所を この だん だけ やさしく する（0〜2。SaveData の pass_ease。無ければ 0）
+func place_ease(place: String) -> int:
+	var pe = SaveData.data.get("pass_ease", {})
+	if not (pe is Dictionary):
+		return 0
+	var v = pe.get(place, 0)
+	return clampi(int(v), 0, 2) if (v is int or v is float) else 0
 
 
 ## 地図の 点の 位置（0〜1）：臓器（ORGAN_POS）か 道の 点（ROUTE_POS）。無ければ (-1, -1)
@@ -662,6 +753,12 @@ func validate() -> Array[String]:
 			for t in [cards[key]["title"], cards[key]["text"]]:
 				for p in text_problems(t):
 					bad.append("場所 %s の カード %s: %s" % [pid, key, p])
+		# だんの 数（"ladder"）：2 だんめ から みちの ちずで いう 新しい こと（twist）が いる
+		var rows: Array = st.get("ladder", [])
+		for r in rows.size():
+			if r == 0:
+				continue
+			_check_text(bad, "場所 %s の ladder %d だんめ twist" % [pid, r + 1], String(rows[r].get("twist", "")), MAX["twist"])
 	_check_ways(bad)
 	var no := 0
 	for ep in EPISODES:

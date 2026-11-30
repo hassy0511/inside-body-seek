@@ -63,6 +63,8 @@ var _phases_at_end: Array[String] = []
 var _scene_clears := 0
 var _said: Array = []          # いまの 場面で HUD に 出た 文：[物理フレーム, 文]
 var _text_seen: Dictionary = {}
+var _hop_log: Array[String] = []
+var _saliva_seen: Dictionary = {}   # みちの ちずの だん・スタンプ（まとめに 出す）
 var _pass_times: Dictionary = {}   # "ep02 scene 0 (mouth)" -> 秒
 var _found_now: Array[String] = []   # いまの 場面で みつけた カード（Game.card_found）
 var _cards_pending := false          # 場面が おわった：つぎは「みつけた ものしりカード」の 画面の はず
@@ -106,6 +108,7 @@ func _ready() -> void:
 		_fail("project.godot の internationalization/locale/include_text_server_data が true で ない（ブラウザ版の 折りかえしが テストと ちがって しまう）")
 	_check_scripts()
 	_check_data()
+	_check_ladder()
 	_check_spawn_rules()
 	_check_split_sun()
 	_check_journey_rules()
@@ -172,8 +175,16 @@ func _ready() -> void:
 				await _check_no_floor_back()
 				await _check_lip_stay()
 				await _check_mouth_plug()
+				await _check_mouth_pass()
+				await _check_trip()
 			if _only_place == "" or _only_place == "esophagus":
 				await _check_esophagus()
+				_check_eso_fair()
+				await _check_eso_play()
+				await _check_eso_door()
+				await _check_eso_saliva()
+				await _check_eso_heart()
+				await _check_eso_ease()
 			if _only_place == "" or _only_place == "stomach":
 				await _check_pools()
 				await _check_pool_once()
@@ -192,6 +203,8 @@ func _ready() -> void:
 				if _only_place == "" or id == _only_place:
 					await _check_back_hold(id)
 	_remove_test_saves()
+	for h in _hop_log:
+		_info("hop " + h)
 	for k in _pass_times.keys():
 		_info("pass scene %s: %.1fs (sim)" % [k, _pass_times[k]])
 	_info("card chips checked: %d, cards screens: %d" % [_chips_seen, _cards_screens])
@@ -550,6 +563,54 @@ func _check_data() -> void:
 
 ## 入口・出口の データが 無い／知らない／古い 書きかたの 話を、validate_episode() が わかる 文で 止める
 ## （こわした 写しで 見る。本物の データは _check_data の validate() が 見る）
+## だん（A1）と だんの 数（A2）：何回め に とおるかは 話の 順で きまる。数は だんが 上がると むずかしい ほうへ だけ うごく
+func _check_ladder() -> void:
+	var want := {"ep01": {0: 1}, "ep02": {0: 2, 1: 1}, "ep03": {0: 3, 1: 2}}
+	# 口：1 話（遊ぶ）は だえき なし、2 話は 3 こ（ずっと 見える）、3 話は 4 こ（ぴゅっと でる）。だんの 数は 上がる だけ
+	var mouth := StageDB.get_stage("mouth")
+	var m_rows: Array = mouth.get("ladder", [])
+	if m_rows.size() != 3:
+		_fail("ladder: 口の だんが %d（3 の はず）" % m_rows.size())
+	for i in [[EpisodeDB.get_episode("ep02"), 0, 3, 0.0], [EpisodeDB.get_episode("ep03"), 0, 4, 4.0]]:
+		var ms := EpisodeDB.scene_stage(i[0], i[1])
+		var sv = ms.get("rung", {}).get("saliva", {})
+		if not SalivaRun.wanted(ms, true) or (sv["spots"] as Array).size() != i[2] or float(sv.get("show", 0.0)) != i[3]:
+			_fail("ladder: %s の 口の だえきが ちがう：%s" % [i[0]["id"], sv])
+	if SalivaRun.wanted(EpisodeDB.scene_stage(EpisodeDB.get_episode("ep01"), 0), false):
+		_fail("ladder: 1 話の 口（遊ぶ 場面）に だえきが 出る")
+	for r in range(1, m_rows.size()):
+		if (m_rows[r]["saliva"]["spots"] as Array).size() < (m_rows[r - 1]["saliva"]["spots"] as Array).size():
+			_fail("ladder: 口 %d だんめの しずくが へった" % (r + 1))
+	# だん 2 いじょうの 場所の 前の みちの ちず：だんの しるしと twist（ep03：口 → しょくどう 2 だんめ）
+	var e3 := EpisodeDB.get_episode("ep03")
+	if EpisodeDB.hop_step(e3, 1) != 2 or not EpisodeDB.hop_say(e3, 0, 1).ends_with(String(StageDB.ladder_row(StageDB.get_stage("esophagus"), 2)["twist"])):
+		_fail("ladder: ep03 の しょくどうの 前に だん 2 と twist が ない：%s" % EpisodeDB.hop_say(e3, 0, 1))
+	if EpisodeDB.hop_step(EpisodeDB.get_episode("ep02"), 1) != 0:
+		_fail("ladder: ep02 の しょくどう（1 だんめ）に だんの しるしが 出る")
+	for ep_id in want.keys():
+		for i in want[ep_id].keys():
+			var got := EpisodeDB.place_step(ep_id, i)
+			if got != want[ep_id][i]:
+				_fail("ladder: %s 場面 %d の だんが %d（%d の はず）" % [ep_id, i, got, want[ep_id][i]])
+	var st := EpisodeDB.scene_stage(EpisodeDB.get_episode("ep03"), 1)
+	if int(st.get("step", 0)) != 2 or st.get("rung", {}).is_empty() or float(st["rung"].get("speed", 0)) != 22.0:
+		_fail("ladder: ep03 の しょくどうの 辞書に step 2 と その だんの 数が ない：%s" % [st.get("rung", {})])
+	var eso := StageDB.get_stage("esophagus")
+	var rows: Array = eso.get("ladder", [])
+	if rows.size() != 4:
+		_fail("ladder: しょくどうの だんが %d（4 の はず）" % rows.size())
+	for r in range(1, rows.size()):
+		var a: Dictionary = rows[r - 1]
+		var b: Dictionary = rows[r]
+		for k in ["speed", "second_delay", "bubbles", "sway", "bpm_add"]:
+			if float(b[k]) < float(a[k]):
+				_fail("ladder: しょくどう %d だんめの %s が へった（%s → %s）" % [r + 1, k, a[k], b[k]])
+		if float(b["door_half"]) > float(a["door_half"]) or b["heart"].size() < a["heart"].size() or float(b["gap_s"]) > float(a["gap_s"]):
+			_fail("ladder: しょくどう %d だんめが やさしく なった" % (r + 1))
+	if StageDB.ladder_row(eso, 9) != rows[3]:
+		_fail("ladder: さいごの だんより 先が さいごの だんに ならない")
+
+
 func _check_journey_rules() -> void:
 	var ep: Dictionary = EpisodeDB.EPISODES[0]
 	var cases := [
@@ -812,7 +873,57 @@ func _check_save() -> void:
 		if not SaveData.resume().is_empty():
 			_fail("save: clear_resume が きかない")
 	_check_save_v2()
+	_check_save_pass()
 	_info("save checks done")
+
+
+## とおる 遊びの けっか（A5・A7）：よく なった ときだけ かわる・ease・セーブの 読みなおし（ゲームを はじめ なおしても のこる）・
+## 前の セーブ（キーが 無い v3・v2）も 読める・型の ちがう もの は すてる
+func _check_save_pass() -> void:
+	SaveData.reset()
+	var e3 := EpisodeDB.get_episode("ep03")
+	var r1 := SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 2, "value": 1, "falls": 2})
+	var r2 := SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 1, "value": 0, "falls": 4})
+	var r3 := SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 2, "value": 2, "falls": 1})
+	if not r1["new"] or not r1["better"] or r2["better"] or not r3["better"] or int(SaveData.pass_best("ep03", 1)["value"]) != 2:
+		_fail("save pass: いちばん よい けっかの のこりかたが ちがう：%s %s %s %s" % [r1, r2, r3, SaveData.pass_best("ep03", 1)])
+	if EpisodeDB.place_ease("esophagus") != 0:
+		_fail("save pass: tier 1 が 1 かい だけで ease が かわった")
+	SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 1, "value": 0, "falls": 5})
+	SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 1, "value": 0, "falls": 5})
+	if EpisodeDB.place_ease("esophagus") != 1:
+		_fail("save pass: tier 1 が 2 かい つづいても ease が 1 に ならない（%d）" % EpisodeDB.place_ease("esophagus"))
+	var st := EpisodeDB.scene_stage(e3, 1)
+	if int(st["step"]) != 1 or int(st["step_story"]) != 2 or EpisodeDB.hop_step(e3, 1) != 0 or EpisodeDB.hop_twist(e3, 1) != "":
+		_fail("save pass: ease 1 で ep03 の しょくどうが 1 だんめに ならない（step %s story %s）" % [st["step"], st["step_story"]])
+	# やさしく しても からっぽの くだには しない（あわが のこる。ゆれない・ふちなし）
+	var eased: Array = Peristalsis.plan(st, st["rung"], 400.0)
+	if eased.size() < 2 or float(st["rung"].get("sway", 0.0)) != 0.0 or bool(st["rung"].get("rim", false)):
+		_fail("save pass: やさしく した ep03 の しょくどうに じゃまものが %d こ（2 こ いじょうの はず。ゆれ %s・ふち %s）" % [eased.size(), st["rung"].get("sway"), st["rung"].get("rim")])
+	for k in 3:
+		SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 1, "value": 0, "falls": 5})
+	if EpisodeDB.place_ease("esophagus") != SaveData.EASE_MAX:
+		_fail("save pass: ease が %d を こえる／とどかない（%d）" % [SaveData.EASE_MAX, EpisodeDB.place_ease("esophagus")])
+	if int(EpisodeDB.scene_stage(e3, 1)["step"]) != 1:
+		_fail("save pass: ease で だんが 1 より 下がった")
+	SaveData.record_pass("ep03", 1, {"kind": "wave", "tier": 3, "value": 3, "falls": 0})
+	SaveData.record_pass("ep02", 0, {"kind": "saliva", "tier": 2, "value": 2, "falls": 0})
+	# ゲームを はじめ なおす（ファイルから 読みなおす）
+	SaveData.load_data()
+	if EpisodeDB.place_ease("esophagus") != 1 or int(SaveData.pass_best("ep03", 1).get("tier", 0)) != 3 or int(SaveData.pass_best("ep02", 0).get("value", 0)) != 2 or SaveData.pass_best("ep02", 0).get("kind") != "saliva":
+		_fail("save pass: 読みなおすと けっか・ease が きえる：%s" % SaveData.data)
+	# 前の v3（キーが 無い）・型ちがい
+	_write('{"version":3,"episodes":{"ep01":{"clear":true,"quiz":false,"nd":{"mouth":true}}},"cards_seen":[],"settings":{"volume":0.5}}')
+	SaveData.load_data()
+	if not SaveData.is_cleared("ep01") or not (SaveData.data.get("pass_best") is Dictionary) or not SaveData.data["pass_best"].is_empty() or EpisodeDB.place_ease("esophagus") != 0:
+		_fail("save pass: 前の v3 が 読めない：%s" % SaveData.data)
+	_write('{"version":3,"pass_best":{"ep03":{"esophagus":{"kind":"wave","tier":"x","value":1},"mouth":{"kind":"saliva","tier":9,"value":2.0}},"ep99":{"mouth":{}}},"pass_ease":{"esophagus":7,"mouth":"a"},"pass_last":{"esophagus":[1,"b",1,1]}}')
+	SaveData.load_data()
+	var pb: Dictionary = SaveData.data["pass_best"]
+	if pb.has("ep99") or pb.get("ep03", {}).has("esophagus") or int(pb.get("ep03", {}).get("mouth", {}).get("tier", 0)) != 3 or EpisodeDB.place_ease("esophagus") != SaveData.EASE_MAX or SaveData.data["pass_ease"].has("mouth") or (SaveData.data["pass_last"].get("esophagus", []) as Array).size() != 2:
+		_fail("save pass: 型の ちがう けっかを すてない：%s" % SaveData.data)
+	SaveData.reset()
+	_info("save pass: best/ease/restart/old saves ok")
 
 
 ## v2 の セーブ（とおりみちを 入れる 前：ep02 は しょくどう・い、ep03 は い・ちょう）を 読む。
@@ -1099,6 +1210,18 @@ func _run_episode(id: String) -> void:
 				scene_t = 0.0
 				if lvl.is_pass():
 					_check_pass_level(lvl, "%s scene %d" % [id, Game.scene_index])
+				# 口で あつめた だえき（C3）：おなじ 話の しょくどうへ はこばれる
+				if lvl.peristalsis != null:
+					var want_sv: int = int(Game.trip.get("saliva", -1))
+					_info("%s scene %d: しょくどうに だえき %d こ（trip %s）" % [id, Game.scene_index, lvl.peristalsis.saliva, Game.trip])
+					if want_sv < 0 or lvl.peristalsis.saliva != mini(want_sv, 3):
+						_fail("%s scene %d: 口の だえきが しょくどうに こない（%d、trip %s）" % [id, Game.scene_index, lvl.peristalsis.saliva, Game.trip])
+			if lvl.finished and lvl.saliva_run != null and not _saliva_seen.has("%s %d" % [id, Game.scene_index]):
+				_saliva_seen["%s %d" % [id, Game.scene_index]] = true
+				var sr: SalivaRun = lvl.saliva_run
+				_info("%s scene %d: だえき %d / %d（%.1f 秒）けっか %s" % [id, Game.scene_index, sr.got, sr.drops.size(), pass_t, lvl.pass_result])
+				if sr.got != sr.drops.size() or int(lvl.pass_result.get("tier", 0)) != 3:
+					_fail("%s scene %d: 自動操縦が だえきを ぜんぶ ひろわない（%d / %d）" % [id, Game.scene_index, sr.got, sr.drops.size()])
 			_watch_cards(lvl, "%s scene %d" % [id, Game.scene_index])
 			var ck := "%s scene %d" % [id, Game.scene_index]
 			# クリアの あとの 船は ちかちか せず 見えた まま（前は invulnerable で 0.1 秒ごとに 消えて いた）
@@ -1275,6 +1398,7 @@ func _check_pass_level(lvl, where: String) -> void:
 		_fail("%s: とおりみちの ミッションが ゴールだけで ない（%s）" % [where, _mission_state(lvl)])
 	if lvl.goal == null or lvl.goal.locked:
 		_fail("%s: とおりみちの ゴールが はじめから 開いて いない" % where)
+	_check_no_flags(lvl, where)
 	if not lvl.data_warnings.is_empty():
 		_fail("%s: %s" % [where, lvl.data_warnings])
 
@@ -1290,7 +1414,24 @@ func _check_hop_screen(scr, ep: Dictionary, skipping: bool) -> void:
 	if get_viewport().gui_get_focus_owner() != scr.button:
 		_fail("%s: ボタンに フォーカスが ない" % where)
 	var texts: Array = scr.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return String(l.text).replace(T.WJ, ""))
-	var want_say: String = ep["scenes"][scr.from]["say"] if EpisodeDB.is_pass(ep, scr.from) else EpisodeDB.hop_say(ep, scr.from, scr.to)
+	var want_say: String = EpisodeDB.hop_say(ep, scr.from, scr.to)
+	if EpisodeDB.is_pass(ep, scr.from) and not want_say.begins_with(String(ep["scenes"][scr.from]["say"])):
+		_fail("%s: とおりみちの あとの ひとことが その say で はじまらない" % where)
+	# つぎの 場所の だん（D2）：2 だんめ いじょうなら だんの しるしと その だんの 新しい こと（twist）
+	var hstep := EpisodeDB.hop_step(ep, scr.to)
+	if scr.line.pips != hstep or (hstep >= 2) != (scr.line.pip_box != null):
+		_fail("%s: だんの しるしが ちがう（%d。%d の はず）" % [where, scr.line.pips, hstep])
+	var tw := EpisodeDB.hop_twist(ep, scr.to)
+	if hstep >= 2 and (tw == "" or not want_say.ends_with(tw)):
+		_fail("%s: 2 だんめ いじょうの 場所の 前で 新しい こと（twist）を いわない" % where)
+	_hop_log.append("%s step=%d twist=%s stamp=%s" % [where, hstep, tw != "", scr.stamp])
+	# スタンプ（D1）：とおる 遊びの けっかが ある 場面の あと。ことばは けっかの tier の ことば
+	var lp: Dictionary = Game.last_pass
+	if scr.from >= 0 and not lp.is_empty() and int(lp["scene"]) == scr.from:
+		if scr.stamp_label == null or String(scr.stamp_label.text).replace(T.WJ, "") != EpisodeDB.result_word(lp["result"]):
+			_fail("%s: スタンプが ない／ことばが ちがう（%s）" % [where, lp["result"]])
+		if SaveData.pass_best(id, scr.from).is_empty():
+			_fail("%s: けっかが セーブに ない" % where)
 	for want in [want_say, "いま ここ", "つぎは ここ"]:
 		if not texts.has(want):
 			_fail("%s: 画面に「%s」が ない" % [where, want])
@@ -1541,7 +1682,7 @@ func _check_cards_screen() -> void:
 		if keys.size() > most_n:
 			most_n = keys.size()
 			most = sid
-	_info("cards screen: most %d (%s), max %d" % [most_n, most, CardsScreen.MAX_TILES])
+	_info("cards screen: most %d (%s), max %d" % [most_n, most, CardsScreen.MAX_ALL])
 	# 2. 本物の 入力：上 → さいごの タイル、ひだり → その まえ、決定 → カードが ひらく、決定 → とじて 同じ タイルへ、下 → 主ボタン、決定 → 進む
 	SaveData.reset()
 	var keys2: Array = StageDB.get_stage(most)["cards"].keys().filter(func(k): return k != "stage")
@@ -1556,7 +1697,16 @@ func _check_cards_screen() -> void:
 	await _wait_focus()
 	var n: int = scr.tiles.size()
 	await _tap_expect("ui_up", scr.tiles[n - 1], "みつけた カード 主ボタン")
-	await _tap_expect("ui_up", scr.tiles[n - 1], "みつけた カード タイル")
+	if scr.rows == 2:
+		# 2 列（7 まい いじょう）：下の 列の 上は 上の 列、上の 列の 上は とまる、下へ もどる
+		var above: Control = scr.tiles[n - 1].get_node(scr.tiles[n - 1].focus_neighbor_top)
+		if above == scr.tiles[n - 1] or above.position.y >= scr.tiles[n - 1].position.y:
+			_fail("cards: 2 列の 下の 列の 上が 上の 列で ない（%s）" % _ctl_name(above))
+		await _tap_expect("ui_up", above, "みつけた カード 下の 列")
+		await _tap_expect("ui_up", above, "みつけた カード 上の 列")
+		await _tap_expect("ui_down", scr.tiles[n - 1], "みつけた カード 上の 列")
+	else:
+		await _tap_expect("ui_up", scr.tiles[n - 1], "みつけた カード タイル")
 	await _tap_expect("ui_left", scr.tiles[n - 2], "みつけた カード タイル")
 	var k2: String = keys2[n - 2]
 	if not SaveData.card_is_new(most, k2):
@@ -2401,7 +2551,11 @@ func _run_place(id: String) -> void:
 ## Level の _process が 前の フレームの カメラで きめるので、きょりに 0.6 m の ゆとりを もつ。
 func _check_sign_fade() -> void:
 	_info("=== sign fade ===")
+	# 旗は とおりみちでは 出ない（A4）。旗の うすく なる しくみは 同じ 道で 見る ので、この しらべだけ 旗を 出す
+	# だえきの しずくも 出さない（自動操縦が しずくへ よりみち すると カメラが かんばんの そばを とおらない）
+	Game.test_overrides = {"flags_force": true, "rung": {}}
 	Game.start_episode("ep02", "scene", 0)
+	Game.test_overrides = {}
 	var lvl = Game.level
 	var w := 0.0
 	while (lvl == null or not lvl.started) and w < 10.0:
@@ -2499,11 +2653,11 @@ func _check_esophagus() -> void:
 		_fail("esophagus: 場所だけ なのに かたまりが %d こ" % peri.lumps.size())
 	if peri._rings.size() < 30:
 		_fail("esophagus: きんにくの わが %d こ（30 こ いじょうの はず）" % peri._rings.size())
-	# はじめて のるまでの 左上は「なみに のろう！」（0 センチを 見せない）
+	# はじめて のるまでの 左上は「なみを まってね」（0 センチを 見せない）
 	for i in 3:
 		await get_tree().physics_frame
-	if peri.ride_count == 0 and (not is_instance_valid(peri._readout_label) or peri._readout_label.text != "なみに のろう！"):
-		_fail("esophagus: のる まえの 左上が「なみに のろう！」で ない：%s" % (peri._readout_label.text if is_instance_valid(peri._readout_label) else "（ない）"))
+	if peri.ride_count == 0 and (not is_instance_valid(peri._readout_label) or peri._readout_label.text != peri.WAIT_TEXT):
+		_fail("esophagus: のる まえの 左上が「%s」で ない：%s" % [peri.WAIT_TEXT, peri._readout_label.text if is_instance_valid(peri._readout_label) else "（ない）"])
 	var r := await _eso_forward(lvl, 60.0, "place")
 	if not r["done"]:
 		_fail("esophagus: ↑ だけで ゴールに つかない（%.1f 秒）" % r["t"])
@@ -2513,7 +2667,7 @@ func _check_esophagus() -> void:
 		_fail("esophagus: なみに のって はやく ならない（さいこう %.1f m/s、のった %d 回）" % [r["max_speed"], r["rides"]])
 	await _eso_recount()
 	# 2. ep03 の とおりみち：かたまり なし
-	Game.start_episode("ep03", "scene", 1)
+	_start_eso("ep03")
 	lvl = Game.level
 	while not lvl.started:
 		await get_tree().physics_frame
@@ -2523,7 +2677,7 @@ func _check_esophagus() -> void:
 	if not r3["done"] or r3["t"] > MAX_PASS_SECONDS or r3["t"] < 10.0:
 		_fail("esophagus: ep03 の とおりみちを ↑ だけで %.1f 秒（10〜40 秒の はず）" % r3["t"])
 	# 3. ep02：かたまりに ぶつかる
-	Game.start_episode("ep02", "scene", 1)
+	_start_eso("ep02")
 	lvl = Game.level
 	while not lvl.started:
 		await get_tree().physics_frame
@@ -2549,6 +2703,7 @@ func _check_esophagus() -> void:
 	dflat.y = 0.0
 	var right := dflat.normalized().cross(Vector3.UP)
 	lp.prog = pp + 5.0
+	lp.carried = false
 	lp.side = (p.global_position - (smp["position"] as Vector3)).dot(right)
 	var hearts0: int = p.hearts
 	var bumps0: int = peri.bumps
@@ -2593,14 +2748,17 @@ func _check_esophagus() -> void:
 	pp = lvl.path.progress_at(cam3.global_position)
 	lp.prog = pp
 	lp.side = _side_on_path(lvl, cam3.global_position, pp)
+	peri.set_physics_process(false)   # なみの わが うしろの かたまりを はこんで いかない ように（ここは うすさだけ 見る）
+	peri._place_obstacle(lp, 0.0)
 	for i in 3:
 		await get_tree().process_frame
+	peri.set_physics_process(true)
 	_info("esophagus lump fade: カメラから %.1f m の かたまりの こさ %.2f" % [cam3.global_position.distance_to(lp.global_position), lp.alpha if lp._body.visible else 0.0])
 	if lp._body.visible and lp.alpha > 0.5:
 		_fail("esophagus: カメラの そばの かたまりが うすく ならない（%.1f m、こさ %.2f）" % [cam3.global_position.distance_to(lp.global_position), lp.alpha])
 	await _eso_lost()
 	# 4. ep02 を はじめから ↑ だけで（ものしりカード「food」も 見つかる：どの かたまりの そばでも）
-	Game.start_episode("ep02", "scene", 1)
+	_start_eso("ep02")
 	lvl = Game.level
 	while not lvl.started:
 		await get_tree().physics_frame
@@ -2617,10 +2775,16 @@ func _check_esophagus() -> void:
 	_info("esophagus ep02: なみに のった %.0f m → 見せる 数 %d センチ（%s）" % [peri2.ride_m, cm, ct])
 	if cm < 1 or cm > int(peri2.body_cm):
 		_fail("esophagus: 見せる きょり %d センチが 0 か しょくどうの 長さ %d センチより 長い" % [cm, int(peri2.body_cm)])
-	if not ct.ends_with("%d センチ すすんだよ！" % cm):
-		_fail("esophagus: クリアの ひとことが センチで ない：%s" % ct)
-	if is_instance_valid(peri2._readout_label) and not String(peri2._readout_label.text).ends_with(" センチ"):
-		_fail("esophagus: 左上の きょりが センチで ない：%s" % peri2._readout_label.text)
+	# クリアの ひとこと：きれいに とおれた せまい ところの かず だけ（とおれなかった かずは 言わない）
+	var nl: int = peri2.gates_lit()
+	if (nl == 0 and ct != "い（胃）の いりぐちに ついた！") or (nl > 0 and not ct.contains("%dつ" % nl)) or ct.contains("センチ"):
+		_fail("esophagus: クリアの ひとことが ちがう（ゲート %d）：%s" % [nl, ct])
+	# のって いる ときの 左上：おとな（おとうさん）は センチ、こども（はなちゃん）は 数なし
+	peri2.riding = true
+	var ro_adult: String = peri2.readout_text()
+	peri2.riding = false
+	if not ro_adult.ends_with(" センチ"):
+		_fail("esophagus: おとなの 患者の 左上の きょりが センチで ない：%s" % ro_adult)
 	if not r2["done"]:
 		_fail("esophagus: ep02 を ↑ だけで ゴールに つかない（%.1f 秒）" % r2["t"])
 	if r2["hurt"]:
@@ -2630,7 +2794,7 @@ func _check_esophagus() -> void:
 		if which == "place":
 			Game.start_stage("esophagus")
 		else:
-			Game.start_episode("ep03", "scene", 1)
+			_start_eso("ep03")
 		lvl = Game.level
 		while not lvl.started:
 			await get_tree().physics_frame
@@ -2638,7 +2802,7 @@ func _check_esophagus() -> void:
 		if which == "place":
 			Game.start_stage("esophagus")
 		else:
-			Game.start_episode("ep03", "scene", 1)
+			_start_eso("ep03")
 		lvl = Game.level
 		while not lvl.started:
 			await get_tree().physics_frame
@@ -2646,6 +2810,581 @@ func _check_esophagus() -> void:
 	Game.unload_level()
 	Game.show_title()
 	await get_tree().process_frame
+
+
+## はたを 出さない 場面（A4）：チェックポイントは だまった もどり点だけ（さおも 旗も 作らない）。「チェックポイント！」も 言わない
+func _check_no_flags(lvl, where: String) -> void:
+	if lvl.flags_shown():
+		_fail("%s: はたを 出す 場面に なって いる（とおりみち・しょくどうは 出さない）" % where)
+	for cp in get_tree().get_nodes_in_group("checkpoint"):
+		if cp.get_parent() == lvl and (not cp.hidden or cp.find_children("*", "MeshInstance3D", true, false).size() > 0):
+			_fail("%s: チェックポイントの はたが 見える" % where)
+	for e in _said:
+		if e[1] == Level.CHECKPOINT_SAY:
+			_fail("%s: 「%s」と 言った" % [where, e[1]])
+
+
+## しょくどうの じゃまものの ならびが フェアか（A8。データから 計算）：だん 1〜4、かたまり あり（カルテ 2）と なし。
+## ・じゃまものの あいだは gap_s 秒 いじょう（なみの はやさで）
+## ・どの じゃまものの ところでも 2.4 m いじょうの あいた みち（ゆれ・しんぞうの かべの いちばん ふくらんだ ときも 入れて）
+## ・どれも ふつかる 1.2 秒 いじょう 前から 見える（きりの おく × 0.8 の きょり）
+## ・せまい ところ（ゲート）の 12 m いないに じゃまものを おかない
+## ・2 つめの なみまでの 秒 ＋ のりなおす 0.3 秒 ＋ はねかえりで もどった ぶん が 2.5 秒くらいまで
+func _check_eso_fair() -> void:
+	var eso := StageDB.get_stage("esophagus")
+	var total := 424.0
+	Game.start_stage("esophagus")
+	var lvl = Game.level
+	if lvl != null and lvl.path != null and lvl.path.is_valid():
+		total = lvl.path.total
+	var gate_at: Array = []
+	if lvl != null and lvl.peristalsis != null:
+		for g in lvl.peristalsis.gates:
+			gate_at.append(float(g["prog"]))
+	Game.unload_level()
+	var see: float = float(eso["look"]["fog_depth"][1]) * 0.8
+	for lumps in [0, 9]:
+		for st in range(1, 5):
+			var row := StageDB.ladder_row(eso, st)
+			var stage := eso.duplicate(true)
+			stage["lumps"] = lumps
+			var plan: Array = Peristalsis.plan(stage, row, total)
+			var spd := float(row["speed"])
+			var where := "eso fair step %d lumps %d" % [st, lumps]
+			var lanes_min := INF
+			var gap_min := INF
+			for k in plan.size():
+				var o: Dictionary = plan[k]
+				if k > 0:
+					gap_min = minf(gap_min, (float(o["meet"]) - float(plan[k - 1]["meet"])) / spd)
+				var sw := float(row["sway"]) if o["kind"] == "bubble" else 0.0
+				var lo := float(o["side"]) - float(o["r"]) - sw
+				var hi := float(o["side"]) + float(o["r"]) + sw
+				var left := -Peristalsis.RIDE_HALF
+				for z in row["heart"]:
+					var zz: Array = eso["heart_zones"][z]
+					if float(o["meet"]) >= float(zz[0]) * total - 3.0 and float(o["meet"]) <= float(zz[1]) * total + 3.0:
+						left = float(row["heart_edge"])
+				var lane := maxf(lo - left, Peristalsis.RIDE_HALF - hi)
+				lanes_min = minf(lanes_min, lane)
+				if lane < 2.4:
+					_fail("%s: %s（%.0f m）の ところの あいた みちが %.1f m（2.4 m いじょう）" % [where, o["kind"], o["meet"], lane])
+				for gp in gate_at:
+					if absf(float(o["meet"]) - gp) < 12.0:
+						_fail("%s: %s（%.0f m）が せまい ところ（%.0f m）に 近い" % [where, o["kind"], o["meet"], gp])
+			if gap_min < float(row["gap_s"]) - 0.01:
+				_fail("%s: じゃまものの あいだが %.2f 秒（%.1f 秒 いじょう）" % [where, gap_min, row["gap_s"]])
+			if see / spd < 1.2:
+				_fail("%s: じゃまものが %.2f 秒 前からしか 見えない" % [where, see / spd])
+			# おちた ときに なくす 時間：2 つめの なみまで ＋ のりなおし 0.3 ＋ はねかえりで うしろへ もどった ぶん（7 m/s × 0.25 秒 ÷ なみの はやさ）
+			var cost := float(row["second_delay"]) + 0.3 + 7.0 * 0.25 / spd * 2.0
+			if cost > 2.6:
+				_fail("%s: おちると %.1f 秒 なくす（2.5 秒くらいまで）" % [where, cost])
+			# かべぎわ（± RIDE_HALF）にも じゃまものが ある（← だけ・→ だけで ぜんぶ よけられない。だん 2 から。だん 1 は かたまりの とき）
+			if plan.size() > 0:
+				var walls := [false, false]
+				for o in plan:
+					var sw := float(row["sway"]) if o["kind"] == "bubble" else 0.0
+					if float(o["side"]) - float(o["r"]) - sw - Peristalsis.SHIP_R < -Peristalsis.RIDE_HALF + 0.9:
+						walls[0] = true
+					if float(o["side"]) + float(o["r"]) + sw + Peristalsis.SHIP_R > Peristalsis.RIDE_HALF - 0.9:
+						walls[1] = true
+				if walls.has(false):
+					_fail("%s: かべぎわに じゃまものが ない がわが ある（ひだり %s・みぎ %s）" % [where, walls[0], walls[1]])
+			if float(row["heart_edge"]) + 0.0 > Peristalsis.RIDE_HALF - 2.4:
+				_fail("%s: しんぞうの かべの よこの あいた みちが 2.4 m より せまい" % where)
+			_info("%s: %d こ、あいだ いちばん %.2f 秒、あいた みち いちばん %.1f m、%.1f 秒 前から 見える、おちると %.1f 秒" % [where, plan.size(), gap_min if gap_min != INF else 0.0, lanes_min if lanes_min != INF else 8.4, see / spd, cost])
+	# かたまりの カルテ 2：どの 3 ぶんの 1 にも まんなか ±1 m の かたまり（↑ だけの 船も であう）
+	var st2 := eso.duplicate(true)
+	st2["lumps"] = 9
+	var thirds := [false, false, false]
+	for o in Peristalsis.plan(st2, StageDB.ladder_row(eso, 1), total):
+		if o["kind"] == "lump" and absf(float(o["side"])) <= 1.0:
+			thirds[clampi(int(float(o["meet"]) / total * 3.0), 0, 2)] = true
+	if thirds.has(false):
+		_fail("eso fair: まんなかの かたまりが ない 3 ぶんの 1 が ある（%s）" % [thirds])
+
+
+## 口の とおりみち（C）を 1 本：mode ＝ "pilot"／"up"（↑ だけ）／"none"。{done, t, got, n, result}
+func _mouth_run(ep_id: String, mode: String, limit := 45.0) -> Dictionary:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.start_episode(ep_id, "scene", 0)
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var sr: SalivaRun = lvl.saliva_run
+	if sr == null:
+		_fail("mouth %s: とおりみちに だえきが ない" % ep_id)
+		return {}
+	var t := 0.0
+	var chip_bad := ""
+	while t < limit and not lvl.finished:
+		if mode == "pilot":
+			Autopilot.drive(lvl, get_tree())
+		elif mode == "up":
+			Input.action_press("move_up")
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		# 左上の よみだしと カードの ふだ（だえきの カード）は 重ならない
+		var hud = Game.hud
+		var chip = hud.card_chip() if hud != null else null
+		var ro = hud.ride_readout() if hud != null else null
+		if chip != null and ro != null and chip_bad == "" and chip.get_global_rect().intersects(hud.hud_rects().get("readout", Rect2())):
+			chip_bad = "%s / %s" % [chip.get_global_rect(), ro.get_global_rect()]
+	Input.action_release("move_up")
+	lvl.player.autopilot_target = Vector3.INF
+	if chip_bad != "":
+		_fail("mouth %s %s: カードの ふだが よみだしに 重なる（%s）" % [ep_id, mode, chip_bad])
+	var hud2 = Game.hud
+	if hud2 == null or hud2.ride_readout() == null:
+		_fail("mouth %s %s: 左上に だえきの よみだしが ない" % [ep_id, mode])
+	var out := {"done": lvl.finished, "t": t, "got": sr.got, "n": sr.drops.size(), "result": lvl.pass_result.duplicate()}
+	if lvl.damage_taken:
+		_fail("mouth %s %s: ハートが へった" % [ep_id, mode])
+	_check_no_flags(lvl, "mouth %s %s" % [ep_id, mode])
+	_info("mouth %s %s: %s 秒 %.1f、だえき %d / %d、けっか %s" % [ep_id, mode, "ついた" if lvl.finished else "つかない", t, sr.got, sr.drops.size(), out["result"]])
+	return out
+
+
+## 口の とおりみち：自動操縦は ぜんぶ ひろう（tier 3）。↑ だけ・なにも しないは 0〜1 こ。↑ だけでも 40 秒 いないに つく
+func _check_mouth_pass() -> void:
+	_info("=== mouth pass ===")
+	for ep_id in ["ep02", "ep03"]:
+		var a: Dictionary = await _mouth_run(ep_id, "pilot")
+		var u: Dictionary = await _mouth_run(ep_id, "up")
+		var n: Dictionary = await _mouth_run(ep_id, "none", 12.0)
+		if a.is_empty() or u.is_empty() or n.is_empty():
+			continue
+		if not a["done"] or a["got"] != a["n"] or int(a["result"].get("tier", 0)) != 3 or a["result"].get("kind") != "saliva":
+			_fail("mouth %s: 自動操縦が だえきを ぜんぶ ひろわない（%s）" % [ep_id, a])
+		if not u["done"] or u["t"] > MAX_PASS_SECONDS or u["got"] > 1 or u["got"] >= a["got"]:
+			_fail("mouth %s: ↑ だけ：%s（40 秒 いないに つき、だえきは 1 こ まで）" % [ep_id, u])
+		if n["got"] > 1:
+			_fail("mouth %s: なにも しないで だえきが %d こ" % [ep_id, n["got"]])
+		if u["got"] == 0 and int(u["result"].get("tier", 0)) != 1:
+			_fail("mouth %s: 0 こ なのに とうちゃく（tier 1）で ない：%s" % [ep_id, u["result"]])
+	# ぴゅっと でる しずく（3 だんめ）：きえて いる あいだは ひろえない
+	var d := SalivaDrop.new()
+	d.show_s = 4.0
+	d.hide_s = 2.0
+	if not d.is_shown_at(0.5) or d.is_shown_at(4.5) or not d.is_shown_at(6.5):
+		_fail("mouth: ぴゅっと でる しずくの 見える 時間が ちがう")
+	d.free()
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+## だえきの たび（C3）：口で あつめた かず（3 こまで）が しょくどうへ。とばした・つづきから は 2 こ。
+## けっかが セーブと みちの ちずへ（D1）
+func _check_trip() -> void:
+	_info("=== trip ===")
+	# 1. 口を 遊んで しょくどうへ（ep02）：ボタンを おして つぎの 場面まで
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.start_episode("ep02", "scene", 0)
+	var lvl = Game.level
+	var t := 0.0
+	var stamp_seen := false
+	while t < 90.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		var cur = Game.level
+		if cur != null and is_instance_valid(cur) and cur.started and not cur.finished:
+			if cur != lvl and Game.scene_index == 1:
+				break
+			Autopilot.drive(cur, get_tree())
+			continue
+		var scr = Game.screen()
+		if scr is HopScreen:
+			stamp_seen = scr.stamp_label != null and String(scr.stamp_label.text).replace(T.WJ, "") == "つるつる" and scr.stamp_loud
+		if scr != null and scr.has_method("locked") and not scr.locked():
+			var fo := _focused_button(scr)
+			if fo != null:
+				fo.pressed.emit()
+	if Game.level == null or Game.scene_index != 1 or Game.level.peristalsis == null:
+		_fail("trip: ep02 の 口の あと しょくどうに 来ない")
+	else:
+		if Game.level.peristalsis.saliva != 3 or int(Game.trip.get("saliva", -1)) != 3:
+			_fail("trip: 口で 3 こ あつめたのに しょくどうで %d こ（trip %s）" % [Game.level.peristalsis.saliva, Game.trip])
+		if not stamp_seen:
+			_fail("trip: みちの ちずに「つるつる」の スタンプが ぽんと 出ない")
+		if int(SaveData.pass_best("ep02", 0).get("tier", 0)) != 3:
+			_fail("trip: 口の けっかが セーブに ない：%s" % SaveData.data["pass_best"])
+	# 2. つづきから（口の あと）・とおりみちを とばす：2 こ
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_resume("ep02", 1, "")
+	for how in ["resume", "skip"]:
+		if how == "resume":
+			Game.resume_episode()
+		else:
+			Game.start_episode("ep02", "hop", -1)
+		t = 0.0
+		while t < 20.0 and not (Game.level != null and is_instance_valid(Game.level) and Game.level.started):
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var scr = Game.screen()
+			if scr != null and scr.has_method("locked") and not scr.locked():
+				var fo := _focused_button(scr)
+				if fo != null:
+					fo.pressed.emit()
+		var pl = Game.level
+		if pl == null or pl.peristalsis == null or pl.peristalsis.saliva != Game.SKIP_SALIVA:
+			_fail("trip %s: しょくどうに だえきが %s こ（%d の はず）" % [how, pl.peristalsis.saliva if pl != null and pl.peristalsis != null else "?", Game.SKIP_SALIVA])
+		else:
+			_info("trip %s: しょくどうに だえき %d こ" % [how, pl.peristalsis.saliva])
+		Game.unload_level()
+	# 3. つづきから 入った みちの ちず（いま おえた けっかが ない）：セーブの いちばん よい けっかを 音 なしで
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.record_pass("ep03", 0, {"kind": "saliva", "tier": 2, "value": 1, "falls": 0})
+	Game.start_episode("ep03", "hop", 0)
+	var hs = Game.screen()
+	if not (hs is HopScreen) or hs.stamp_label == null or String(hs.stamp_label.text).replace(T.WJ, "") != "しっとり" or hs.stamp_loud or not hs.fits():
+		_fail("trip: のこった けっかの スタンプが みちの ちずに 出ない")
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.show_episode_select()
+
+
+## しょくどうの 場面から はじめる（だえき 0 こ。とちゅうから 入ると 口を とばした ことに なって 2 こ もらえるので）
+func _start_eso(ep_id: String) -> void:
+	Game.test_overrides = {"saliva": 0}
+	Game.start_episode(ep_id, "scene", 1)
+	Game.test_overrides = {}
+
+
+## しょくどうを 1 本 はしらせる：mode ＝ "pilot"（自動操縦）／"up"（↑ だけ）／"none"（なにも おさない）。
+## sets は 場面の 辞書に 書く 数（step・saliva）。{done, t, gates, falls, ...}
+func _eso_run(ep_id: String, scene: int, mode: String, sets: Dictionary, limit := 60.0) -> Dictionary:
+	var s2 := {"saliva": 0}   # だえき なしで くらべる（とちゅうから 入ると 口を とばした ことに なって 2 こ もらえる。game.gd の _fill_trip）
+	s2.merge(sets, true)
+	Game.test_overrides = s2
+	Game.start_episode(ep_id, "scene", scene)
+	Game.test_overrides = {}
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	_said.clear()
+	var peri = lvl.peristalsis
+	var p = lvl.player
+	var hearts0: int = p.hearts
+	var t := 0.0
+	while t < limit and not lvl.finished:
+		if mode == "pilot":
+			Autopilot.drive(lvl, get_tree())
+		elif mode == "up":
+			Input.action_press("move_up")
+		elif mode == "left" or mode == "right":
+			Input.action_press("move_" + mode)
+		elif mode.begins_with("tap"):
+			# ← → を かわりばんこに ちょん ちょん（tap04 ＝ 0.4 秒ずつ）。子どもが よく する 入力
+			var per := float(mode.substr(3)) / 10.0
+			var lft := int(t / per) % 2 == 0
+			if lft:
+				Input.action_release("move_right")
+				Input.action_press("move_left")
+			else:
+				Input.action_release("move_left")
+				Input.action_press("move_right")
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	for a in ["move_up", "move_left", "move_right"]:
+		Input.action_release(a)
+	p.autopilot_target = Vector3.INF
+	var out := {"done": lvl.finished, "t": t, "gates": peri.gates_lit(), "falls": peri.falls, "saves": peri.saves,
+		"carriers": peri.max_carriers, "pickup": peri.pickup_max, "hold": peri.door_hold_max, "door_bad": peri.door_open_bad,
+		"shoves": peri.shoves, "rims": peri.rim_bumps, "hurt": p.hearts < hearts0 or lvl.damage_taken, "waves": peri.waves_made,
+		"result": lvl.pass_result.duplicate(), "wait": peri.second_wait(), "delay": peri.second_delay, "step": peri.step,
+		"silent": peri.silent_losses, "lane": peri.lane_max, "bumps": peri.bumps}
+	var where := "eso %s:%d %s %s" % [ep_id, scene, mode, sets]
+	_info("%s: %.1f 秒 %s、ゲート %d（%s）、おちた %d、つるん %d、おされた %d、ふち %d、なみ %d、のりなおし いちばん %.2f 秒、とびらで まった いちばん %.2f 秒、のって いる ときの よこ いちばん %.1f m" % [
+		where, t, "ついた" if out["done"] else "つかない", out["gates"], peri.gates_text(), out["falls"], out["saves"], out["shoves"], out["rims"], out["waves"], out["pickup"], out["hold"], out["lane"]])
+	if out["silent"] > 0:
+		_fail("%s: ぶつからずに なみから %d かい はなれた（おちるのは ぶつかった ときだけ）" % [where, out["silent"]])
+	if out["falls"] > 5:
+		_fail("%s: %d かい おちた（6 かいめは ない）" % [where, out["falls"]])
+	if out["rims"] > 1:
+		_fail("%s: とびらの ふちに %d かい ぶつかった（1 かいまで）" % [where, out["rims"]])
+	if out["lane"] > Peristalsis.RIDE_HALF + 0.6:
+		_fail("%s: なみに のった 船が よこ %.1f m まで いった（かべに こする。%.1f まで）" % [where, out["lane"], Peristalsis.RIDE_HALF + 0.6])
+	if not out["done"]:
+		_fail("%s: %.0f 秒で つかない" % [where, limit])
+	if out["hurt"]:
+		_fail("%s: ハートが へった（しょくどうでは へらない）" % where)
+	if out["carriers"] > 1:
+		_fail("%s: 船を のせられる なみが %d こ あった（1 つ だけ）" % [where, out["carriers"]])
+	if out["pickup"] > out["delay"] + 0.3 + 0.05:
+		_fail("%s: おちてから %.2f 秒 たって のった（%.1f ＋ 0.3 秒まで）" % [where, out["pickup"], out["delay"]])
+	if out["hold"] > out["delay"] + 0.6:
+		_fail("%s: しまった とびらで %.2f 秒 まった（%.1f ＋ 0.6 秒まで）" % [where, out["hold"], out["delay"]])
+	if out["door_bad"] > 0:
+		_fail("%s: なみが ないのに とびらが ひらいて いた（%d フレーム）" % [where, out["door_bad"]])
+	if out["done"] and (out["result"].get("kind", "") != "wave" or int(out["result"].get("value", -1)) != out["gates"]):
+		_fail("%s: 場面の けっか（pass_result）が ちがう：%s" % [where, out["result"]])
+	_check_no_flags(lvl, where)
+	return out
+
+
+## あそぶ ほうが なにも しないより よい（だん 1：カルテ 2、だん 2：カルテ 3）。どの だんでも ↑ だけ・なにも しないで 40 秒 いないに つく
+func _check_eso_play() -> void:
+	for sc in [["ep02", 1], ["ep03", 1]]:
+		var pr: Dictionary = await _eso_run(sc[0], sc[1], "pilot", {})
+		var ur: Dictionary = await _eso_run(sc[0], sc[1], "up", {})
+		var nr: Dictionary = await _eso_run(sc[0], sc[1], "none", {})
+		if pr["gates"] != 3:
+			_fail("eso %s: 自動操縦で せまい ところが %d つ しか 光らない（3 つ）" % [sc[0], pr["gates"]])
+		if pr["falls"] != 0 or pr["result"].get("tier", 0) != 3:
+			_fail("eso %s: 自動操縦が %d かい おちた（けっか %s）" % [sc[0], pr["falls"], pr["result"]])
+		for r in [["↑ だけ", ur], ["なにも しない", nr]]:
+			var rr: Dictionary = r[1]
+			if rr["gates"] >= pr["gates"] or rr["t"] <= pr["t"] + 0.5:
+				_fail("eso %s: %s（ゲート %d・%.1f 秒）が 自動操縦（%d・%.1f 秒）より わるく ない" % [sc[0], r[0], rr["gates"], rr["t"], pr["gates"], pr["t"]])
+		# ← だけ・→ だけ（かべぎわを いく）も 自動操縦より 光らない（かべぎわにも じゃまものが ある）
+		for side in ["left", "right"]:
+			var hr: Dictionary = await _eso_run(sc[0], sc[1], side, {})
+			if hr["gates"] >= pr["gates"]:
+				_fail("eso %s: %s だけ（ゲート %d・%.1f 秒）が 自動操縦（%d・%.1f 秒）と 同じ" % [sc[0], side, hr["gates"], hr["t"], pr["gates"], pr["t"]])
+		# 口から もって くる だえき（3 こ・とばした ときの 2 こ）が あっても、なにも しない・↑ だけは 自動操縦より 光らない
+		# （だえきの つるんは なみに のった ままに するが、つぎの せまい ところは 光らせない）
+		for sv in [3, Game.SKIP_SALIVA]:
+			for mode in ["none", "up"]:
+				var sr: Dictionary = await _eso_run(sc[0], sc[1], mode, {"saliva": sv})
+				if sr["gates"] >= pr["gates"]:
+					_fail("eso %s: だえき %d こで %s（ゲート %d）が 自動操縦（%d）と 同じ" % [sc[0], sv, mode, sr["gates"], pr["gates"]])
+	for st in range(1, 5):
+		for sc in [["ep02", 1], ["ep03", 1]]:
+			# ← → の ちょん ちょん（0.4 秒・0.8 秒）も：かべに こすって なみから おちて 40 秒を こえて いた
+			for mode in ["up", "none", "tap04", "tap08"]:
+				var r: Dictionary = await _eso_run(sc[0], sc[1], mode, {"step": st})
+				if r["step"] != st:
+					_fail("eso %s step %d: だんが %d に なった" % [sc[0], st, r["step"]])
+				if r["t"] > 40.0:
+					_fail("eso %s step %d %s: %.1f 秒（40 秒まで）" % [sc[0], st, mode, r["t"]])
+	Game.unload_level()
+
+
+## 船を 道の prog m、よこ side m に おく（なみの ことは かえない）
+func _eso_put(lvl, prog: float, side: float) -> void:
+	var smp: Dictionary = lvl.path.sample(prog)
+	var d: Vector3 = smp["direction"]
+	var right := Vector3(d.x, 0.0, d.z).normalized().cross(Vector3.UP)
+	lvl.player.global_position = (smp["position"] as Vector3) + right * side
+	lvl.player.velocity = d * 2.0
+
+
+## い（胃）の とびら（B5）：なみが ないと しまって 船を まつ（2 つめの なみの 秒 ＋ 0.6 秒まで）。2 だんめ から ふちに ぶつかる
+func _check_eso_door() -> void:
+	# 1. おちて すぐ とびらに つく（ep03・だん 2）：とびらの 25 m 手前で おちる → まって → つぎの なみで とおる
+	_start_eso("ep03")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var peri = lvl.peristalsis
+	var cp: float = peri._cardia["prog"]
+	await _sim_wait(1.2)
+	_eso_put(lvl, cp - 12.0, 0.0)
+	peri.waves[0] = cp - 17.0
+	await _sim_wait(0.1)
+	peri._lose_wave(lvl.path.progress_at(lvl.player.global_position))
+	var t := 0.0
+	var shut_seen := false
+	while t < 12.0 and not lvl.finished:
+		Input.action_press("move_up")
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		shut_seen = shut_seen or not peri.door_open
+	Input.action_release("move_up")
+	_info("eso door: おちて とびらへ：%s、%.1f 秒で ついた、とびらで まった いちばん %.2f 秒（%.1f ＋ 0.6 まで）、ゲート %s" % ["しまった" if shut_seen else "しまらない", t, peri.door_hold_max, peri.second_delay, peri.gates_text()])
+	if not shut_seen or peri.door_hold_max <= 0.0:
+		_fail("eso door: なみから おちても とびらが しまらない・まって いない")
+	if peri.door_hold_max > peri.second_delay + 0.6:
+		_fail("eso door: とびらで %.2f 秒 まった" % peri.door_hold_max)
+	if not lvl.finished:
+		_fail("eso door: しまった とびらの あと つかない")
+	elif peri.gates[2]["lit"]:
+		_fail("eso door: おちた あとの とびらが 光った")
+	# 2. ふち（だん 2）：とびらの 30 m 手前から よこ 3.4 m で なみに のって いく → ふちに ぶつかる。だん 1 は ぶつからない
+	for st in [2, 1]:
+		Game.test_overrides = {"step": st, "saliva": 0}
+		Game.start_episode("ep03", "scene", 1)
+		Game.test_overrides = {}
+		lvl = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		peri = lvl.peristalsis
+		cp = peri._cardia["prog"]
+		await _sim_wait(1.2)
+		_eso_put(lvl, cp - 30.0, 3.0)
+		peri.waves[0] = cp - 34.0
+		t = 0.0
+		var max_side := 0.0
+		while t < 12.0 and not lvl.finished:
+			var pp: float = lvl.path.progress_at(lvl.player.global_position)
+			# ふちに ぶつかったら 子どもと 同じ ように まんなかへ もどす
+			var sd: float = peri._side_of(lvl.player.global_position, pp)
+			if peri.rim_bumps == 0:
+				if sd < 3.0:
+					Input.action_press("move_right")
+				else:
+					Input.action_release("move_right")
+			else:
+				Input.action_release("move_right")
+				if sd > 0.5:
+					Input.action_press("move_left")
+				else:
+					Input.action_release("move_left")
+			if pp > cp - 6.0 and pp < cp + 1.0:
+				max_side = maxf(max_side, absf(peri._side_of(lvl.player.global_position, pp)))
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+		Input.action_release("move_right")
+		Input.action_release("move_left")
+		_info("eso door step %d: よこ %.1f m で とびらへ：ふちに %d かい、%.1f 秒で %s、ゲート %s" % [st, max_side, peri.rim_bumps, t, "ついた" if lvl.finished else "つかない", peri.gates_text()])
+		if st == 2 and (peri.rim_bumps != 1 or peri.gates[2]["lit"]):
+			_fail("eso door: だん 2 で ふち（%.1f m）を とおっても ぶつからない" % peri.door_half)
+		if st == 1 and peri.rim_bumps > 0:
+			_fail("eso door: だん 1 で ふちに ぶつかった")
+		if not lvl.finished:
+			_fail("eso door step %d: ふちの あと つかない" % st)
+	Game.unload_level()
+
+
+## だえきで つるん（B6）：もって いる しずくを 1 つ つかって、なみに のった まま（つぎの せまい ところは 光らない）
+func _check_eso_saliva() -> void:
+	for n in [1, 3]:
+		Game.test_overrides = {"saliva": n}
+		Game.start_episode("ep02", "scene", 1)
+		Game.test_overrides = {}
+		var lvl = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		var peri = lvl.peristalsis
+		var p = lvl.player
+		var t := 0.0
+		while not peri.riding and t < 5.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+		var pp: float = lvl.path.progress_at(p.global_position)
+		for lp0 in peri.lumps:
+			lp0.prog = -80.0
+		var lp = peri.lumps[0]
+		lp.prog = pp + 6.0
+		lp.carried = false
+		lp.side = peri._side_of(p.global_position, pp)
+		t = 0.0
+		while peri.saves == 0 and peri.falls == 0 and t < 3.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+		await _sim_wait(0.3)
+		var moved: float = absf(peri._side_of(p.global_position, lvl.path.progress_at(p.global_position)) - lp.side)
+		_info("eso saliva %d: つるん %d、おちた %d、なみ %s、のこり %d、かたまりから よこ %.1f m" % [n, peri.saves, peri.falls, peri.riding, peri.saliva, moved])
+		if peri.saves != 1 or peri.falls != 0 or not peri.riding or peri.saliva != n - 1:
+			_fail("eso saliva %d: だえきで すべらない（つるん %d、おちた %d、なみ %s）" % [n, peri.saves, peri.falls, peri.riding])
+		# つるんでも ぶつかった ことには かわりない：つぎの せまい ところは 光らない（だえきが あれば なにも しなくて よい、に しない）
+		if peri._clean:
+			_fail("eso saliva %d: つるんの あとも つぎの せまい ところが 光る" % n)
+		if moved < 1.2:
+			_fail("eso saliva %d: つるんで %.1f m しか すべらない（やく 1.5 m）" % [n, moved])
+	Game.unload_level()
+
+
+## しんぞうの となり（ep03）：いちばん ふくらんだ かべに さわると まんなかへ おされる。おちない・ハートも ゲートも へらない
+func _check_eso_heart() -> void:
+	_start_eso("ep03")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var peri = lvl.peristalsis
+	if peri.heart_zones.is_empty():
+		_fail("eso heart: ep03 に しんぞうの ところが ない")
+		return
+	var z: Vector2 = peri.heart_zones[0]
+	for b in peri.bubbles:
+		b.prog = -80.0
+	await _sim_wait(1.2)
+	_eso_put(lvl, z.x + 2.0, -2.0)
+	peri.waves[0] = z.x - 3.0
+	var hearts0: int = lvl.player.hearts
+	var t := 0.0
+	var side0 := -2.0
+	var side_after := -2.0
+	while peri.shoves == 0 and t < 3.0:
+		var pp: float = lvl.path.progress_at(lvl.player.global_position)
+		side0 = peri._side_of(lvl.player.global_position, pp)
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	await _sim_wait(0.4)
+	side_after = peri._side_of(lvl.player.global_position, lvl.path.progress_at(lvl.player.global_position))
+	_info("eso heart: %.2f 秒で おされた（%d）、よこ %.1f → %.1f m、なみ %s、おちた %d、ハート %d → %d、きれい %s、しんぱく %.0f" % [t, peri.shoves, side0, side_after, peri.riding, peri.falls, hearts0, lvl.player.hearts, peri._clean, peri.bpm])
+	if peri.shoves < 1 or side_after < side0 + 1.0:
+		_fail("eso heart: かべに おされない")
+	if peri.falls > 0 or not peri.riding or lvl.player.hearts < hearts0 or not peri._clean:
+		_fail("eso heart: かべに おされて なみ・ハート・ゲートが へった")
+	# どくん の 間かく ＝ 60 / しんぱく
+	var n0: int = peri._beat_n
+	await _sim_wait(60.0 / peri.bpm * 3.0 + 0.02)
+	if peri._beat_n - n0 != 3:
+		_fail("eso heart: どくん の かずが %d（3 の はず）" % (peri._beat_n - n0))
+	Game.unload_level()
+
+
+## やさしく なる（A6）：6 かい ぶつけても 6 かいめは おちない。3 かいめ から 2 つめの なみが 0.6 秒、前の じゃまものは 0.8 倍で ゆれない
+func _check_eso_ease() -> void:
+	_start_eso("ep03")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var peri = lvl.peristalsis
+	var p = lvl.player
+	await _sim_wait(1.2)
+	var log_line: Array[String] = []
+	for k in 6:
+		var pp: float = lvl.path.progress_at(p.global_position)
+		var b = null
+		for bb in peri.bubbles:
+			if bb.prog > pp and (b == null or bb.prog < b.prog):
+				b = bb
+		if b == null:
+			break
+		var t := 0.0
+		while (peri._off > 0.0 or not peri.riding) and t < 4.0:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+		var f0: int = peri.falls
+		peri.on_obstacle_touched(b, p)
+		await _sim_wait(0.05)
+		log_line.append("%d:%s→%d(wait %.1f, scale %.1f, ghost %s)" % [k + 1, "fall" if peri.falls > f0 else "none", peri.falls, peri.second_wait(), b.scale.x, b.ghost])
+	# 5 かい おちた あと、船の すぐ よこ（前で ない）の じゃまものに ふれても おちない（前は ここで 6 かいめが あった）
+	var pp5: float = lvl.path.progress_at(p.global_position)
+	for bb in peri.bubbles:
+		bb.prog = pp5
+		bb.base_side = peri._side_of(p.global_position, pp5)
+		bb.side = bb.base_side
+		bb.spent = 0.0
+		break
+	await _sim_wait(0.05)
+	if not peri.bubbles.is_empty():
+		var b6 = peri.bubbles[0]
+		var f5: int = peri.falls
+		peri._off = 0.0
+		peri.on_obstacle_touched(b6, p)
+		log_line.append("よこ:%s→%d(ghost %s)" % ["fall" if peri.falls > f5 else "none", peri.falls, b6.ghost])
+	_info("eso ease: " + ", ".join(log_line))
+	if peri.falls != 5:
+		_fail("eso ease: 6 かい ぶつけて おちたのが %d かい（5 の はず。6 かいめは ない）" % peri.falls)
+	if peri.second_wait() > 0.61:
+		_fail("eso ease: 3 かい おちても 2 つめの なみが はやく ならない")
+	var t2 := 0.0
+	while not lvl.finished and t2 < 40.0:
+		Input.action_press("move_up")
+		await get_tree().physics_frame
+		t2 += get_physics_process_delta_time()
+	Input.action_release("move_up")
+	if not lvl.finished:
+		_fail("eso ease: 5 かい おちた あと つかない")
+	Game.unload_level()
 
 
 ## なみの 番号：船が その なみに のれる ところ（peristalsis の のる はんい）に いる なみ。なければ -1
@@ -2660,7 +3399,7 @@ func _eso_wave_at(peri, pp: float) -> int:
 ## ぶつかった なみには もう のれない（_lost）。おちた すぐ あと（_off の 0.5 秒が おわった とき）に 同じ なみに
 ## のりなおせたら、かたまりを よけても よけなくても 同じに なる
 func _eso_lost() -> void:
-	Game.start_episode("ep02", "scene", 1)
+	_start_eso("ep02")
 	var lvl = Game.level
 	while not lvl.started:
 		await get_tree().physics_frame
@@ -2685,6 +3424,7 @@ func _eso_lost() -> void:
 	var dflat: Vector3 = smp["direction"]
 	dflat.y = 0.0
 	lp.prog = pp + 6.0
+	lp.carried = false
 	lp.side = (p.global_position - (smp["position"] as Vector3)).dot(dflat.normalized().cross(Vector3.UP))
 	var b0: int = peri.bumps
 	t = 0.0
