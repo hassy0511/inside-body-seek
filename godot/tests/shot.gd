@@ -119,6 +119,7 @@ func _hit_place(ep_id: String) -> String:
 
 ## stage の 画面を 出す。出せたら true
 func _setup(stage: String, flags: PackedStringArray) -> bool:
+	_clear_model()
 	# 「mode:epNN:番号」（consult:ep03、after:ep03:0）か「epNN:場面の 番号」（ep03:1）
 	var parts := stage.split(":")
 	var mode := parts[0]
@@ -338,8 +339,17 @@ func _show_bodymaps() -> void:
 	Game._set_screen(c)
 
 
+## 「,」で 何枚も 撮る とき、前の model: の 1 体（と その 空・光）を 消す（のこすと 次の 1 枚に 重なって うつる）
+func _clear_model() -> void:
+	var old := Game.world.get_node_or_null("ShotModel")
+	if old != null:
+		Game.world.remove_child(old)
+		old.queue_free()
+
+
 func _show_model(name: String) -> void:
 	var root := Node3D.new()
+	root.name = "ShotModel"
 	Game.world.add_child(root)
 	var we := WorldEnvironment.new()
 	var e := Environment.new()
