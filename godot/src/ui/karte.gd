@@ -37,7 +37,7 @@ func _ready() -> void:
 	var box := make_stage(Color(1.0, 0.92, 0.8), PANEL_SIZE)
 	panel = PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	panel.add_theme_stylebox_override("panel", T.rounded(T.CREAM, 30, 6, T.YELLOW))
+	panel.add_theme_stylebox_override("panel", T.slice("card_9", T.rounded(T.CREAM, 30, 6, T.YELLOW)))
 	box.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -164,14 +164,41 @@ func _show_sheet() -> void:
 	top.add_child(title)
 	top.add_child(T.label(who["name"], 20, (who["color"] as Color).darkened(0.45)))
 	top.add_child(T.portrait(ep["patient"], "happy", Vector2(52, 52), who["color"]))
-	_vb.add_child(top)
+	# カルテの 紙（karte_paper_9 が あれば）：あたま・線・中身を かこむ。紙は 中身の 外へ はみ出して 描く
+	# （expand margin。中身の 位置と 大きさは 紙が 無い ときと 同じ）
+	var paper := PanelContainer.new()
+	paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	paper.add_theme_stylebox_override("panel", _paper_style())
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 8)   # _vb と 同じ
+	paper.add_child(pv)
+	_vb.add_child(paper)
+	pv.add_child(top)
 	var rule := ColorRect.new()
-	rule.color = T.YELLOW
+	# 紙の 絵が あれば 線は 紙の ふちと 同じ 金色（カードの わく・紙の ふち・線で 3 つの 金に しない）
+	rule.color = PAPER_GOLD if T.is_slice(paper.get_theme_stylebox("panel")) else T.YELLOW
 	rule.custom_minimum_size = Vector2(0, 3)
-	_vb.add_child(rule)
-	_vb.add_child(Sheet.build(ep))
+	pv.add_child(rule)
+	pv.add_child(Sheet.build(ep))
 	_spacer()
 	_main_button("クイズに ちょうせん！", func(): _go(2))
+
+
+## 紙の 箱：絵が 無ければ 何も 描かない。中身の 余白は 0、紙は 左右 14・上 6・下 14 外へ
+## （あたまの 上は 顔の 絵に 余白が あるので 少なめ。下は さいごの 札から 紙の ふちまで 上と 同じくらい あける。
+## いちばん 高い カルテ 2 でも 紙は 「クイズに ちょうせん！」の フォーカスの わくより 上で おわる）
+static func _paper_style() -> StyleBox:
+	var sb := T.slice("karte_paper_9", StyleBoxEmpty.new())
+	if T.is_slice(sb):
+		sb.expand_margin_left = 14
+		sb.expand_margin_right = 14
+		sb.expand_margin_top = 6
+		sb.expand_margin_bottom = 14
+	return sb
+
+
+## 紙の 絵の ふちの 色（karte_paper_9 の #D9991A）
+const PAPER_GOLD := Color("D9991A")
 
 
 # ---------------------------------------------------------------- 段 2：クイズ

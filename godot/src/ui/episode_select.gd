@@ -158,8 +158,11 @@ func _style_rows() -> void:
 		var w := 6 if id == selected_id else 3
 		if id == selected_id:
 			border = border.darkened(0.25)
-		b.add_theme_stylebox_override("normal", T.rounded(bg, 22, w, border))
-		b.add_theme_stylebox_override("hover", T.rounded(bg.lightened(0.12), 22, w, border))
+		# えらんで いない 行は 色の ボタンの 絵（えらんだ 行は ふちが 太く こいので StyleBoxFlat。絵が あれば 下の ふちを 厚く して 列を そろえる）
+		var pic := T.slice("button_yellow_9" if SaveData.is_cleared(id) else "button_sky_9", T.rounded(bg, 22, 3, border))
+		var normal: StyleBox = pic if w == 3 else T.raised_like(pic, T.rounded(bg, 22, w, border))
+		b.add_theme_stylebox_override("normal", normal)
+		b.add_theme_stylebox_override("hover", T.raised_like(pic, T.rounded(bg.lightened(0.12), 22, w, border)))
 		b.add_theme_stylebox_override("pressed", T.rounded(bg.darkened(0.08), 22, w, border))
 
 

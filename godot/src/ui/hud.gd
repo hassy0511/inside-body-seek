@@ -132,7 +132,7 @@ func _ready() -> void:
 	_msg_panel.offset_bottom = -26
 	_msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_msg_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_msg_panel.add_theme_stylebox_override("panel", T.rounded(Color(1, 1, 1, 0.92), 26, 4, T.SKY))
+	_msg_panel.add_theme_stylebox_override("panel", T.slice("bubble_9", T.rounded(Color(1, 1, 1, 0.92), 26, 4, T.SKY)))
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 16)
 	# 納品された顔（ui/pico_face_normal.png）があれば それ、なければ コードで描く仮の顔

@@ -94,7 +94,7 @@ func _ready() -> void:
 	_card = PanelContainer.new()
 	_card.position = Vector2(PANEL_X, 34)
 	_card.size = card_size()
-	_card.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 30, 6, who["color"]))
+	_card.add_theme_stylebox_override("panel", T.slice("bubble_talk_%s_9" % ep["patient"], T.rounded(Color.WHITE, 30, 6, who["color"])))   # ふきだしと 同じ 形・色の 絵
 	box.add_child(_card)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 20)
@@ -147,7 +147,7 @@ func _ready() -> void:
 	_bubble = PanelContainer.new()
 	_bubble.position = bubble_pos()
 	_bubble.size = Vector2(BUBBLE_SIZE.x, 0)
-	_bubble.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 30, 6, EpisodeDB.PICO["color"]))
+	_bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_pico_9", T.rounded(Color.WHITE, 30, 6, EpisodeDB.PICO["color"])))
 	box.add_child(_bubble)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 14)

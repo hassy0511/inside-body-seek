@@ -20,11 +20,12 @@ static func build(bold: Font, regular: Font) -> Theme:
 	var t := Theme.new()
 	t.default_font = bold
 	t.default_font_size = 26
-	# Button
-	t.set_stylebox("normal", "Button", rounded(PINK, 22, 3, PINK_DARK))
-	t.set_stylebox("hover", "Button", rounded(PINK_LIGHT, 22, 3, PINK_DARK))
-	t.set_stylebox("pressed", "Button", rounded(PINK_DARK, 22, 3, PINK_DARK))
-	t.set_stylebox("disabled", "Button", rounded(Color(0.88, 0.86, 0.87), 22, 3, Color(0.75, 0.72, 0.74)))
+	# Button（9 分割の 絵が あれば それ。ホバーは 絵の 形に そろえた StyleBoxFlat）
+	var normal := slice("button_9", rounded(PINK, 22, 3, PINK_DARK))
+	t.set_stylebox("normal", "Button", normal)
+	t.set_stylebox("hover", "Button", raised_like(normal, rounded(PINK_LIGHT, 22, 3, PINK_DARK)))
+	t.set_stylebox("pressed", "Button", slice("button_pressed_9", rounded(PINK_DARK, 22, 3, PINK_DARK)))
+	t.set_stylebox("disabled", "Button", slice("button_disabled_9", rounded(Color(0.88, 0.86, 0.87), 22, 3, Color(0.75, 0.72, 0.74))))
 	t.set_stylebox("focus", "Button", focus_ring(22))
 	t.set_color("font_color", "Button", INK)
 	t.set_color("font_hover_color", "Button", INK)
@@ -33,8 +34,9 @@ static func build(bold: Font, regular: Font) -> Theme:
 	t.set_color("font_disabled_color", "Button", Color(0.55, 0.52, 0.54))
 	t.set_font_size("font_size", "Button", 30)
 	# Panel
-	t.set_stylebox("panel", "Panel", rounded(Color(1, 1, 1, 0.94), 28, 4, PINK))
-	t.set_stylebox("panel", "PanelContainer", rounded(Color(1, 1, 1, 0.94), 28, 4, PINK))
+	# 高さ 56 より 低い 札は 画面の がわで StyleBoxFlat を 上書きする（slice() の 説明）
+	t.set_stylebox("panel", "Panel", slice("panel_9", rounded(Color(1, 1, 1, 0.94), 28, 4, PINK)))
+	t.set_stylebox("panel", "PanelContainer", slice("panel_9", rounded(Color(1, 1, 1, 0.94), 28, 4, PINK)))
 	# Label
 	t.set_color("font_color", "Label", INK)
 	t.set_font("font", "Label", bold)
@@ -132,11 +134,97 @@ static func button(text: String, size := 30, min_w := 0.0) -> Button:
 	return b
 
 
+## 色の ボタン。黄・みどり・水色（下の BUTTON_ART の 色の 組）は 9 分割の 絵。ほかの 色と 押した 状態は StyleBoxFlat
 static func colored_button(b: Button, bg: Color, border: Color) -> Button:
-	b.add_theme_stylebox_override("normal", rounded(bg, 22, 3, border))
-	b.add_theme_stylebox_override("hover", rounded(bg.lightened(0.12), 22, 3, border))
+	var normal: StyleBox = rounded(bg, 22, 3, border)
+	for name in BUTTON_ART:
+		var pair: Array = BUTTON_ART[name]
+		if bg.is_equal_approx(pair[0]) and border.is_equal_approx(pair[1]):
+			normal = slice(name, normal)
+	# 絵の 無い 色も、ボタンの 絵が 入って いれば 同じ 形（下の ふちが 厚い）の StyleBoxFlat に そろえる
+	var raised := is_slice(normal) or art("button_9") != null
+	if raised and normal is StyleBoxFlat:
+		normal = raise(normal)
+	var hover := rounded(bg.lightened(0.12), 22, 3, border)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", raise(hover) if raised else hover)
 	b.add_theme_stylebox_override("pressed", rounded(border, 22, 3, border))
 	return b
+
+
+## 色の ボタンの 絵：名前 → [ぬり, ふち]（絵の 色と 同じ。ちがう 色の 組には 使わない）
+const BUTTON_ART := {
+	"button_yellow_9": [YELLOW, YELLOW_DARK],
+	"button_green_9": [MINT, Color(0.35, 0.7, 0.5)],
+	"button_sky_9": [SKY, Color(0.3, 0.55, 0.8)],
+}
+
+## 9 分割の 絵の 角の 大きさ（画面の px）。角の 半径と 同じ 値（記録 W4_01 9.4）。
+## 絵は 納品の 元の 大きさ（2 倍）で 置き、SliceBox が 半分に 縮めて 描く（記録 10.5。全画面でも 角が ぼけない）
+const SLICE_MARGIN := {
+	"panel_9": 28, "bubble_9": 28, "bubble_talk": 30, "card_9": 30, "karte_paper_9": 20, "chip_9": 12, "button": 22,
+}
+## 絵の 1 px が 画面の 何 px か（納品の 絵は 画面の 2 倍で 描かれて いる）
+const SLICE_ART_SCALE := 0.5
+## 下の ふちが 厚い ボタンの 絵の 文字の 上げ（content margin 上 10・下 14。押した 絵は 12・12 の まま）
+const RAISED_LIFT := 2
+const SliceBox := preload("res://src/ui/slice_box.gd")
+
+
+## 9 分割の 絵の 受け口：res://assets/ui/<name>.png が あれば SliceBox（絵を 半分に 縮めて 描く StyleBox）、無ければ fallback を そのまま 返す（絵は なくても よい）。
+## 中身の 余白（content margin）・はみ出し（expand margin）は fallback と 同じ（箱の 大きさを 変えない）。
+## fallback の ぬりが 少し すける（0.94 など）なら 絵も 同じだけ すける（modulate_color。ふちも すける）。
+## 絵の 角は 角の 大きさの 2 倍より 低い・せまい 箱では くずれるので、そういう 札には 使わない（呼ぶ がわで StyleBoxFlat の まま）。
+static func slice(name: String, fallback: StyleBox) -> StyleBox:
+	var tex := art(name)
+	if tex == null:
+		return fallback
+	var s := SliceBox.new()
+	s.texture = tex
+	s.art_scale = SLICE_ART_SCALE
+	var m: int = SLICE_MARGIN.get(name, 0)
+	if m == 0:
+		for key in SLICE_MARGIN:
+			if name.begins_with(key):
+				m = SLICE_MARGIN[key]
+	s.margin = m
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		s.set_content_margin(side, fallback.get_margin(side))   # -1（未設定）でなく 実際の 余白
+	if fallback is StyleBoxFlat:
+		var f := fallback as StyleBoxFlat
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			s.set_expand_margin(side, f.get_expand_margin(side))
+		if f.bg_color.a < 1.0:
+			s.modulate_color = Color(1, 1, 1, f.bg_color.a)
+	if name.begins_with("button") and name != "button_pressed_9":
+		s.content_margin_top -= RAISED_LIFT
+		s.content_margin_bottom += RAISED_LIFT
+	return s
+
+
+## slice() が 絵の 箱を 返したか（絵が 無くて fallback の ままなら false）
+static func is_slice(sb: StyleBox) -> bool:
+	return sb is SliceBox
+
+
+## ホバーなど 絵の 無い 状態の StyleBoxFlat を、となりの 絵（shape）の 形に そろえる：
+## 絵が 下の ふちの 厚い ボタンなら、flat も 下の ふちを 2 倍に して 文字を 同じ 高さに（ホバーで 文字が とばない）。
+## shape が 絵で なければ flat を そのまま 返す。
+static func raised_like(shape: StyleBox, flat: StyleBoxFlat) -> StyleBoxFlat:
+	if not is_slice(shape):
+		return flat
+	flat.border_width_bottom = flat.border_width_top * 2
+	flat.content_margin_top = shape.content_margin_top
+	flat.content_margin_bottom = shape.content_margin_bottom
+	return flat
+
+
+## flat を ボタンの 絵の 形に：下の ふちを 2 倍、文字を RAISED_LIFT 上げる（絵の ボタンと 同じ 高さ）
+static func raise(flat: StyleBoxFlat) -> StyleBoxFlat:
+	flat.border_width_bottom = flat.border_width_top * 2
+	flat.content_margin_top -= RAISED_LIFT
+	flat.content_margin_bottom += RAISED_LIFT
+	return flat
 
 
 ## 納品された絵（res://assets/ui/<name>.png）があれば そのテクスチャ、なければ null。

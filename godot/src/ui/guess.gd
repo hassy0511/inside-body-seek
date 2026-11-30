@@ -71,7 +71,7 @@ func _ready() -> void:
 	_bubble = PanelContainer.new()
 	_bubble.position = Vector2(470, 36)
 	_bubble.size = BUBBLE_SIZE
-	_bubble.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 30, 6, EpisodeDB.PICO["color"]))
+	_bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_pico_9", T.rounded(Color.WHITE, 30, 6, EpisodeDB.PICO["color"])))
 	box.add_child(_bubble)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 12)

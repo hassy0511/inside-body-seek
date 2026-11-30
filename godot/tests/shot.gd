@@ -41,10 +41,12 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +wrong  クイズで はずれを えらぶ            +hurt   ハートが へった 場面が ある（とおりみちで ない 2 つめ。1 つしか ない 話は 1 つめ）
 ##   +touch  タッチそうさ（--touch と 同じ）
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
+##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
 
 var _frames := 60
 var _play := 0.0
+var _rects := false
 
 
 func _ready() -> void:
@@ -62,6 +64,8 @@ func _ready() -> void:
 			_frames = int(a.substr(9))
 		elif a.begins_with("--play="):
 			_play = float(a.substr(7))
+		elif a == "--rects":
+			_rects = true
 	Game.testing = true
 	var main = load("res://src/main.tscn").instantiate()
 	add_child(main)
@@ -82,10 +86,14 @@ func _ready() -> void:
 			continue
 		for i in _frames:
 			await get_tree().process_frame
+		if flags.has("hold") or flags.has("hover"):
+			await _mouse_on_focus(flags.has("hold"))
 		var img := get_viewport().get_texture().get_image()
 		var file := out.path_join(item.replace(":", "_").replace("+", "_") + ".png") if to_dir else out
 		img.save_png(file)
 		print("saved ", file, " ", img.get_size())
+		if _rects:
+			_save_rects(file.get_basename() + ".rects.txt")
 		await _close_overlays()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
 	get_tree().quit(code)
@@ -98,6 +106,52 @@ func _reset(touch: bool) -> void:
 	SaveData.set_setting("touch", "on" if touch else "off")
 	SaveData.data["opening_seen"] = true
 	SaveData.data["steer_guide_seen"] = true   # てびきは guide: の とき だけ 出す
+
+
+## +hover／+hold：フォーカスの ある ボタンの 上に マウスを 置く（+hold は 押した まま。ボタンの 見た目を 見る）
+func _mouse_on_focus(hold: bool) -> void:
+	var c := get_viewport().gui_get_focus_owner()
+	if c == null:
+		return
+	var p := c.get_global_rect().get_center()
+	var mm := InputEventMouseMotion.new()
+	mm.position = p
+	mm.global_position = p
+	Input.parse_input_event(mm)
+	if hold:
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		mb.pressed = true
+		mb.position = p
+		mb.global_position = p
+		Input.parse_input_event(mb)
+	for i in 6:
+		await get_tree().process_frame
+
+
+## --rects：見えて いる ボタン・パネルの 四角を 書き出す（絵を 入れる 前と 後で 大きさが 動かないかを くらべる。tools/compare_rects.py）
+func _save_rects(path: String) -> void:
+	var lines: PackedStringArray = []
+	var stack: Array[Node] = [get_tree().root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_front()
+		var kids := n.get_children()
+		kids.reverse()
+		for k in kids:
+			stack.push_front(k)
+		if not (n is Button or n is PanelContainer or n is Panel):
+			continue
+		var c := n as Control
+		if not c.is_visible_in_tree():
+			continue
+		var r := c.get_global_rect()
+		var label: String = (c as Button).text.replace("\n", " ").replace(T_WJ, "") if c is Button else ""
+		lines.append("%s\t%s\t%.1f\t%.1f\t%.1f\t%.1f" % [c.get_class(), label, r.position.x, r.position.y, r.size.x, r.size.y])
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("\n".join(lines) + "\n")
+
+
+const T_WJ := "\u2060"
 
 
 ## カード・ポーズを とじる（次の 1 枚に のこさない）

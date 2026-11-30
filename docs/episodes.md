@@ -459,6 +459,7 @@ func scene_stage(ep: Dictionary, i: int) -> Dictionary:
 | `T.bodymap(who)` | `bodymap_<who>.png` → `body_map.svg`（はなちゃんだけ）→ `null`（`body_map.gd` が コードで 描く）。**ほかの 人の 地図で 代わりに しない**（前は `bodymap_hana.png` に おちて いた。おとうさんの 話で 女の子の 体が 出ると、同じ 子の 中に いる ように 見える） |
 | `body_map.gd`（`BodyMap`） | よそうと たびの 画面の 地図。絵 か コードで 描く 仮の 地図：患者の 色の 服。大人（papa・jiji）は えり・ベルト・長ズボン・茶色の くつ・大人の かみがた（おとうさんは 茶色の みじかい かみ・そでを まくった シャツ、おじいちゃんは ふんわりした 白っぽい かみ・カーディガン）、子どもは 半ズボン・はだの ひざ・ほっぺ。体の 配置と 臓器は 4 人 同じ（W1_02 4.3・4.4）。`point(key)`／`to_local_pos(p)` で 地図の 点を 聞く。4 人を ならべた 撮影は `tools/screenshot.sh bodymaps` |
 | `T.art(name)`／`T.art_rect(name, size)` | `res://assets/ui/<name>.png` が あれば それ |
+| `T.slice(name, fallback)` | 9 分割の 絵 `res://assets/ui/<name>.png` が あれば `SliceBox`（`src/ui/slice_box.gd`。元の 大きさの 絵を 0.5 倍で 描く。角の 大きさは `SLICE_MARGIN`、中身の 余白は fallback と 同じ）、無ければ fallback の `StyleBoxFlat`。高さか 幅が 角の 大きさの 2 倍より 小さい 札には 使わない |
 
 `mood`：患者は `sick`／`happy`。ピコは `normal`／`happy`／`surprised`／`worried`（いま 使うのは `normal` と `happy`）。色は `EpisodeDB.speaker(who)["color"]`。
 
@@ -472,6 +473,7 @@ func scene_stage(ep: Dictionary, i: int) -> Dictionary:
 | からだの地図 | `bodymap_<who>.png` | よそう・たびの 画面 | 仮の SVG（はなちゃん）と コードの 絵（ほかの 患者。`body_map.gd`） |
 | そうだんの 背景 | `consult_bg.png` | はなし | コードで 描く しんりょうじょ |
 | カルテの 挿絵 | `cards/card_<ep>_karte.png`（`card_ep01_karte.png`） | カルテの 紙（カルテ画面・ずかん） | 無し（文が 幅 いっぱい） |
+| わく・ふきだし・ボタン（9 分割） | `panel_9`、`bubble_9`、`bubble_talk_<who>_9`（pico／hana／kenta／papa／jiji）、`card_9`、`karte_paper_9`、`chip_9`、`button_9`、`button_pressed_9`、`button_disabled_9`、`button_yellow_9`、`button_green_9`、`button_sky_9`（`.png`。納品の 元の 大きさ ＝ 画面の 2 倍。0.5 倍で 描く） | テーマの ボタン・パネル、色の ボタン、ふきだし、カードの 台、カルテの 紙、げんいんの 札（くわしくは `docs/art_orders/W4_01_取り込みの結果.md` 10 章） | 納品ずみ（r2） |
 
 絵を 頼む ときの 注意：
 

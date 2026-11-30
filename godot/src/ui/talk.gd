@@ -168,7 +168,7 @@ func _show() -> void:
 	_name.add_theme_color_override("font_color", _color.darkened(0.5))
 	_name_chip.add_theme_stylebox_override("panel", _chip_style(Color.WHITE, _color))
 	_name_chip.size = Vector2.ZERO   # 名前の 長さに 合わせて ちぢむ
-	_bubble.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 30, 6, _color))
+	_bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_%s_9" % id, T.rounded(Color.WHITE, 30, 6, _color)))   # 絵の ある 5 人（ピコと 患者）だけ 絵
 	_tail.queue_redraw()
 	_text.text = T.nobreak(lines[page]["text"])
 	var dots := ""

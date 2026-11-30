@@ -6,6 +6,7 @@
 #               model:pod / 場所の id（mouth など）
 #   「,」で ならべると 1 回の 起動で 何枚も 撮る（<出力> は フォルダ）：tools/screenshot.sh consult:ep01,consult:ep01+p1 /tmp/shots/
 #   しるし（+p1、+hit、+wrong、+hurt、+touch、+t50）と くわしい 説明は godot/tests/shot.gd の 先頭。
+#   --rects で 見えて いる ボタン・パネルの 四角を <名前>.rects.txt に 書く（前と 後の くらべは tools/compare_rects.py）。
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GODOT="${GODOT:-godot}"

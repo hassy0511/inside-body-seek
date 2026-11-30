@@ -84,7 +84,7 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 		sb.content_margin_right = 12
 		sb.content_margin_top = 0
 		sb.content_margin_bottom = 0
-		chip.add_theme_stylebox_override("panel", sb)
+		chip.add_theme_stylebox_override("panel", T.slice("chip_9", sb))   # 高さ 約 28（絵の 最小 24）
 		chip.add_child(T.label(info["name"], 20, STAMP))
 		line.add_child(chip)
 		var ml := T.label(EpisodeDB.pattern_msg(ep, p), 20, Color(0.45, 0.4, 0.42))   # 話ごとに かえられる（karte.pattern_msg）

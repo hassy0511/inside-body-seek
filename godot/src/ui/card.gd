@@ -68,7 +68,7 @@ func setup(card: Dictionary, image_kind := "", stage_id := "") -> void:
 	_panel.offset_right = 470
 	_panel.offset_top = -230
 	_panel.offset_bottom = 230
-	_panel.add_theme_stylebox_override("panel", T.rounded(T.CREAM, 30, 6, T.YELLOW))
+	_panel.add_theme_stylebox_override("panel", T.slice("card_9", T.rounded(T.CREAM, 30, 6, T.YELLOW)))
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	add_child(_panel)
