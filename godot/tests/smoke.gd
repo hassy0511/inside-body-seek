@@ -3984,7 +3984,8 @@ func _check_card_pictures() -> void:
 	# のびると 中身が 大きく なって よこが 切れる（ブラウザ版の ずかんで ピロリきんの しょく手と 顔が 切れた）
 	for kind in ["pylori", "wallcell", "mushiba"]:
 		var pop := CardPopup.new()
-		pop.setup({"title": "テスト", "text": "テスト"}, kind, "")
+		# 納品の 絵が 無い 場所の 名前で 開く（絵が ある カードは 3D の 代わりに 絵を 出すので、3D の 入りかたを 見られない）
+		pop.setup({"title": "テスト", "text": "テスト"}, kind, "no_art_here")
 		holder.add_child(pop)
 		for i in 4:
 			await get_tree().process_frame
@@ -4016,6 +4017,28 @@ func _check_card_pictures() -> void:
 				_fail("card picture %s（カードの 中、%.0f°）: モデルが 絵の わくから %.1f px 出る（切れる）" % [kind, deg, over])
 		_info("card picture in card %s: 絵 %s、入れもの %s" % [kind, psv.size, pbox.size])
 		pop.queue_free()
+	# 納品の 絵が ある カード：3D の 代わりに その 絵を、たてよこの 比の まま（のばさない・切らない）わくの 大きさで 出す
+	var art_cards := 0
+	for pair in [["stomach", "pylori"], ["stomach", "wallcell"], ["mouth", "mushiba"]]:
+		var tex: Texture2D = load("res://src/ui/ui_theme.gd").art("cards/card_%s_%s" % pair)
+		if tex == null:
+			continue
+		var apop := CardPopup.new()
+		apop.setup({"title": "テスト", "text": "テスト"}, pair[1], pair[0])
+		holder.add_child(apop)
+		for i in 4:
+			await get_tree().process_frame
+		var shown: TextureRect = null
+		for n in apop.find_children("*", "TextureRect", true, false):
+			if (n as TextureRect).texture == tex:
+				shown = n
+		if shown == null or not apop.find_children("*", "SubViewport", true, false).is_empty():
+			_fail("card art %s_%s: 納品の 絵が あるのに カードに 出て いない（または 3D の 絵も いっしょに 出た）" % pair)
+		elif shown.stretch_mode != TextureRect.STRETCH_KEEP_ASPECT_CENTERED or shown.size.x < CardPopup.PIC_SIZE.x - 1.0 or shown.size.y < CardPopup.PIC_SIZE.y - 1.0:
+			_fail("card art %s_%s: 絵の 出しかたが ちがう（大きさ %s、わく %s。比の まま まん中に 出す はず）" % [pair[0], pair[1], shown.size, CardPopup.PIC_SIZE])
+		art_cards += 1
+		apop.queue_free()
+	_info("card art in card: 納品の 絵の ある カード %d まいを しらべた" % art_cards)
 	# ゆれる 絵：1 往復 見て、±SWAY_DEG を こえず、両がわへ ゆれる
 	var sway: Control = CardPopup._model_picture("pylori", CardPopup.PIC_SIZE, true)
 	holder.add_child(sway)
