@@ -75,6 +75,7 @@ RING_GAP = 6.0     # かべの 輪の かげ（頂点の 色）の 間かく m�
 RING_SIG = (1.2, 0.7)   # 輪の かげの はば（上流がわ、下流がわ。m）。こい ところの はば 約 1.6 m
 RING_DARK = "#CC2F36"   # 輪の かげの いちばん こい 色（よこの かべ #EF474A に たいして）
 WALL_DS = 0.5      # かべの 道の 向きの 点の 間かく m（輪の かげを なめらかに）
+FLOOR_DS = 1.0     # ゆかの 道の 向きの 点の 間かく m（WALL_DS の 2 倍。さかいの 点は build_wall が そろえる）
 
 ARC_EVERY = 2      # かべの 弧（形）は 輪の かげ 2 つに 1 つ（まばら）。かげの すぐ 下流に のせる
 ARC_W = 1.35       # 弧の はば（道の 向き）の 半分。ひくく ひろい 肩（ロープや ひもに 見えない）
@@ -187,7 +188,7 @@ def _uv(P, ss):
 
 
 def build_floor(route, mat):
-    ss = np.arange(-BACK, route.L + AHEAD + 1e-6, 1.0)
+    ss = np.arange(-BACK, route.L + AHEAD + 1e-6, FLOOR_DS)
     th = np.linspace(-math.pi / 2 - FLOOR_PHI, -math.pi / 2 + FLOOR_PHI, 57)
     a = R * (th + math.pi / 2)
     rg = ridge(a)
@@ -230,6 +231,12 @@ def build_wall(route, mat, deep_mat, centers):
     th = np.linspace(-math.pi / 2 + FLOOR_PHI, 3 * math.pi / 2 - FLOOR_PHI, 49)
     P, inward, X, Z = tube_grid(route, ss, th)
     ns, nt = len(ss), len(th)
+    # ゆかとの さかい：ゆかの 点は FLOOR_DS ごと、かべは WALL_DS ごと（2 倍 こまかい）。あいだの かべの 点を ゆかの 辺の
+    # まん中に のせる。そろえないと、くだが まがる ところで 2 まいの あいだが 数ミリ あき、はいけいの 色の 細い 線が 見える
+    assert abs(FLOOR_DS - 2.0 * WALL_DS) < 1e-9
+    odd = np.arange(1, ns - 1, 2)
+    for col in (0, nt - 1):
+        P[odd, col] = 0.5 * (P[odd - 1, col] + P[odd + 1, col])
     verts = P.reshape(-1, 3)
     faces = oriented(verts, K.grid_faces(ns, nt), inward.reshape(-1, 3))
     ob = K.mesh_object("StageWall", verts, faces, mat)

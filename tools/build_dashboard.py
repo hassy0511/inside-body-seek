@@ -306,6 +306,21 @@ STATUS_COLS = {"状態", "出した日", "確認", "自動テスト"}
 NARROW_HIDE = {"内容", "題", "形", "ミッション", "納品", "組み込み", "パターン", "場所"}
 
 
+URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+")
+
+
+def linked(v: str) -> str:
+    """文を エスケープして、中の URL だけ 押せる リンクに する（表の「やること」に 確かめる ページの URL を 書ける ように）"""
+    out, pos = [], 0
+    for m in URL_RE.finditer(v):
+        url = m.group(0).rstrip(".,;:")
+        out.append(html.escape(v[pos:m.start()]))
+        out.append('<a href="%s" target="_blank" rel="noopener">%s</a>' % (html.escape(url, quote=True), html.escape(url)))
+        pos = m.start() + len(url)
+    out.append(html.escape(v[pos:]))
+    return "".join(out)
+
+
 def tone(v: str) -> str:
     if re.match(r"^(済|OK)", v):
         return "ok"
@@ -330,7 +345,7 @@ def table(rows: list, cols: list) -> str:
             if c in STATUS_COLS and v and v != "—":
                 v_html = '<span class="chip %s%s">%s</span>' % (tone(v), " short" if len(v) <= 12 else "", e(v))
             else:
-                v_html = e(v)
+                v_html = linked(v)
             tds.append("<td%s>%s</td>" % (cls, v_html))
         body.append("<tr>%s</tr>" % "".join(tds))
     return '<div class="scroll"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (head, "".join(body))
@@ -431,7 +446,7 @@ def render(data: dict, story: str, updated: str, rev: str, tested: bool, lineup:
                  if tested else "自動テスト：まだ結果がありません")
     todo = data["todo"]
     nows = [t for t in todo if "いま" in t.get("状態", "")] or todo[:1]
-    now_html = "".join('<p class="now"><b>いま やること（%s）</b><span>%s</span></p>' % (e(t["だれ"]), e(t["やること"])) for t in nows)
+    now_html = "".join('<p class="now"><b>いま やること（%s）</b><span>%s</span></p>' % (e(t["だれ"]), linked(t["やること"])) for t in nows)
     m = re.search(r"状態：\*\*(.+?)\*\*", story)
     story_state = m.group(1) if m else "案"
     cards = "".join(
@@ -534,6 +549,7 @@ ul.recs {{ gap: .6rem; font-size: .92rem; }}
 .meta {{ margin: 0; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }}
 .meta b.ok {{ color: var(--ok); }} .meta b.bad {{ color: var(--bad); }}
 a {{ color: inherit; }}
+td a, .now a {{ overflow-wrap: anywhere; }}
 section {{ display: grid; gap: .75rem; min-width: 0; }}
 h2 {{ margin: 0; font-family: var(--round); font-weight: 800; font-size: 1.25rem; display: flex; align-items: center; gap: .5rem; }}
 h2::before {{ content: ""; width: .7rem; height: .7rem; border-radius: 50%; background: var(--wall); flex: none; }}

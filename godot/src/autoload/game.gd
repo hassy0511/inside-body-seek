@@ -75,6 +75,11 @@ const SKIP_SALIVA := 2
 var last_pass: Dictionary = {}
 ## テスト・記録用：場面の 辞書に 上から 書く キーと 値（{"step": 3.0} など。子どもの 画面からは 使わない）
 var test_overrides: Dictionary = {}
+## ブラウザ版の 確かめ用の 入口（まだ カルテに 出て いない 場所を 見る）：URL に ?place=<場所の id>（例 …/play/?place=vessel）。
+## その 場所だけを 既定の ミッションで 開く。本物の セーブは さわらない：べつの ファイルを 毎回 空に して 使い、
+## カルテえらび・タイトルへ もどる ときに 本物へ もどす。子どもの 画面からは 来ない。
+const PLACE_CHECK_SAVE := "user://place_check.json"
+var _real_save := ""       # 確かめの あいだだけ：本物の セーブの 場所
 
 
 func _ready() -> void:
@@ -161,6 +166,7 @@ func add_overlay(c: Control) -> void:
 
 
 func show_title() -> void:
+	_end_place_check()
 	unload_level()
 	episode = {}
 	phase = ""
@@ -169,6 +175,7 @@ func show_title() -> void:
 
 
 func show_episode_select() -> void:
+	_end_place_check()
 	unload_level()
 	episode = {}
 	phase = ""
@@ -381,6 +388,39 @@ func start_stage(place_id: String) -> void:
 	trip = {}   # 場所だけ（カルテで ない）：前の カルテで あつめた だえきを もちこまない
 	found_cards.clear()
 	_start_level(StageDB.get_stage(place_id))
+
+
+## URL の「?…」から 確かめる 場所の id を 読む（?place=vessel。知らない 場所・書いて いない ときは ""）
+func place_from_query(query: String) -> String:
+	for part in query.trim_prefix("?").split("&", false):
+		var kv := part.split("=")
+		if kv.size() == 2 and kv[0] == "place" and StageDB.stage_ids().has(kv[1]):
+			return kv[1]
+	return ""
+
+
+## ブラウザ版だけ：ページの URL に 書かれた 確かめる 場所（無ければ ""）
+func web_place() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	return place_from_query(str(JavaScriptBridge.eval("location.search", true)))
+
+
+## 確かめ用：本物の セーブを はなれて、場所だけを 開く（音の 大きさ などの 設定は 本物から 写す）
+func start_place_check(place_id: String) -> void:
+	if _real_save == "":
+		_real_save = SaveData.path
+		var settings: Dictionary = SaveData.data.get("settings", {}).duplicate(true)
+		SaveData.use_path(PLACE_CHECK_SAVE)
+		SaveData.reset()
+		SaveData.data["settings"] = settings
+	start_stage(place_id)
+
+
+func _end_place_check() -> void:
+	if _real_save != "":
+		SaveData.use_path(_real_save)
+		_real_save = ""
 
 
 ## stage ＝ 場所の 辞書（場所モード）か、EpisodeDB.scene_stage() の 辞書（場所の 写し ＋ 場面の 上書き）

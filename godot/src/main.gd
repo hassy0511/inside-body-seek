@@ -4,5 +4,10 @@ extends Node
 
 func _ready() -> void:
 	Game.register_main(self)
-	if not Game.testing:
+	if Game.testing:
+		return
+	var place := Game.web_place()   # ブラウザ版の 確かめ用：URL の ?place=<場所の id>
+	if place != "":
+		Game.start_place_check(place)
+	else:
 		Game.show_title()

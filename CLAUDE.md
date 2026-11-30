@@ -8,7 +8,7 @@
 
 - 文章は ひらがな・カタカナ中心。一文字の臓器名は「い（胃）」「は（歯）」「ち（血）」のように漢字を添える。分かち書き（単語の間にスペース）。この きまりは `EpisodeDB.text_problems()` が 調べ、テストが データと 画面に 出た 文の 両方に かける（くわしくは `docs/episodes.md` 2.2）。
 - 体の事実は子ども向けに丸めてよいが、間違いは入れない（数値は `docs/design.md` の表に合わせる）。
-- **カルテ**（そうだん・よそう・場面ごとの 上書き・あとの はなし・カルテの 3 行・クイズ）は `godot/src/autoload/episode_db.gd`。**場所**（既定の ミッション・ものしりカード・まとめ）は `godot/src/autoload/stage_db.gd`。場所の 形と スポーン位置は `blender/stages.py`（Empty の名前 `MK_...` がスポーン）。作りなおした 場所は 1 つ 1 ファイル（`blender/stage_mouth.py`・`stage_esophagus.py`・`stage_stomach.py`・`stage_intestine.py`。部品は `blender/stage_kit.py`）。絵から 作りなおした キャラクターも 1 体 1 ファイル（`blender/pod.py`、`blender/mushiba.py`、`blender/pylori.py`、`blender/wallcell.py`、`blender/akudama.py`、`blender/zendama.py`、`blender/villus.py`。手本は pod。絵との 見くらべは `tools/pod_views.sh <出力> <id>` と `tools/pod_compare.py`）で、`characters.py` の `BUILDERS` から 呼ぶ。
+- **カルテ**（そうだん・よそう・場面ごとの 上書き・あとの はなし・カルテの 3 行・クイズ）は `godot/src/autoload/episode_db.gd`。**場所**（既定の ミッション・ものしりカード・まとめ）は `godot/src/autoload/stage_db.gd`。場所の 形と スポーン位置は `blender/stages.py`（Empty の名前 `MK_...` がスポーン）。作りなおした 場所は 1 つ 1 ファイル（`blender/stage_mouth.py`・`stage_esophagus.py`・`stage_stomach.py`・`stage_intestine.py`・`stage_vessel.py`。部品は `blender/stage_kit.py`）。絵から 作りなおした キャラクターも 1 体 1 ファイル（`blender/pod.py`、`blender/mushiba.py`、`blender/pylori.py`、`blender/wallcell.py`、`blender/akudama.py`、`blender/zendama.py`、`blender/villus.py`。手本は pod。絵との 見くらべは `tools/pod_views.sh <出力> <id>` と `tools/pod_compare.py`）で、`characters.py` の `BUILDERS` から 呼ぶ。
 - 場面は 体の 入口から じゅんばんに 並べ、とちゅうの 場所を とばさない（`validate()` の みちの きまり）。とおるだけの 場所は `"pass": true` と `say` の「とおりみち」（てき・ミッションなし。ハートは へらない・旗は 出さない。ハートの ほしに 数えない）。とおりみちにも 遊びが ある（口は だえき あつめ、しょくどうは なみのり。けっかは スタンプ）。何度も とおる 場所は 場所の `"ladder"`（段ごとの 数と、みちの ちずで 言う `twist`）で 話を 追う ごとに むずかしく する。くわしくは `docs/episodes.md` 10 章。
 - カルテを 足すのは データだけ（`EPISODES` に 1 件。`docs/episodes.md` 8 章）。`episode_db.gd` の 先頭の「書きかたの きまり」は ダッシュボードが 読むので 守る。場面は `hints` と、さいごの 場面の `after` を かならず 書く。
 - 原因の 種あかしや 学びは、ボタンで 進む 画面（`after`・カルテ）に 書く。HUD の 文（`intro`・`goal_say` など）は 時間で 消えるので「いま 何を するか」だけ。
@@ -114,7 +114,7 @@ tools/screenshot.sh "select,consult:ep01+p1,karte:ep02:3+hurt" /tmp/shots/   # �
 - 画面の 見た目を さわった ときは、前と 後で ボタンと パネルの 四角が 動いて いないかを `tools/screenshot.sh <画面> <フォルダ>/ --rects` と `tools/compare_rects.py <前> <後>` で くらべられる。ボタンの ようす（`+hover`・`+hold`）も 撮れる（`+hold` は 1 回の 起動に 1 枚）。
 - 場所の GLB で 名前が `ShipOnly` で 始まる メッシュは、見えない・船だけが 当たる 面に なる（`level.gd` の `_ensure_collisions`。レイヤー 128。カメラ・ゆかさがし・ひろいものは 当たらない）。かべぎわの かざり（当たりの ない `NC_`）に 船が もぐらない ように、手前に さくを 置ける（しょうちょうの `ShipOnlyCurb`）。
 - 面の `"near_fade"`（`"surfaces"` の キー。m）：カメラの 近くの かざりを あみめで ぬく（`stage_clay_fade.gdshader`。`visibility_range` は この 描画方式で フェードが きかない）。ぬくのは 船が うつる 画面の まん中だけで、外は すぐ 近くだけ。`near_fade` の 無い 面は `discard` の 無い ふつうの シェーダーの まま。
-- くだの 場所の とじた おく（ゴールの 先の ふた）は 当たる 面に する（`NC_` に しない）。当たりが 無いと、↑ だけで ゴールを こえた 船が ゆかの 外へ 出て チェックポイントへ もどる。行きどまりで ↑ を 押して いても「はさまっちゃった」には ならない（`player.gd` の `_at_tube_end`）。
+- くだの 場所の とじた おく（ゴールの 先の ふた）は 当たる 面に する（`NC_` に しない）。当たりが 無いと、↑ だけで ゴールを こえた 船が ゆかの 外へ 出て チェックポイントへ もどる。船だけの ふた（`ShipOnly…`。レイヤー 128）だけでも 足りない：はさまった ときの もどし（`_free_step` の 線は レイヤー 1 だけ を 見る）が 船を ふたの 先へ おしこむ（けっかんで ← だけ 30 秒）。すぐ 先に レイヤー 1 の 当たりも 置く。名前が `-colonly` で おわる メッシュは、取りこみで 当たりだけに なる（見える 面なし。けっかんの `EndStop-colonly`）。行きどまりで ↑ を 押して いても「はさまっちゃった」には ならない（`player.gd` の `_at_tube_end`）。
 - うろうろ 動く なかまは 家（マーカー）から 5 m まで 動く。かべぎわの かざりから 5 m は はなして 置く（しょうちょうの ぜんだまきん）。
 - しょくどうの きかん（気管）は 見た目だけ（`NC_Trachea`）。あなは 当たるだけの 面（`TracheaPlug`）で ふさぐ。くだの 場所に わき道を 作る ときは、入れない ように ふさぐか、入っても 出られる ように する（行きどまりに 入ると 出られない）。
 - はさまった ときの もどし（`player.gd` の `_check_stuck`）は ひろい 場所では 押した 向きの はんたいへ。かべの 手前で とめ、下に ゆかが ない 所へは うごかさない（`_free_step`）。テストは `_check_back_hold()`。
@@ -134,7 +134,11 @@ tools/screenshot.sh "select,consult:ep01+p1,karte:ep02:3+hurt" /tmp/shots/   # �
   - 新しい `class_name` を 足したら、ほかの スクリプトが 型の 名前を 使う 前に ヘッドレスの `--import` を 1 回（`tools/run_tests.sh` は はじめに やる）。
 - かんばんは `Level.signs` に 入れ、カメラからの きょりで うすく する（`_fade_signs`）。チェックポイントの 旗も 同じ（`checkpoint.gd` の `flag_alpha`）。`visibility_range` は この 描画方式（ブラウザ版も）では フェードが きかず、近くで ぱっと 消える だけ（消える 直前に 大きく うつる）。道の まん中に 立つ ものは、船が とおりすぎると カメラと 船の あいだに 入る。
 - 矢印は カメラが うごいた あとで 置く（`follow_camera.gd` が `player.camera_moved` を よぶ）。船の `_physics_process` の 中で 置くと 1 コマ前の カメラに 合う。
-- ソフトウェア描画の `stage_view.tscn` は 待つ あいだに 物理が 何秒も すすむ。ながれ・なみの ある 場所は `--still`。
+- ソフトウェア描画の `stage_view.tscn` は 待つ あいだに 物理が 何秒も すすむ。ながれ・なみの ある 場所は `--still`。ながれる なかま（せっけっきゅう）は `--still` でも 先へ 流れて いて、`near=` の 絵は くだの 外から 撮れる ことが ある：なかまを マーカーに とめて 撮る。
+- 場所の ゆかと かべを べつの メッシュで 作る ときは、さかいの 点を そろえる。道の 向きの 点の 間かくが ちがうと（けっかん：ゆか 1 m・かべ 0.5 m）、くだが まがる ところで 2 まいの あいだが 数ミリ あき、はいけいの 色の 細い 線が 見える。こまかい ほうの あいだの 点を、あらい ほうの 辺の まん中に のせる（`stage_vessel.py` の `build_wall`）。
+- 頂点の 色は 1 で 切れる（`stage_kit.set_colors`）。1 より 大きい 倍率は だまって きかない：いちばん 明るい 所を 1 に して、明るさは `"surfaces"` の `tex_tint` で 上げる。
+- まだ カルテに 出て いない 場所は、ブラウザ版の URL に `?place=<場所の id>` を つけて 開ける（`game.gd` の `web_place()`・`start_place_check()`。既定の ミッション。セーブは `user://place_check.json` を 毎回 空に して 使い、カルテえらび・タイトルへ もどると 本物に もどる）。持ち主に 見て もらう ときは ダッシュボード 2 章の 行に URL を 書く（表の URL は 押せる）。
+- 作る 役の 写しを 本線に 入れる 前に、`stage_db.gd` の 差分を 行ごとに 見る（けっかんの 直しに、しょくどうの きりの 行の 書きかえが まざって いた）。
 - 書き出した 版（ブラウザ版）の 行の 折りかたは、`project.godot` の `internationalization/locale/include_text_server_data=true` が ある ときだけ テスト（エディタ）と 同じに なる。無いと 空白でしか 折れず、はかった 箱から 文が はみ出す・ことばの 中で 折れる（テストが 設定を 見る。消さない）。行を きっちり 決めたい せまい 箱（「みつけた ものしりカード」の タイルの だいめい）は、折りかえしに まかせず 自分で「\n」を 入れる。
 - くだの 場所の はじめ 2.5 m では うしろへ 進めない（`player.gd` の `_tube_start_guard`。はじめが ひらいた くだから 船が 出て おちる）。もどしの テスト（`BACK_PLACES`・`_check_free_step`）は 口・胃・小腸・血管・鼻を 見る。
 - `XDG_DATA_HOME` を 変えて Godot を 動かすと セーブの 場所が 分かれる（いくつもの 写しで 同時に テストする ときに 使う）。ただし 書き出しの テンプレートも その 下を さがすので、`tools/export_web.sh` は 変えずに 動かす。

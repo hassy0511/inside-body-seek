@@ -160,6 +160,7 @@ func _ready() -> void:
 			await _check_zukan()
 			await _check_keys()
 			await _check_cards_screen()
+			await _check_place_door()
 		if _only_ep == "":
 			for id in StageDB.stage_ids():
 				if _only_place == "" or id == _only_place:
@@ -2971,6 +2972,48 @@ func _check_mouth_pass() -> void:
 	if not d.is_shown_at(0.5) or d.is_shown_at(4.5) or not d.is_shown_at(6.5):
 		_fail("mouth: ぴゅっと でる しずくの 見える 時間が ちがう")
 	d.free()
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+## ブラウザ版の 確かめ用の 入口（URL の ?place=<場所の id>。game.gd）：URL の 読みかた、場所だけが 開く こと、
+## 本物の セーブを さわらない こと（べつの ファイル・毎回 空）、カルテえらびへ もどると 本物に もどる こと
+func _check_place_door() -> void:
+	_info("=== place door ===")
+	for q in [["?place=vessel", "vessel"], ["?musictest&place=mouth", "mouth"], ["place=vessel", "vessel"], ["?place=nowhere", ""], ["?place=", ""], ["?places=vessel", ""], ["?place=vessel=x", ""], ["", ""]]:
+		if Game.place_from_query(q[0]) != q[1]:
+			_fail("place door: 「%s」を「%s」と 読んだ（正しくは「%s」）" % [q[0], Game.place_from_query(q[0]), q[1]])
+	if Game.web_place() != "":
+		_fail("place door: ブラウザで ないのに 確かめる 場所が ある（%s）" % Game.web_place())
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.mark_card("mouth", "stage")
+	var real := SaveData.path
+	for n in 2:
+		Game.start_place_check("vessel")
+		await get_tree().physics_frame
+		if SaveData.path != Game.PLACE_CHECK_SAVE or SaveData.path == real:
+			_fail("place door: 確かめの あいだ 本物の セーブを 使って いる（%s）" % SaveData.path)
+		if Game.level == null or Game.current_stage_id != "vessel" or not Game.episode.is_empty():
+			_fail("place door: 場所だけが 開かない（%s）" % Game.current_stage_id)
+		if SaveData.card_seen("mouth", "stage") or SaveData.card_seen("vessel", "cholesterol"):
+			_fail("place door: 確かめの セーブが 空で ない（%d 回め）" % (n + 1))
+		if SaveData.setting("volume") != 0.0:
+			_fail("place door: 音の 大きさの 設定を 写して いない（%s）" % SaveData.setting("volume"))
+		SaveData.mark_card("vessel", "cholesterol")
+		if n == 0:
+			Game.retry_stage()   # ポーズの「やりなおす」：確かめの セーブの まま
+			await get_tree().physics_frame
+			if SaveData.path != Game.PLACE_CHECK_SAVE or Game.current_stage_id != "vessel":
+				_fail("place door: やりなおすと 確かめから ぬけた")
+			Game.show_episode_select()
+		else:
+			Game.show_title()
+		await get_tree().process_frame
+		if SaveData.path != real:
+			_fail("place door: もどっても 本物の セーブに もどらない（%s）" % SaveData.path)
+		if not SaveData.card_seen("mouth", "stage") or SaveData.card_seen("vessel", "cholesterol"):
+			_fail("place door: 確かめで 見た カードが 本物の セーブに 入った（または 本物が 消えた）")
 	SaveData.reset()
 	SaveData.set_setting("volume", 0.0)
 
