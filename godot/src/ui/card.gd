@@ -317,7 +317,7 @@ func close() -> void:
 	if _done:
 		return
 	_done = true
-	Sfx.play("click")
+	Sfx.play("back")
 	var t := create_tween()
 	t.tween_property(_panel, "scale", Vector2(0.8, 0.8), 0.12)
 	t.tween_callback(func():

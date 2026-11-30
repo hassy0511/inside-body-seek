@@ -220,7 +220,7 @@ func _physics_process(delta: float) -> void:
 		if not riding and _since_ride > 0.6:
 			ride_count += 1
 			_pulse = 1.0
-			Sfx.play("heal", 1.15)
+			Sfx.play("wave_catch")
 		ride_m += maxf(pp - maxf(_best_prog, _last_prog), 0.0)   # もどって もう いちど とおった ところは 数えない
 		_since_ride = 0.0
 	else:
@@ -322,7 +322,7 @@ func on_lump_touched(lp: FoodLump, player: Node) -> void:
 		lp.side = clampf(ship_side - away * 2.6, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
 	lp.wobble()
 	player.bump(lp.global_position, 7.0, BUMP_SLOW)
-	Sfx.play("pop", 0.75)
+	Sfx.play("lump_bump")
 
 
 ## クリアの ひとこと：なみに のった きょりを 足す（のって いなければ そのまま）

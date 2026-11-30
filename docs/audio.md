@@ -1,4 +1,6 @@
-# 音楽（BGM と ジングル）
+# 音楽（BGM と ジングル）と 効果音
+
+効果音は さいごの 章「[効果音](#効果音)」（`tools/sfx/`）。
 
 ゲームの 音楽は 全部 `tools/music/`（Python）で 楽譜から 作る。人が 聞いて 確かめる 前に、
 つなぎ目・音量・ピーク・長さ・ファイルの 大きさを 機械で はかり、楽譜も 読んで 確かめる。
@@ -141,10 +143,9 @@ FluidSynth 2.3.4・ffmpeg 6.1.1（libvorbis 1.3.7）・musescore-general-soundfo
 - 短い 曲（`jingle_*`・`clear`）：`Sfx.play_short()`（`Sfx.play()` で 呼んでも ここへ 来る）。鳴って いる あいだ
   音楽を 24 dB 下げる（0.12 秒で 下げ、0.6 秒で もどす。短い 曲は ハ長調で、場所の 曲とは 調が ちがう。
   少し 下げるだけだと 2 つの 曲が 同時に 聞こえて にごるので、ほとんど 聞こえない ところまで 下げる）。
-- 音量：音楽 −5 dB（`MUSIC_DB`）、短い 曲 0 dB。はかった 値：曲は −18 LUFS（短い 曲 −16）、効果音 23 個の
-  0.4 秒ごとの 大きさの 山は −19〜−2 LUFS（中央 −8）。−5 dB で 音楽は 平均 −23 LUFS（いちばん 大きい 所で −18）に なり、
-  ふつうの 効果音は 音楽の 平均より 15 dB ほど、いちばん 大きい 所より 10 dB ほど 上に 出る（いちばん 小さい `hit` −19 でも 音楽の 平均より 上）。
-  前の BGM（`bgm_stage.wav` を −8 dB）と ほぼ 同じ 大きさ。
+- 音量：音楽 −5 dB（`MUSIC_DB`）、短い 曲 0 dB。はかった 値：曲は −18 LUFS（短い 曲 −16）。−5 dB で 音楽は
+  平均 −23 LUFS（0.4 秒の 大きさの 山で −18〜−19）に なる。効果音は 3 つの 大きさ（0.4 秒の 大きさの 山で −16・−12・−9 LUFS。
+  「効果音」の 章）で、どれも 音楽の 大きい 所の 上で 聞こえる ことを はかって ある（`python -m tools.sfx report`）。
 - 音楽は 覚えておかない：鳴らして いる 曲と 消えて いく とちゅうの 曲だけを 持ち、消えきったら `stream = null` で 手ばなす。
   効果音（小さい WAV）は 覚えておく。
 - テスト（`godot/tests/smoke.gd` の `_check_music`・`_check_phase_music`）：ゲームが 呼ぶ 曲の 名前を 全部 あつめ
@@ -222,3 +223,170 @@ CI が ffmpeg を 入れて（失敗しても 先へ 進む）、`tools/music_si
 All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 
 <!-- music-table:end -->
+
+# 効果音
+
+効果音（33 こ）は 全部 `tools/sfx/`（Python）で、1 つ 1 ファイルの レシピから 作る。前は numpy の サイン波・矩形波・ノイズの
+ビープ（22 kHz、`tools/gen_audio.py`。消した）で、新しい 音楽の となりで 安っぽく 聞こえた。いまは 音楽と 同じ 音色
+（MuseScore General を FluidSynth で。設定も 同じ）と、その となりに なじむ ように 作った 合成の 音（すべる サイン・こした ノイズ・
+やわらかい クリック）を 重ねて いる。だれも 耳で 聞けない ので、音は レシピを 読んで、はかって、図を 見て 確かめる。
+よしあしは 持ち主が ダッシュボードの「おとを きく」→「こうかおん」で 聞いて きめる。
+
+- レシピ：`tools/sfx/cues/<名前>.py`。先頭の 説明に 3 つの 層（はじまり transient・からだ body・のこり tail）と 音の 名前。
+  `WHEN`（いつ 鳴るか。ダッシュボードに 出る）・`GROUP`・`LEVEL`・`MAX_S`・`ACTION`・`PITCH`（呼ぶ がわの ピッチの はば）・
+  `NOTES`・`WHERE` と `make()`。
+- 道具：`kit.py`（音色の 音 `inst()`・打楽器 `drum()`・すべる サイン `tone()`・ノイズ `noise()`／`sweep_noise()`・
+  音楽と 同じ 部屋の 響き `room()`・仕上げ `finish()`）、`measure.py`（はかりかた）、`check.py`（きまり）、`table.py`（下の 表）、
+  `report.py`（音楽の 上での 聞こえ・ピッチの はば・聞きわけ）、`pictures.py`（図）、`calls.py`（ゲームの どこで 鳴らすか）。
+- 仕上げ（`finish()`）：40 Hz の ハイパス（直流を のこさない）、頭の 無音を 切る（はじめの 音は 1 ミリ秒 以内）、
+  大きさを その 音の 大きさに あわせる、先読みの リミッターで トゥルーピークを 大きさごとの 天井（soft −6・mid −3・big −1.2 dBTP）
+  以下に（くりかえして 大きさが 合うまで）、さいごに −50 dBFS を
+  下まわってから 12 ms で 切り、20 ms の 二乗余弦で 0 へ。44.1 kHz・16 bit・モノラルの WAV。
+- 作業用の ファイル（音色の 書き出しの キャッシュ）は `tools/sfx/out/`。コミットしない（`.gitignore` 済み）。
+- `tools/sfx/built.json`：レシピ（と 道具）の ハッシュと 書き出した WAV の md5。`check` が レシピを 直したのに
+  作りなおして いない・WAV を 手で かえた を 見つける。
+
+## 作りなおす・確かめる
+
+音楽と 同じ もの（FluidSynth・MuseScore General・ffmpeg と `~/music-venv`。上の「作りなおす」）で：
+
+```bash
+~/music-venv/bin/python -m tools.sfx build [名前...]   # WAV（と あたらしい 名前の .import）を 書いて、確認も する
+~/music-venv/bin/python -m tools.sfx check             # SFX: OK か 失敗の 一覧
+~/music-venv/bin/python -m tools.sfx table             # この 文書の 表を 書きなおす
+~/music-venv/bin/python -m tools.sfx report <フォルダ>  # 音楽の 上での 聞こえ・ピッチの はば・聞きわけ（report.md）
+~/music-venv/bin/python -m tools.sfx sheet             # docs/screenshots/sfx_before_after.png（前の 音を 上に、新しい 音を 下に）
+```
+
+同じ 入力からは 同じ バイト（キャッシュを 消して 全部 作りなおし、33 こ すべて md5 が 同じ ことを 確かめた。
+道具の 版は 音楽と 同じ 注意）。全部で 4 分ほど（ほとんどが FluidSynth の 起動。2 回目からは キャッシュで 数秒）。
+
+## 音の ことば
+
+| こと | 形 | 例 |
+|---|---|---|
+| いい こと | 上がって ひびく（5 度・オクターブ・和音を 上へ）。マリンバ・チェレスタ・ハープ・ピチカート・カリンバ・ビブラフォン・グロッケン | `collect` `cheer` `heal` `checkpoint` `deliver` `card_found` `valve_pass` `wave_catch` |
+| 大きな できごと | 共通の モチーフ（C G F E \| D E G）を つかった 短い ふし。ハ長調（めったに 鳴らない ので 場所の 調と ちがっても よい） | `mission`（1 小節め）・`quiz_ok`（2 小節め → C）・`goal_open`（グリッサンド → C から G へ とぶ） |
+| 「そっちじゃ ない」 | 短く・やわらかく・ひくめ。ブザーに しない | `locked`（木の ノック 2 回）・`wrong`（ピチカートで 3 度 下がる）・`guess_no`（カリンバ 同じ 音 2 回：まちがいでは ない） |
+| ちゅうい | いそいで いるが こわく ない：はやい 2 音の くりかえしと あわ | `acid_warn` |
+| いたい | まんがの「わぁ」：ゴムの「ぼよーん」（ばねの ゆれが おさまる）と ミュートの トランペットが 4 半音 さがる。ばつでは ない。「そっちじゃ ない」の 音（510〜590 Hz、木と はじく 音）より 高く 金管の 色（約 1000 Hz） | `hurt` |
+| あたる・はじける | まるく はずむ：すべる サインと 木の 音、下がる | `hit` `pop` `defeat` `lump_bump` `ally_hit` |
+| ボス | まんがの わるもの：チューバ・ファゴット・ミュートの トランペットの おどけた 曲げ。こわく しない | `boss_roar` `boss_weak` `boss_hit` `boss_block` `boss_down` |
+| ボタン | ウッドブロックの「とっ」が 先に 立ち、12 ms あとに 小さい サインが すすむ は 上へ、もどる は 下へ すべる | `click` `back` |
+
+- よく 鳴る 音（`shoot` は 1 秒に 3 回 鳴る ことも、`click` は ボタン ごと、`hit`・`collect` は つづけて）は 短く（0.25 秒 まで）、
+  はじまりを やわらかく、耳に きつい 2〜5 kHz を すくなく（15 % まで）、音の 高さが のこらない（すべる・打楽器・ひらいた 5 度）。
+- 小さい スピーカー（タブレット・ノートパソコン）でも 聞こえる ように、どの 音も 400 Hz より 上に 30 % 以上の 音を もつ
+  （ひくい「どん」だけの 音は 小さい スピーカーでは ほとんど 鳴らない）。
+- 呼ぶ がわが ピッチを 変える 音（`shoot` 0.95〜1.1、`collect` 0.95〜1.2、`hit` 0.9〜1.2、`defeat` 0.95〜1.1、`cheer` 1.0〜1.1、
+  `click` 1.0〜1.1、`gate_*` 0.9〜1.2、`beep` 0.79〜1.33）は、いちばん 低い／高い ピッチでも きまりの 中に いる こと（長さ・大きさ・2〜5 kHz）を
+  `check` が 見る。ちがう 音の ふりを する ために ピッチを 変えて いた ところは 本当の 音を 作った（`hit` 0.6 → `boss_block`、
+  `cheer` 1.4 → `ally_hit`、`checkpoint` 1.3 → `valve_pass`、`heal` 1.15 → `wave_catch`、`pop` 0.75 → `lump_bump`、`locked` 1.2 → `acid_warn`）。
+- しんけいパズルの `beep` は D6 の 1 本を `[0.7937, 0.8909, 1.0, 1.1892, 1.3348]` で 鳴らす：Bb5 C6 D6 F6 G6（のうの 曲 変ロ リディアの 五音音階。
+  前の `0.8 + index * 0.12` は 音階に なって いなかった）。
+
+## 3 つの 大きさ
+
+大きさは 0.4 秒の 大きさの 山（BS.1770 の K 特性、0.4 秒の 窓を 1 サンプルずつ ずらす。モノラルは 両方の スピーカーで
+鳴らした ものとして はかる ＝ 1 チャンネルより +3 dB）。
+
+| 大きさ | LUFS | どの 音 |
+|---|---|---|
+| soft（よく 鳴る） | −16 ±1.5 | `shoot` `hit` `click` `back` `collect` `pop` `lump_bump` `boss_block` `gate_open` `gate_close` |
+| mid（ふつうの しらせ） | −12 ±1.5 | のこり（いい こと・ちゅうい・ボスの ふつうの 音・画面） |
+| big（大きな できごと） | −9 ±1.5 | `mission` `goal_open` `quiz_ok` `boss_down` |
+
+- いちばん 小さい ものと 大きい ものの 差は 7 LU（8 まで）。トゥルーピークは −1.0 dBTP まで。そのうえ よく 鳴る 音ほど 天井を
+  ひくく する（soft −6・mid −3・big −1.2 dBTP。`check` は ＋0.3 まで）：ゲームには マスターの リミッターが なく、同じ フレームに
+  いくつも 鳴る ことが ある（あたって まだ たおれない ときは `projectile.gd` の `hit` と `enemy.gd` の `hit` 1.2 が 同時）。
+  天井が −1.2 の ときは この 2 つが 重なって ＋4.5 dBTP（音が われる）、いまは −1.2 dBTP（ずれて 重なっても −0.1。音量 0.8 の 既定で −2.0）。
+- 重ならない 音は レシピで 天井を 上げられる（`TP_CEIL`）。ボタン（`click` `back`）は 重ならないので −3 dBTP：
+  ウッドブロックの はじまりを けずらない（リミッターが けずる 量 click 7.7 → 3.2 dB、back 6.2 → 3.7 dB）。
+- はじまりの 形は レシピで 作り、リミッターに たよらない：みじかい 音を −16 LUFS に すると 山が 高く なるので、
+  層を ずらす（`click` `back` の サインは 12 ms あと、`shoot` の しずくは 20 ms あと）・立ちあがりを ゆるめる（`shoot` 4 ms、`ally_hit` 25 ms）。
+  いま リミッターが いちばん けずるのは `gate_close`（8.8 dB）・`pop`（6.9）・`hit`（6.1）・`boss_block`（5.7）。
+- いつも ほかの 音と 同じ フレームに 鳴る 音：`ally_hit`（なかまの 体あたり）は かならず てきの `hit` ×1.2 か `defeat` と
+  いっしょなので、`friend.gd` が 6 dB 下で 鳴らす（重ねの 音。和は ＋0.6 → −2.1 dBTP、`defeat` と ＋2.2 → −1.0 dBTP）。
+  たまで たおした ときの `hit`＋`defeat` は −0.5 dBTP（ずれて 重なると ＋1.0、音量 0.8 の 既定で −0.9）、しんぞうの べんが
+  開く・しまるが 同じ フレームに なると −0.7 dBTP（べんは 1.3 秒 ずつ ずれて いて、0 番が しまる ときに 2 番が ひらく）。
+  これより 先は 1 つずつの ファイルでは ふせげない：マスター（か 効果音の バス）に リミッターを 置くかは 決めて いない。
+- おうえん ずみの なかまに また さわると `cheer` を ×1.1 で 6 dB 小さく 鳴らす（かべの さいぼうに そって すべると 何度も さわる）。
+- 音楽は ゲームの 中で 平均 −23 LUFS、大きい 所で −18〜−19。`report` は どの 音も、それが 鳴る 場所 ぜんぶの 曲の
+  いちばん 大きい 2 秒に、ゲームと 同じ 音量（音楽 −5 dB、短い 曲 0 dB）で 重ね、音が 鳴って いる あいだの オクターブごとの
+  エネルギーを くらべる。音の エネルギーが 10 % 以上 ある 帯の どれかで 音楽より 6 dB 以上 上なら「聞こえる」。
+  音は 曲の どこで 鳴るか 分からないので、2 秒の 中を 50 ms ずつ ずらして いちばん わるい ところで はかる。
+  いつも 重なって 鳴る 音は 聞こえる とおりの 重ねでも はかる（`hit` は たまが あたると かならず 2 つ、`ally_hit` は
+  6 dB 下で `hit` ×1.2 と）。いまは 33 こ すべて 聞こえる（いちばん ゆとりが ない のは `lump_bump` が `bgm_tube` の 上で
+  500 Hz の 帯 ＋6.1 dB、`goal_open` と `heal` が `jingle_enter` の 上で ＋6.2・＋6.3、`cheer` が `jingle_exit` の 上で ＋6.3。
+  `hit` は 1 つだけなら `bgm_pump` の 上で ＋5.6 だが、聞こえる とおりの 2 つで ＋9.1）。
+
+## きまり（`python -m tools.sfx check`）
+
+| 項目 | 内容 |
+|---|---|
+| 名前 | ゲーム（`godot/src` の `Sfx.play("…")` と `journey.gd` の `_sound_once("…")`）が 鳴らす 名前には ファイルが ある。どこからも 鳴らさない ファイル、レシピの ない ファイルは 失敗 |
+| 形 | 44.1 kHz・16 bit・モノラル。`.import` が ある |
+| 大きさ | 0.4 秒の 大きさの 山が その 音の 大きさ ±1.5 LU。トゥルーピーク −1.0 dBTP まで、soft は −5.7、mid は −2.7 まで（レシピに `TP_CEIL` が あれば それ ＋0.3 まで） |
+| はじまり | はじめの 音（−50 dBFS 以上）が、すぐ 返す 音（`shoot` `hit` `click` `back` `collect` `pop` `defeat` `lump_bump` `ally_hit` `boss_hit` `boss_block`）は 5 ms、ほかは 15 ms 以内 |
+| おわり | さいごの 音の あとの 静かな ところが 30 ms まで、さいごの サンプルが 0 の まわり（−60 dBFS 未満）、直流 0.002 以下 |
+| 長さ | レシピの `MAX_S` まで。soft は 0.25 秒まで（いちばん 低い ピッチでも） |
+| 帯域 | 2〜5 kHz が soft 15 %・ほか 35 % まで（いちばん 低い／高い ピッチでも）。400 Hz より 上が 30 % 以上 |
+| ピッチ | 呼ぶ がわの いちばん 低い／高い ピッチで、大きさが ±2.5 LU、soft は 0.25 秒まで |
+| 大きさの 合計 | 効果音の ファイル 全部で 2,500,000 バイト まで |
+| 作りなおし | レシピや 道具を 直した あと 作りなおして いない、WAV が レシピの 書いた ものと ちがう（`built.json`） |
+
+テスト（`godot/tests/smoke.gd` の `_check_sfx_files`）も `src` を 同じ ように 読み、鳴らす 名前に WAV が ある・ループしない・
+モノラル 44.1 kHz・どこからも 鳴らさない WAV が ない を 見る（名前が 20 こ より 少なく 見つかったら さがしかたが こわれた として 失敗）。
+どちらも 書いて ある 文字の 名前しか 見えない：`Sfx.play` には かならず `"…"` の 名前を じかに 書く（変数で わたすと 見はれない。
+`journey.gd` の `_sound_once("…")` は 読む）。
+
+## ゲームの 中で
+
+- `Sfx.play(name, pitch, volume_db)`：`assets/audio/<name>.wav` を 12 この プレーヤーの 輪で 鳴らす（同じ 音が 重なっても よい。
+  ファイルが 無い 名前は 何も しない ので、テストと `check` が 名前を 見る）。効果音は 1 回 読んだら 覚えておく。
+- ブラウザ版では 効果音は 既定の Sample 再生（Web Audio の AudioBuffer。遅れが 小さい。音楽だけ Stream 再生。上の「ブラウザ版」）。
+- `.import` は ほかの 効果音と 同じ（`compress/mode=2`＝QOA、ループ なし）。あたらしい 名前の `.import` は `build` が 書く（uid は 名前から 決まる）。
+
+## 効果音の 一覧
+
+<!-- sfx-table:start (python -m tools.sfx table) -->
+
+| name | group | when it plays | made of | notes, where | level | seconds | loudness peak (LUFS) | true peak (dBTP) | onset (ms) | 2-5 kHz | centroid (Hz) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `back` (new) | ふつうの そうさ | 「もどる」・カードを とじる | transient: the low wood block, softly: it leads (a "tok", lower than click's), low-passed once at 4 kHz with its 2-5 kHz turned down 6 dB (dip); body: a sine blip 4 dB under it, 12 ms behind the tok, that falls 620 -> 430 Hz and fades in 55 ms (the mirror of click); tail: none | なし（ウッドブロックと 620→430 Hz の すべり）. 画面（ハ・ヘ・ト長調） | soft (-16) | 0.10 | -16.1 | -3.0 | 0.7 | 2 % | 646 |
+| `click` | ふつうの そうさ | ボタンを おして すすむ（はじめる・つぎへ・えらぶ） | transient: the high wood block from the percussion kit, played softly: it leads (a "tok"), low-passed once at 4 kHz with its 2-5 kHz turned down 6 dB (dip); body: a sine blip 4 dB under it, 12 ms behind the tok (so the two peaks do not stack), that rises 700 -> 950 Hz and fades in 50 ms (a small "on" lift); tail: none (dry), so a run of presses never smears | なし（ウッドブロックと 700→950 Hz の すべり）. 画面（ハ・ヘ・ト長調） (pitch 1-1.1) | soft (-16) | 0.05 → 0.09 | -18.1 → -16.0 | -4.0 → -3.0 | 0.2 → 0.5 | 0 % → 2 % | 1104 → 864 |
+| `gate_close` | ふつうの そうさ | しんぞうの べんが しまる | transient: a soft felt thud (noise 60-400 Hz, 15 ms); body: a "dup" — sine 520 -> 300 Hz in 60 ms, and a soft low wood block on top; tail: a short falling puff of air (noise band 700 -> 250 Hz) | なし（ひくい 「どっ」）. しんぞう（変ホ長調） (pitch 0.9-1.2) | soft (-16) | 0.20 → 0.18 | -14.2 → -16.1 | -2.0 → -6.0 | 0.4 → 0.1 | 0 % → 0 % | 190 → 521 |
+| `gate_open` | ふつうの そうさ | しんぞうの べんが ひらく | transient: a soft wooden flap (low wood block, very soft, low-passed); body: an airy "fwoo" — noise band rising 250 -> 900 Hz over 0.2 s; tail: none: the valves keep going, so it stays in the background | なし（空気の 音と 木の 音）. しんぞう（変ホ長調） (pitch 0.9-1.2) | soft (-16) | 0.30 → 0.22 | -9.4 → -16.1 | -1.9 → -6.0 | 0.6 → 1.6 | 0 % → 7 % | 457 → 1253 |
+| `hit` | ふつうの そうさ | あわの たまが てきに あたる | transient: a wooden tock (percussion kit: low wood block), low-passed at 2.5 kHz; body: a little drum skin: sine 640 -> 320 Hz in 50 ms, with a soft 2nd harmonic; tail: a short thump of low noise (lowpass 500 Hz) for weight on big speakers | なし（640→320 Hz の すべり）. てきの いる 場所 (pitch 0.9-1.2) | soft (-16) | 0.10 → 0.13 | -18.9 → -16.1 | -2.3 → -6.0 | 0.3 → 0.1 | 3 % → 1 % | 780 → 501 |
+| `shoot` | ふつうの そうさ | ミクロごうが あわの たまを うつ | transient: a 6 ms puff of air (noise 900-2400 Hz); body: (1) a round "bloop" — a sine with a soft 2nd harmonic rising 360 -> 820 Hz, its attack shaped in the recipe (4 ms rise, 55 ms decay) so the limiter has little to take (2) a water drop 20 ms later, 3 dB under — two inharmonic partials (1 : 2.32, no musical pitch) rising 520 -> 1150 Hz, the upper one dying first (the bubble leaving the nozzle); tail: a few ms of the room | なし（360→820 Hz の すべりと、ふぞろいな 2 つの 音の しずく）. どの 場所でも (pitch 0.95-1.1) | soft (-16) | 0.12 → 0.12 | -13.8 → -16.1 | -2.8 → -6.0 | 0.3 → 0.3 | 0 % → 0 % | 905 → 619 |
+| `ally_hit` (new) | いい こと | なかま（はっけっきゅう）が てきを おしかえす | transient: a soft punch — mute conga, low-passed; body: an upward "whup" (sine 260 -> 520 Hz) that swells over 25 ms and dies over 60 ms, behind the punch (its attack is shaped here: the limiter takes 3 dB, not 7), and a wood block; tail: a short puff (noise 400-1800 Hz) and the room | なし（260→520 Hz の すべり）. けっかんなど はっけっきゅうの いる 場所 | mid (-12) | 0.23 | -12.1 | -3.0 | 0.3 | 0 % | 471 |
+| `beep` | いい こと | のうの しんけいが ひかる（5 つ それぞれの 音） | transient: a 4 ms spark (noise 3-8 kHz, very soft): "nerve"; body: vibraphone D6 doubled by kalimba D6 (warm bar + pluck); tail: the vibraphone's ring, cut at 0.35 s, and the room | D6 の 1 本。しんけいごとに Bb5・C6・D6・F6・G6（変ロ長調の 五音音階）. のう（変ロ リディア） (pitch 0.794-1.335) | mid (-12) | 0.35 → 0.38 | -7.7 → -12.0 | -1.9 → -4.4 | 0.5 → 0.2 | 0 % → 0 % | 456 → 1181 |
+| `card_found` (new) | いい こと | あそんで いる とちゅうに ものしりカードを みつける（HUD の ふだ） | transient: a tiny shimmer — high noise 6-12 kHz, 60 ms swell (sparkle, above the harsh band); body: celesta G5 + G6 (octave) struck twice, 70 ms apart ("ti-ting"), and the glockenspiel doubling the second strike (its sound sits above 5 kHz: the glint); tail: the celesta ring and the room | G5・G6 の オクターブを 2 回. どの 場所でも | mid (-12) | 0.54 | -12.0 | -3.3 | 0.5 | 3 % | 1389 |
+| `checkpoint` | いい こと | チェックポイントの はたに さわる | transient: glockenspiel strike; body: an octave bell — glockenspiel A5 + A6 struck together (it leads; most of its sound is a glint above 5 kHz that carries over the music), celesta A5 4 dB under it for the body, and marimba A4 underneath (wood, warmth); tail: the glockenspiel and celesta ring (no vibraphone sustain: about 0.5 s) and the room | A4・A5・A6（A の オクターブだけ）. どの 場所でも：A は 口（ニ長調）・しょくどう（イ長調）・い と しょうちょう（ト ドリア）・はい と はな（ホ長調）・のう（変ロ リディア）に ある 音。しんぞう（変ホ長調、A♭）では 明るい 4 度に なって すぐ きえる | mid (-12) | 0.45 → 0.71 | -8.2 → -12.0 | -2.2 → -3.0 | 0.5 → 0.5 | 14 % → 4 % | 1500 → 2450 |
+| `cheer` | いい こと | なかまを おうえんする（顔が わらって ハートが でる）・からだから でる 画面で かんじゃさんが げんきに なる | transient: a light shaker; body: pizzicato + marimba G5 D6 G6 hopping up (45 ms apart: "yay!"), open fifth and octave (no third, so it fits most places' keys) and celesta G6 D7 G7 on top (the bright part that carries over a jingle), its 2-5 kHz turned down 10 dB, and the whole mix's 2-5 kHz down 6 dB more gently (26 % in 2-5 kHz before, 12 % now: it can come often, see below; any lower and the cue sinks under the exit screen's jingle); tail: kalimba G6 and the room | G5 D6 G6 と 1 オクターブ 上（ひらいた 5 度と オクターブ）. なかまの いる 場所（い・しょうちょう・けっかん など）、からだから でる 画面（ハ長調の 短い 曲の 上） (pitch 1-1.1) | mid (-12) | 0.36 → 0.38 | -6.4 → -12.0 | -1.9 → -3.0 | 0.8 → 0.3 | 1 % → 12 % | 1228 → 1407 |
+| `collect` | いい こと | たべものの つぶや さんその つぶを ひろう | transient: the celesta's hammer; body: celesta C6 then G6 45 ms later (a fifth up: rises, no third; both under 2 kHz); tail: glockenspiel G6 very soft (its sound sits above 5 kHz: a glint) and the room | C6・G6（5 度 上へ。ピッチが ばらつくので 調に とどまらない）. ひろいものの ある 場所（口・い・しょうちょう・はい など） (pitch 0.95-1.2) | soft (-16) | 0.21 → 0.22 | -7.7 → -16.0 | -1.9 → -6.8 | 0.6 → 0.6 | 1 % → 0 % | 1358 → 1292 |
+| `defeat` (new) | いい こと | てきを やっつける（ぽんと わと ほし） | transient: a round "pop" — sine 220 -> 900 Hz in 30 ms; body: a puff of smoke (pink noise 300-2500 Hz, 120 ms) and a marimba A5; tail: glockenspiel A5 then E6 (its bright partials sit high, a sparkle) and the room | A5、グロッケンの A5・E6（キラッ）. てきの いる 場所（口・い・しょうちょう など） (pitch 0.95-1.1) | mid (-12) | 0.49 | -12.0 | -3.0 | 0.1 | 2 % | 1565 |
+| `deliver` | いい こと | えいようを じゅうもうに とどける | transient: a soft "plop" — sine 420 -> 160 Hz in 40 ms (something set down); body: marimba G4, D5, G5 rolled upward (open fifth and octave: warm, no third); tail: pizzicato G5 and the room | G4 D5 G5（ひらいた 5 度と オクターブ）. しょうちょう（ト ドリア） | mid (-12) | 0.50 → 0.64 | -11.7 → -12.0 | -1.9 → -3.0 | 0.9 → 0.1 | 1 % → 1 % | 679 → 620 |
+| `goal_open` | いい こと | ミッションが ぜんぶ おわって ゴールが ひらく・からだに はいる 画面で 行き先に つく | transient: a soft swell of air (noise band rising 400 -> 3000 Hz over 0.4 s); body: harp glissando up the C pentatonic C5 D5 E5 G5 A5 C6 D6 E6 G6 (28 ms apart), then the motif's leap C6 -> G6 rung on vibraphone + celesta, the glockenspiel doubling it (its glint, above 5 kHz, carries it over the C-major jingle of the journey screen; with the harp left bright, +6 dB over that jingle at its worst start); tail: the bells' ring (G6 left open, like the motif's question: "go on!") and the room | ハの 五音音階の グリッサンド C5…G6 → モチーフの とびあがり C6 → G6. どの 場所でも（ハ長調。めったに ならない）、からだに はいる 画面（ハ長調の 短い 曲の 上） | big (-9) | 0.60 → 1.39 | -7.9 → -9.0 | -1.9 → -1.4 | 1.0 → 0.7 | 14 % → 4 % | 1156 → 1415 |
+| `heal` | いい こと | げんきの つぶで ハートが 1 つ もどる・からだに はいる 画面で ちずが でる | transient: harp pluck; body: harp up the octaves D5 D6 D7 (40 ms apart: "filling up"), celesta D6 then D7 a step behind it (the bright part that carries over the C-major jingle on the journey screen), over a warm sine that swells and rises D4 -> D5 (120 ms attack); tail: the celesta ring and the room | D5 D6 D7（D の オクターブだけ を 上へ）. げんきの つぶの ある 場所：D は 口（ニ長調）・しょくどう（イ長調）・い と しょうちょう（ト ドリア）・しんぞう（変ホ長調）・のう（変ロ リディア）に ある 音。はい と はな（ホ長調、D#）では やわらかい 7 度に なる。からだに はいる 画面（ハ長調の 短い 曲の 上） | mid (-12) | 0.36 → 0.73 | -4.3 → -12.0 | -1.9 → -3.4 | 0.4 → 0.7 | 0 % → 15 % | 1241 → 1151 |
+| `mission` | いい こと | ミッションを 1 つ やりとげる | transient: xylophone strike; body: the motif's first bar in C, quick: C6 G6 F6 E6 ("long - lo-ong - short - long") on xylophone + marimba, marimba C4 and G3 underneath; tail: a landing chord C6 E6 G6 on vibraphone + celesta C7, ringing 0.5 s, and the room | モチーフの 1 小節め C6 G6 F6 E6 → C6 E6 G6（ハ長調）. どの 場所でも（場所の 曲の 上で ハ長調。めったに ならない） | big (-9) | 0.48 → 1.24 | -1.9 → -9.0 | 0.1 → -1.4 | 0.4 → 0.4 | 9 % → 4 % | 1372 → 1201 |
+| `quiz_ok` | いい こと | クイズで せいかい・よそうが あたり | transient: xylophone + pizzicato strike; body: the motif's second bar D6 E6 G6 ("short-short-looong") and then the answer the motif leaves open: up to C7. Marimba G4 -> C5 underneath.; tail: glockenspiel C7 and vibraphone G6 + C7 ringing, and the room | モチーフの 2 小節め D6 E6 G6 → C7（ハ長調。ト・ヘ長調にも ある 音だけ）. カルテの クイズ（ト長調）、よそうの 画面（ヘ長調） | big (-9) | 0.50 → 1.03 | -6.7 → -9.0 | -2.0 → -1.2 | 0.5 → 0.3 | 1 % → 14 % | 904 → 1131 |
+| `valve_pass` (new) | いい こと | しんぞうの べんを とおりぬける | transient: a soft swish (noise band sweeping 500 -> 2000 Hz) = blood rushing through; body: marimba Bb4 then Eb5 (a fourth up: "through!"); tail: vibraphone Eb6 soft, and the room | Bb4 → Eb5、Eb6（変ホ長調）. しんぞう（変ホ長調） | mid (-12) | 0.53 | -12.0 | -3.1 | 2.9 | 1 % | 695 |
+| `wave_catch` (new) | いい こと | しょくどうで きんにくの なみに のる | transient: a whoosh building up (noise band 300 -> 1800 Hz over 0.3 s); body: harp A5 C#6 E6 A6 (the A-major chord upward, 45 ms apart, the first pluck at once so the catch is felt at the moment it happens, under the whoosh) — "up we go"; tail: kalimba A6 and the room | A5 C#6 E6 A6（イ長調の 和音を 上へ）. しょくどう（イ長調） | mid (-12) | 0.69 | -12.0 | -3.0 | 0.8 | 6 % | 1534 |
+| `acid_warn` (new) | ちゅうい | い（胃）の いえきの いけに はいる（ハートが へる 前の しらせ） | transient: xylophone strike; body: xylophone D6 A5 D6 A5 at 70 ms (a quick "ti-ta-ti-ta"), with four bubble blips (sine chirps 300 -> 700 Hz) between the notes; tail: a fizz of low noise (300-1500 Hz) fading over 0.3 s, and the room | D6 A5 D6 A5（ト ドリアに ある 音）. い（胃。ト ドリア） | mid (-12) | 0.51 | -12.0 | -3.0 | 0.4 | 1 % | 1247 |
+| `hurt` | ちゅうい | ミクロごうが ぶつかって ハートが へる | transient: a rubbery bump — the high conga, low-passed (a soft skin, not a crash); body: a rubber "boing" falling 950 -> 600 Hz with a spring wobble that slows and settles (22 -> 7 Hz), and a muted trumpet "waah" 6 dB under it, on G5, bending down four semitones over 0.2 s (the comic "oh no" of a cartoon horn), low-passed at 2.5 kHz with its 2-5 kHz turned down; tail: the room | なし（ゴムの 「ぼよーん」と、ミュートの トランペットが G5 から 4 半音 さがる 「わぁ」。とまる 音が ない）. どの 場所でも | mid (-12) | 0.32 → 0.31 | -5.9 → -12.0 | -0.2 → -3.0 | 0.3 → 0.2 | 4 % → 3 % | 734 → 989 |
+| `locked` | ちゅうい | まだ あいて いない ゴールに さわる | transient: two soft knocks on wood (percussion kit: low wood block + mute conga), 110 ms apart; body: a felt thump under each knock (a steady 520 Hz sine, 25 ms decay: no glide); tail: none | なし（木の ノック 2 回）. どの 場所でも | mid (-12) | 0.28 → 0.24 | -5.1 → -12.0 | 0.0 → -3.0 | 0.3 → 0.1 | 2 % → 0 % | 407 → 538 |
+| `lump_bump` (new) | ちゅうい | しょくどうで たべものの かたまりに ぶつかる | transient: a soft squelch (band-passed noise 200-1200 Hz, 25 ms); body: a rubbery "boing" that bounces up — sine 380 -> 600 Hz with a 20 Hz wobble and a 15 ms soft attack (squishy, not a hit); tail: none (dry): it can come in quick runs | なし（380→600 Hz の ゆれる すべり）. しょくどう（イ長調） | soft (-16) | 0.22 | -16.0 | -6.0 | 0.2 | 0 % | 490 |
+| `wrong` | ちゅうい | クイズの こたえが ちがう・しんけいの じゅんばんが ちがう | transient: pizzicato pluck; body: pizzicato E5 then C5 over marimba E4 then C4 (a third down, "uh-oh"), with a soft sine under the second note that sags 523 -> 466 Hz (a little droop); tail: the room | E5 → C5（ト長調にも 変ロ リディアにも ある 音）. カルテの クイズ（ト長調）、のう（変ロ リディア） | mid (-12) | 0.48 → 0.49 | -2.5 → -12.0 | 0.0 → -3.2 | 0.4 → 0.5 | 4 % → 1 % | 596 → 510 |
+| `boss_block` (new) | ボス | まだ かたい ボスに あわの たまが はねかえる | transient: a soft rubber tap (mute conga, low-passed); body: a "boing" that bounces off upward — sine 600 -> 950 Hz with a quick wobble; tail: none | なし（600→950 Hz の ゆれる すべり）. ボスの いる 場面（ニ短調） | soft (-16) | 0.16 | -16.1 | -6.0 | 0.2 | 0 % | 761 |
+| `boss_down` | ボス | ボスを やっつける | transient: tuba attack; body: tuba (and bassoon an octave up) "wah - wah - wah - waaah": D3 C#3 C3 then B2 sliding down with a wobble (the villain gives up); tail: at 0.85 s a big round pop (sine 180 -> 900 Hz) and a puff, then glockenspiel and celesta D6 A6 D7 sparkling, and the room | D3 C#3 C3 B2（さがって ゆれる）→ D6 A6 D7（キラキラ）. ボスの いる 場面（ニ短調） | big (-9) | 1.20 → 1.45 | -5.9 → -9.0 | -0.8 → -1.2 | 0.7 → 0.7 | 5 % → 1 % | 803 → 435 |
+| `boss_hit` | ボス | ふらふらの ボスに あわの たまが あたる | transient: a muted conga + low wood block slap; body: a big drum skin — sine 520 -> 240 Hz in 90 ms — and timpani D2; tail: bassoon "oof": A3 bending down a tone (100 ms), and the room | なし（ひくい 「ぼよん」と ファゴットの 「おっ」）. ボスの いる 場面（ニ短調） | mid (-12) | 0.20 → 0.39 | -16.5 → -12.0 | -2.8 → -3.0 | 0.3 → 0.1 | 2 % → 0 % | 657 → 436 |
+| `boss_roar` | ボス | ボスが なかまの ウイルスを よぶ（わっはっは） | transient: tuba attack + a muted timpani tap; body: tuba "bwaa" D3 bending down to Bb2, then "ha-ha" A2 A2 (staccato), bassoon an octave up doubling it and a muted trumpet an octave up again (the comic "wah" that small speakers carry); tail: a little rattle (low noise wobbling at 18 Hz) under the "bwaa", and the room | D3（Bb2 へ まげる）→ A2 A2（ニ短調）. ボスの いる 場面（ニ短調） | mid (-12) | 0.70 → 0.92 | -7.8 → -12.0 | -1.9 → -3.0 | 1.7 → 1.3 | 1 % → 6 % | 244 → 826 |
+| `boss_weak` | ボス | ボスが ふらふらに なる（いまだ！ まんなかを ねらえ） | transient: xylophone strike; body: xylophone run up the D minor pentatonic D5 F5 G5 A5 C6 D6 F6 G6 A6 (30 ms apart): "go!"; tail: vibraphone D6 + A6 (open fifth) ringing, and the room | ニ短調の 五音音階を 上へ D5…A6、D6・A6. ボスの いる 場面（ニ短調） | mid (-12) | 0.61 → 0.79 | -4.5 → -12.0 | -1.9 → -4.2 | 0.6 → 0.4 | 0 % → 1 % | 1216 → 1576 |
+| `card` | 画面 | ものしりカードを ひらく（画面・ずかん） | transient: a paper "fwip" — noise through a band-pass sweeping 1500 -> 5000 Hz in 90 ms (a card sliding out), kept soft; body: harp C5 and G5 (fifth, plucked together, slightly rolled); tail: celesta C6 and the room | C5・G5、C6（ハ・ヘ・ト長調に ある 音）. 画面・ずかん（ハ・ヘ・ト長調） | mid (-12) | 0.30 → 0.59 | -10.9 → -12.0 | -1.9 → -3.1 | 1.4 → 2.0 | 2 % → 1 % | 1603 → 783 |
+| `guess_no` (new) | 画面 | よそうの 画面で えらんだ ところが 原因では なかった（まちがいでは ない） | transient: a soft felt tap (band-passed noise 300-1500 Hz, 10 ms); body: kalimba G5 twice, 110 ms apart ("pon-pon"), the first over a soft marimba G4; tail: the kalimba ring and the room | G5 を 2 回（ヘ長調の 画面に ある 音）. よそうの 画面（ヘ長調） | mid (-12) | 0.39 | -12.0 | -3.0 | 0.1 | 1 % | 572 |
+| `pop` | 画面 | からだに はいる／でる 画面で かんじゃさんの 顔が ぽんと かわる | transient: a soft click of air (noise 600-3000 Hz, 3 ms); body: a mouth pop — sine 250 -> 1100 Hz in 25 ms with a fast decay; tail: a tiny high bubble (sine 1600 Hz, 40 ms) and the room | なし（250→1100 Hz の すべり）. からだに はいる／でる 画面（ハ長調の 短い 曲の 上） | soft (-16) | 0.16 → 0.16 | -13.3 → -16.5 | -2.5 → -6.0 | 0.3 → 0.1 | 0 % → 0 % | 728 → 777 |
+
+All effect files in godot/assets/audio: 1,469,454 bytes (budget 2,500,000). Old values (before →) are the numpy beeps of 22 kHz; `(new)` marks a cue that did not exist.
+
+<!-- sfx-table:end -->

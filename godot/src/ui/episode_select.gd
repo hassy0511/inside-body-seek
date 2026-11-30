@@ -307,6 +307,6 @@ func _action(text: String, font_size: int, cb: Callable, parent: Control) -> But
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		Sfx.play("click")
+		Sfx.play("back")
 		Game.show_title()
 		get_viewport().set_input_as_handled()

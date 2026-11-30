@@ -26,7 +26,7 @@ func _ready() -> void:
 	add_child(bg)
 	var back := T.button("← もどる", 24)
 	back.position = Vector2(24, 20)
-	back.pressed.connect(func(): Sfx.play("click"); Game.show_title())
+	back.pressed.connect(func(): Sfx.play("back"); Game.show_title())
 	add_child(back)
 	var head := T.label("からだの ずかん", 40, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
 	head.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -238,6 +238,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			popup.close()
 			get_viewport().set_input_as_handled()
 			return
-		Sfx.play("click")
+		Sfx.play("back")
 		Game.show_title()
 		get_viewport().set_input_as_handled()

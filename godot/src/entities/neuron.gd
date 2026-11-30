@@ -70,7 +70,7 @@ func _process(delta: float) -> void:
 
 func light_up(seconds := 0.6) -> void:
 	_lit = seconds
-	Sfx.play("beep", 0.8 + index * 0.12)
+	Sfx.play("beep", [0.7937, 0.8909, 1.0, 1.1892, 1.3348][index % 5])   # Bb5 C6 D6 F6 G6（のうの 曲の 変ロ）
 
 
 func on_player_touch(player: Node) -> void:

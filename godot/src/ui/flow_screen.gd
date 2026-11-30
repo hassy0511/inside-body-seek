@@ -76,7 +76,7 @@ func add_back_button(on_back: Callable) -> Button:
 	b.custom_minimum_size = Vector2(150, 60)
 	b.pressed.connect(func():
 		if not locked():
-			Sfx.play("click")
+			Sfx.play("back")
 			on_back.call())
 	add_child(b)
 	return b

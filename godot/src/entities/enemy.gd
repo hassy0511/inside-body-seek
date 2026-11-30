@@ -259,7 +259,7 @@ func _die() -> void:
 	touch.set_deferred("monitorable", false)
 	touch.remove_from_group("enemy_touch")
 	remove_from_group("enemy")
-	Sfx.play("pop", randf_range(0.9, 1.15))
+	Sfx.play("defeat", randf_range(0.95, 1.1))
 	died.emit(self)
 	# やっつけた 見た目（約 0.5 びょう。ミッションの 数と died は 上で もう すんで いる）：
 	# モデルが ぎゅっと つぶれて ぽんと ふくらみ、きえる。そこへ ふわっと けむりの 玉と わ、てきの 色の ほし

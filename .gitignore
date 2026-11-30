@@ -17,3 +17,4 @@ Thumbs.db
 # CI が 作る ページ（ダッシュボードと ブラウザで 遊べる 版）
 _site/
 tools/music/out/
+tools/sfx/out/

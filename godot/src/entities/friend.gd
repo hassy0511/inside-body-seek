@@ -335,7 +335,7 @@ func _attack_step(delta: float) -> Vector3:
 			var is_boss: bool = best.get("kind") == "boss_virus"
 			_attack_cd = 3.0 if is_boss else 2.0
 			best.take_hit(1 if is_boss else 2, global_position)
-			Sfx.play("cheer", 1.4)
+			Sfx.play("ally_hit", 1.0, -6.0)
 			_vel = -to.normalized() * 6.0
 		return Vector3.ZERO
 	return to.normalized() * 5.0
@@ -347,7 +347,7 @@ func on_player_touch(_player: Node) -> void:
 
 func cheer() -> void:
 	if is_cheered:
-		Sfx.play("cheer", 1.1)
+		Sfx.play("cheer", 1.1, -6.0)
 		_hearts()
 		return
 	is_cheered = true

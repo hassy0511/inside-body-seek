@@ -193,6 +193,60 @@ def music_section(rows: list, music_dir: pathlib.Path, rel: str) -> str:
             '<div class="card"><ul class="tracks">%s</ul></div></section>' % "".join(items))
 
 
+# ---------------------------------------------------------------- 効果音（「おとを きく」の「こうかおん」）
+SFX_GROUPS = ["ふつうの そうさ", "いい こと", "ちゅうい", "ボス", "画面"]
+
+
+def sfx_list(audio_md: str) -> list:
+    """docs/audio.md の 効果音の 表（tools/sfx table が 書く）から：名前・グループ・いつ・秒（新しい 値）。"""
+    if "sfx-table:start" not in audio_md:
+        return []
+    rows = first_table(audio_md.split("sfx-table:start", 1)[1])
+    out = []
+    for r in rows:
+        name = re.sub(r"\s*\(new\)$", "", r.get("name", "")).strip("` ")
+        secs = r.get("seconds", "").split("→")[-1].strip()
+        out.append({"name": name, "group": r.get("group", ""), "when": r.get("when it plays", ""), "seconds": secs,
+                    "new": r.get("name", "").endswith("(new)")})
+    return out
+
+
+def sfx_section(rows: list, music_dir, rel: str) -> str:
+    """グループごとに 1 つずつ プレーヤー（WAV と、あれば MP3）。music_dir/sfx/ か music_dir/ に ある ファイルを 使う。"""
+    e = html.escape
+    if not rows:
+        return ""
+    blocks = []
+    for g in SFX_GROUPS + sorted({r["group"] for r in rows} - set(SFX_GROUPS)):
+        items = []
+        for r in [r for r in rows if r["group"] == g]:
+            n = r["name"]
+            sub = None
+            if music_dir is not None:
+                for d in ("sfx/", ""):
+                    if (music_dir / (d + n + ".wav")).is_file():
+                        sub = d
+                        break
+            if sub is not None:
+                srcs = '<source src="%s%s%s.wav" type="audio/wav">' % (e(rel), sub, e(n))
+                if (music_dir / (sub + n + ".mp3")).is_file():
+                    srcs += '<source src="%s%s%s.mp3" type="audio/mpeg">' % (e(rel), sub, e(n))
+                player = ('<audio controls preload="none" data-name="%s">%s%s</audio><span class="note nosound" hidden>%s</span>'
+                          % (e(n), srcs, NO_SOUND, NO_SOUND))
+            else:
+                player = '<span class="note">ファイルは CI が 出す（ここには まだ ない）</span>'
+            meta = "%s 秒%s" % (r["seconds"], "・あたらしい 音" if r["new"] else "")
+            items.append('<li class="track"><div><b>%s</b><span>%s</span><small>%s</small></div><div class="player">%s</div></li>'
+                         % (e(n), e(r["when"]), e(meta), player))
+        if items:
+            blocks.append('<h4>%s</h4><ul class="tracks">%s</ul>' % (e(g), "".join(items)))
+    return ('<h3 id="sfx">こうかおん</h3>'
+            '<p class="note">ゲームの 効果音を 1 つずつ 聞けます（tools/sfx/ の レシピから 作った もの。作りかたと きまりは docs/audio.md）。'
+            'ゲームの 中では 音楽が −5 dB で 下に 流れて います。よく 鳴る 音（うつ・あたる・ボタン）は 小さく 短く、'
+            'たまに 鳴る 大きな できごと（ミッション・ゴール・クイズ・ボス）は 大きく 長く して あります。</p>'
+            '<div class="card">%s</div>' % "".join(blocks))
+
+
 def inline(t: str) -> str:
     t = html.escape(t)
     t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
@@ -532,6 +586,9 @@ li.track > div:first-child {{ display: grid; gap: .05rem; min-width: 0; }}
 li.track b {{ font-family: var(--round); font-weight: 800; }}
 li.track small {{ color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }}
 li.track .player {{ display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; min-width: 0; }}
+#music h3 {{ margin: 1.4rem 0 .3rem; font-family: var(--round); font-weight: 800; }}
+#music h4 {{ margin: .6rem 0 .1rem; font-family: var(--round); font-weight: 800; color: var(--muted); }}
+#music h4:first-child {{ margin-top: 0; }}
 li.track audio {{ width: 100%; max-width: 22rem; height: 2.2rem; }}
 button.seam {{ font: inherit; font-size: .78rem; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .7rem; cursor: pointer; }}
 button.seam:hover {{ border-color: var(--wall); }}
@@ -707,6 +764,13 @@ def main() -> None:
     except Exception as ex:   # 「おとを きく」で こけても ダッシュボードは 出す
         print("music section failed: %r" % ex)
         music = '<section id="music"><h2>おとを きく</h2><p class="note">いまは 出せません（ダッシュボードを 作る ときに エラー）。</p></section>'
+    try:
+        sfx = sfx_section(sfx_list(audio_md), mdir, mrel)
+    except Exception as ex:   # 「こうかおん」で こけても ほかは 出す
+        print("sfx section failed: %r" % ex)
+        sfx = '<h3 id="sfx">こうかおん</h3><p class="note">いまは 出せません（ダッシュボードを 作る ときに エラー）。</p>'
+    if music.endswith("</section>"):
+        music = music[: -len("</section>")] + sfx + "</section>"
     out.write_text(render(data, story, updated, git_rev(), bool(log), lineup, play, compare, compare_page, music), encoding="utf-8")
     print("wrote %s（%s）" % (out, ", ".join("%s %d" % (k, len(v)) for k, v in data.items())))
 

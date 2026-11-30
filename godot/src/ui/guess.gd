@@ -275,7 +275,7 @@ func choose(place: String) -> void:
 		_go.visible = true
 		set_focus(_go)
 	else:
-		Sfx.play("card")                 # 「wrong」の 音は 使わない（まちがいでは ない）
+		Sfx.play("guess_no")             # 「wrong」の 音は 使わない（まちがいでは ない）
 		buttons[place].disabled = true
 		buttons[place].focus_mode = Control.FOCUS_NONE
 		marks[place].disabled = true

@@ -326,7 +326,7 @@ func _show_stars() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if opts.get("review", false) and not locked():
-			Sfx.play("click")
+			Sfx.play("back")
 			finished.emit(false)
 		get_viewport().set_input_as_handled()
 

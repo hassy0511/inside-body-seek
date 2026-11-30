@@ -122,7 +122,7 @@ func on_player_stay(player: Node, _delta: float) -> void:
 		if not _counted and _entry_side != 0.0 and signf(lz) == -_entry_side and absf(lz) > 0.2:
 			_counted = true
 			passed.emit(self)
-			Sfx.play("checkpoint", 1.3)
+			Sfx.play("valve_pass")
 	elif _hint_cd <= 0.0:
 		_hint_cd = 5.0
 		Game.say("ドアが しまってる。ひらくまで まとう！", 3.0)

@@ -1,0 +1,134 @@
+{
+ "acid_warn": {
+  "recipe": "c25449f8c47f77bc",
+  "md5": "7e0d07fd15b5efff14746b9eb8c96061"
+ },
+ "ally_hit": {
+  "recipe": "63d41207c444b91c",
+  "md5": "37c5bbe8bf36d15fde4bb274bf322030"
+ },
+ "back": {
+  "recipe": "c14edc6d017d8b1e",
+  "md5": "ab8b7d821179a5a2ceaa956ef7fb2c9c"
+ },
+ "beep": {
+  "recipe": "645ba05c347c8f05",
+  "md5": "82005bb91855a4922f418645f95c769b"
+ },
+ "boss_block": {
+  "recipe": "767c82bf3636570b",
+  "md5": "da6e45fa8ccdba2fcb0cf768dca1c65e"
+ },
+ "boss_down": {
+  "recipe": "5f5d524a3525e2d0",
+  "md5": "1ffbbe6cc119d221e6ac96adfcf70236"
+ },
+ "boss_hit": {
+  "recipe": "3a9f7dacd2b3accb",
+  "md5": "3cdbacac7427facd02d4bf62ea4fa1d2"
+ },
+ "boss_roar": {
+  "recipe": "dec6ef5bb1b4bc2c",
+  "md5": "332a142c9074630fe35b2170de4fd393"
+ },
+ "boss_weak": {
+  "recipe": "c70de7f221e58556",
+  "md5": "9746a0f9a41fcbfb56c2942dd5e157a0"
+ },
+ "card": {
+  "recipe": "a4751728aa9dde7b",
+  "md5": "6d39f2c794d418a3eb2e2ba071573eab"
+ },
+ "card_found": {
+  "recipe": "2ac6f97dc433d914",
+  "md5": "112221590d529dd6d5a2afe8c6c74a69"
+ },
+ "checkpoint": {
+  "recipe": "eb7a81377fcafecb",
+  "md5": "a5406983f3842f04b078584c5006337f"
+ },
+ "cheer": {
+  "recipe": "d67338df2f2f9f52",
+  "md5": "c6e75edede83b0970056c1260b83c8ec"
+ },
+ "click": {
+  "recipe": "b51da044193689f7",
+  "md5": "3dc511436b90747fa14d3edb6688558f"
+ },
+ "collect": {
+  "recipe": "c9b923c7a42426e6",
+  "md5": "0c6db11a54f8aba2693dbdbd61c602f7"
+ },
+ "defeat": {
+  "recipe": "c6b2f7f1b969f691",
+  "md5": "4cee468e0392aa108b4f7f2239888825"
+ },
+ "deliver": {
+  "recipe": "cfce1a29ceab843a",
+  "md5": "dbfca957fdbba649d9440d0f0f100d73"
+ },
+ "gate_close": {
+  "recipe": "725656504548437d",
+  "md5": "9aa83d82929b4ecc75c95e87e1ce83ee"
+ },
+ "gate_open": {
+  "recipe": "65152fffd8b5049d",
+  "md5": "176e1edcad8ab67a3c2e656494d1d057"
+ },
+ "goal_open": {
+  "recipe": "7eb450156589a676",
+  "md5": "032253583710ef9814aabcde1f379243"
+ },
+ "guess_no": {
+  "recipe": "8bd0f35522224aee",
+  "md5": "70ff88e56bdb150f9ba25851655d745e"
+ },
+ "heal": {
+  "recipe": "e8db4ade5b4d4e28",
+  "md5": "2485ef7e5ad7b31957935cc5713968c4"
+ },
+ "hit": {
+  "recipe": "65584b15e44abefb",
+  "md5": "66fa71c427db13365937987ce2c31227"
+ },
+ "hurt": {
+  "recipe": "bcffaa8b61ff005a",
+  "md5": "edf9a851de0e8471ec86af7c06d71d9a"
+ },
+ "locked": {
+  "recipe": "d9848c97d22709a7",
+  "md5": "98863887ff796bd6080a51c971b321e9"
+ },
+ "lump_bump": {
+  "recipe": "872256c771c0b9f1",
+  "md5": "94f585c8a051da4d13c85b742b5d10dd"
+ },
+ "mission": {
+  "recipe": "270b8cd1f916730c",
+  "md5": "bc85258ddb98d5409a459c491f19a768"
+ },
+ "pop": {
+  "recipe": "4f9a58ea3c5c8340",
+  "md5": "4ce527659d96f9efd68f8329d692e906"
+ },
+ "quiz_ok": {
+  "recipe": "2ef74d747efaa96e",
+  "md5": "867033ff6403856b12be4a7d5bbcc5c9"
+ },
+ "shoot": {
+  "recipe": "6b6633f022eeb6da",
+  "md5": "004e652b09a7ebbb3bf04f58828309df"
+ },
+ "valve_pass": {
+  "recipe": "82cc9f9861284f2d",
+  "md5": "1ac96f3382845045667e93deb92abe05"
+ },
+ "wave_catch": {
+  "recipe": "b8fc702abfc82951",
+  "md5": "86bee681e2f8dbb03472134ebebc392e"
+ },
+ "wrong": {
+  "recipe": "7d273c4615fb1323",
+  "md5": "27d79094aac1f07ccc7fe504a9d60ddc"
+ }
+}

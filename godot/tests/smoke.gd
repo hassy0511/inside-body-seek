@@ -113,6 +113,7 @@ func _ready() -> void:
 	await _check_sheets()
 	_check_portraits()
 	_check_music()
+	_check_sfx_files()
 	_check_save()
 	SaveData.reset()
 	SaveData.set_setting("volume", 0.0)
@@ -308,6 +309,45 @@ func _check_music() -> void:
 	if Sfx.bgm_name() != "bgm_title":
 		_fail("music: しらない フェーズで 曲が 変わった（%s）" % Sfx.bgm_name())
 	_info("music: loops %d, short pieces %d" % [loops.size(), shorts.size()])
+
+
+# ---------------------------------------------------------------- 効果音
+## src の 中で Sfx.play("…") と journey.gd の _sound_once("…") に 文字で 書いた 効果音の 名前を 全部 あつめ
+## （"a" if x else "b" の 両方も）、どれにも assets/audio/<名前>.wav が ある（44.1 kHz・モノラル・ループしない）ことを 見る。
+## 逆に、どこからも 鳴らさない 効果音の ファイルも 失敗に する（作りかたと きまりは docs/audio.md、tools/sfx/）
+func _check_sfx_files() -> void:
+	var played := {}
+	var call_re := RegEx.create_from_string("(?:Sfx\\.play|_sound_once)\\(((?:\"\\w+\"(?: if [^\"\\n]* else )?)+)")
+	var lit := RegEx.create_from_string("\"(\\w+)\"")
+	for path in _list_scripts("res://src"):
+		var no := 0
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			no += 1
+			if line.strip_edges().begins_with("#"):
+				continue
+			for m in call_re.search_all(line):
+				for l in lit.search_all(m.get_string(1)):
+					var n := l.get_string(1)
+					if n.begins_with("jingle_") or n.begins_with("bgm_") or n == "clear":
+						continue
+					if not played.has(n):
+						played[n] = "%s:%d" % [path.get_file(), no]
+	for n: String in played:
+		var wav: String = Sfx.DIR + n + ".wav"
+		if not ResourceLoader.exists(wav):
+			_fail("sfx: %s（%s で 鳴らす）の ファイル %s が ない" % [n, played[n], wav])
+			continue
+		var s = load(wav)
+		if not (s is AudioStreamWAV):
+			_fail("sfx: %s が WAV で ない" % wav)
+		elif s.loop_mode != AudioStreamWAV.LOOP_DISABLED or s.stereo or s.mix_rate != 44100:
+			_fail("sfx: %s が ループする・ステレオ・44.1 kHz で ない（loop %d, stereo %s, %d Hz）" % [wav, s.loop_mode, s.stereo, s.mix_rate])
+	for f in DirAccess.get_files_at(Sfx.DIR):
+		if f.ends_with(".wav") and f != "clear.wav" and not played.has(f.get_basename()):
+			_fail("sfx: %s を どこからも 鳴らさない" % f)
+	if played.size() < 20:
+		_fail("sfx: 鳴らす 効果音の 名前が %d こ しか 見つからない（さがしかたが こわれた？）" % played.size())
+	_info("sfx: %d names played (files checked above)" % played.size())
 
 
 ## フェーズの 曲（sfx.gd の PHASE_MUSIC を 写さず、ここに 書く。表が まちがっても 気づく ように）

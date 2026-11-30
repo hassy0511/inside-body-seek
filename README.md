@@ -56,12 +56,12 @@ Godot 4.7（GDScript）で動き、3D モデルは Blender の Python スクリ�
 | `godot/assets/models/characters/*.glb` | キャラクターの 3D モデル（Blender スクリプトの出力） |
 | `godot/assets/models/stages/*.glb` | 場所の地形＋スポーン位置（Blender スクリプトの出力） |
 | `godot/assets/ui/*.png` | 納品された絵（顔・全身など）。同じ名前で置くと自動で使われる |
-| `godot/assets/audio/*.wav`（`clear.wav` の ほか） | 効果音（`tools/gen_audio.py` の出力） |
+| `godot/assets/audio/*.wav`（`clear.wav` の ほか） | 効果音（`tools/sfx/` の レシピから 作る。`docs/audio.md`） |
 | `godot/assets/audio/bgm_*.ogg`・`jingle_*.ogg`・`clear.wav` | 音楽（`tools/music/` で楽譜から作る。`docs/audio.md`） |
 | `blender/characters.py` | キャラクターを作る bpy スクリプト |
 | `blender/stages.py` | ステージの地形とマーカーを作る bpy スクリプト |
 | `blender/common.py` | 共通ヘルパー（マテリアル・形・書き出し） |
-| `tools/gen_audio.py` | 効果音を合成 |
+| `tools/sfx/` | 効果音を 1 つ 1 ファイルの レシピから 作る（`python -m tools.sfx build`。`docs/audio.md`） |
 | `tools/music/` | 音楽を楽譜から作る（`python -m tools.music build`。`docs/audio.md`） |
 | `tools/run_tests.sh` | Godot ヘッドレスのテスト（全カルテ ＋ 全部の場所 ＋ ダッシュボードの試し作り） |
 | `tools/export_web.sh` | ブラウザで遊べる版（Web）の書き出し。CI が GitHub Pages の `play/` に出す |
@@ -164,15 +164,17 @@ Godot をヘッドレスで起動し、①インポート ②床プローブ（�
 
 ## 効果音と音楽
 
-効果音は numpy で合成しています（外部の音素材なし）。差し替えるときは同じ名前の WAV を `godot/assets/audio/` に置くだけです。
+効果音（33 こ）は `tools/sfx/cues/<名前>.py`（1 つ 1 ファイルの レシピ）から、音楽と 同じ 音色（FluidSynth ＋ MuseScore General）と
+合成の 音を 重ねて 作ります。音の きまり（3 つの 大きさ・長さ・はじまり・2〜5 kHz の 割合など）は `check` が 見ます。
 
 ```bash
-python3 tools/gen_audio.py
+~/music-venv/bin/python -m tools.sfx build     # 全部 作りなおす（同じ 入力から 同じ バイト）
+~/music-venv/bin/python -m tools.sfx check     # SFX: OK か 失敗の 一覧
 ```
 
 音楽（場所・画面ごとの ループ 10 曲と 短い 曲 4 つ）は `tools/music/` の 楽譜から FluidSynth と MuseScore General の 音色で 作ります。
 作りなおし方・確認・どこで どの 曲が 鳴るか・ブラウザ版での 鳴らし方は [`docs/audio.md`](docs/audio.md)。
-ダッシュボードの「おとを きく」で 1 曲ずつ 聞けます。
+ダッシュボードの「おとを きく」で 1 曲ずつ、「こうかおん」で 効果音を 1 つずつ 聞けます。
 
 ## クレジット
 

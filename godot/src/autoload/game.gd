@@ -454,7 +454,7 @@ func find_card(stage_id: String, key: String, quiet := false) -> bool:
 		found_cards.append(key)
 	_found_place = stage_id
 	if not quiet:   # クリアの 曲と いっしょに 鳴らさない（場所の カード）
-		Sfx.play("card")
+		Sfx.play("card_found")
 	if hud != null and is_instance_valid(hud):
 		hud.show_card_chip(card, key, stage_id)
 	card_found.emit(stage_id, key)

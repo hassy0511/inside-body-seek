@@ -105,7 +105,7 @@ func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 	if not alive:
 		return
 	if not weak:
-		Sfx.play("hit", 0.6)
+		Sfx.play("boss_block")
 		_flash = 0.2
 		return
 	super.take_hit(amount, from)

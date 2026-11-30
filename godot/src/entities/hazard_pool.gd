@@ -119,7 +119,7 @@ func on_player_stay(player: Node, _delta: float) -> void:
 	player.speed_mult = minf(player.speed_mult, 0.55)
 	var entering: bool = float(player.get("pool_time")) <= 0.0
 	if entering:
-		Sfx.play("locked", 1.2)
+		Sfx.play("acid_warn")
 		_steam_cd = 0.0
 	if _steam_cd <= 0.0 and player is Node3D:
 		_steam_cd = STEAM_EVERY
