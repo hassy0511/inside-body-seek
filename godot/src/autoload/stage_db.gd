@@ -258,6 +258,8 @@ const STAGES: Array[Dictionary] = [
 				"deep": {"color": Color("#8A1A2A")},
 			},
 		},
+		# ちの ながれ（見た目だけ。src/level/blood_stream.gd）：げんきな せっけっきゅうが くだの 上の ほうを 船より はやく ながれる
+		"stream": {"count": 12, "speed": [11.0, 14.0], "ahead": 22.0, "scale": 0.9},
 		"missions": [
 			{"type": "cheer", "target": "rbc", "count": 5, "text": "せっけっきゅうを おうえんしよう"},
 			{"type": "reach", "text": "しんぞうの いりぐちへ いこう"},

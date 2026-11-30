@@ -870,6 +870,11 @@ func _update_arrow(delta: float) -> void:
 	if to.length() < 3.0:
 		arrow.visible = false
 		return
+	# おうえんした なかまが うれしい 顔を 見せて いる あいだは 出さない（矢印は 船の 少し 先の 画面に 出て、顔に かぶさる。friend.gd）
+	for f in get_tree().get_nodes_in_group("friend"):
+		if f.has_method("holds_arrow") and f.holds_arrow():
+			arrow.visible = false
+			return
 	# 指す 向きは いけを よける 道（level.arrow_waypoint）。かくす きまり（近い・見えて いる）は 本当の 行き先で きめる
 	var real_to := to
 	if level.has_method("arrow_waypoint"):

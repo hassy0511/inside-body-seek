@@ -20,6 +20,7 @@ try:
     from . import mushiba as MUSHIBA
     from . import pod as POD
     from . import pylori as PYLORI
+    from . import rbc as RBC
     from . import villus as VILLUS
     from . import wallcell as WALLCELL
     from . import zendama as ZENDAMA
@@ -32,6 +33,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import mushiba as MUSHIBA
     from blender import pod as POD
     from blender import pylori as PYLORI
+    from blender import rbc as RBC
     from blender import villus as VILLUS
     from blender import wallcell as WALLCELL
     from blender import zendama as ZENDAMA
@@ -183,16 +185,8 @@ def build_dust():
 
 # ------------------------------------------------------------------ なかま
 def build_rbc():
-    red = C.material("RbcRed", (0.85, 0.15, 0.22), 0.6)
-    dark = C.material("RbcDark", (0.6, 0.08, 0.15), 0.6)
-    ring = C.add_torus("rbc_ring", 0.42, 0.26, (0, 0, 0), (0, 0, 0), red, 28, 14)
-    center = C.add_sphere("rbc_center", 0.3, (0, 0, 0), 16, 10, dark, scale=(1.0, 1.0, 0.45))
-    parts = [ring, center]
-    parts += C.eyes("rbc", 0.45, 0.18, spacing=0.2, r=0.09, pupil=0.045)
-    parts.append(C.smile("rbc", 0.55, 0.0, 0.1, thickness=0.02))
-    o = C.join(parts, "rbc")
-    C.shade_smooth(o, 50)
-    return o
+    """せっけっきゅう：納品の 3D 用の 絵から 作った 形（blender/rbc.py。記録は docs/art_orders/W2_02_rbc_3D化の結果.md）。"""
+    return RBC.build_rbc()
 
 
 def build_wbc():

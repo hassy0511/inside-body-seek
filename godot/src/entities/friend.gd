@@ -2,7 +2,11 @@ class_name Friend
 extends Node3D
 ## なかま（赤血球・白血球・ぜんだまきん・いのかべの細胞）。さわると おうえんできる。
 ## wbc は おうえんすると 近くの敵に たいあたりして たたかってくれる。
-## rbc は 道（path）に そって ながれる。
+## rbc は 道（path）に そって ながれる。立てた 円盤で、おうえん まで 顔を カメラへ むけ（よこ 0.18 rad ほど ゆれる。
+## 円盤を ねかせる 回転は しない ので 線の ように 細く 見えない）、おうえんの あとは 前を むいて さんそを 4 つ はこぶ。
+## ゆかに まるい かげ（うろうろ 動く なかまと 同じ）。
+## モデルに FaceTired（こまった 顔）が あれば おうえん まで 出し、おうえんの あとは MouthHappy。どちらかが 出て いる あいだは
+## MouthRest（ふだんの 口）を かくす。GLB を 見せる だけの 道具は FaceTired を かくした ふだんの 顔（ModelLib.instance）。
 ## うごかない なかま（move が "static"。い（胃）の かべの さいぼう）は かべの 一部：ゆかに 立ち（モデルの いちばん 下を
 ## ゆかより SINK m 下に。上下に ゆれない）、下を 中心に ゆっくり いきを して、いつも ミクロごうの ほうを むく。
 ## 足もとに かげ。中に 小さい 当たり（FriendSolid）が あって、船は つきぬけずに まわりを すべる。
@@ -27,6 +31,37 @@ const BREATH := 0.025          # いきの ふくらみ（たての 割合）
 const BREATH_SEC := 2.8
 const TURN_RATE := 2.2         # ミクロごうの ほうへ むく はやさ（1/秒）
 const HOP_EVERY := 2.4         # おうえんの あと、この 秒ごとに うれしそうに はずむ
+## せっけっきゅう：むきを かえる はやさ（1/秒）、カメラを むく ときの 上むきの 角の はば（rad）、よこの ゆれ（rad）
+const RBC_TURN := 3.0
+const RBC_PITCH := Vector2(-0.45, 0.6)
+## まっすぐ カメラを むくと ただの 丸に 見える（へこみと ふちの 厚さが 見えない）。表情シートと 雰囲気画の ように ななめに：
+## よこに RBC_OBLIQUE.x（左右は なかまごとに きまる）、上むきを カメラより RBC_OBLIQUE.y だけ 下げる（上の ふちの 厚さが 見える）。
+## 顔の 面と カメラの 向きの ちがいは 約 35°（顔は cos 35° ＝ 0.8 の はばで 見える）
+const RBC_OBLIQUE := Vector2(0.45, 0.4)
+const RBC_SWAY := 0.18
+## おうえんした せっけっきゅうは 前を むき、すこし 前へ たおれる（うしろ上の カメラに へこんだ 背中と さんそが 見える）
+const RBC_CHEER_PITCH := -0.3
+## おうえんの あと RBC_THANKS 秒は 船の RBC_LEAD m 先（道に そって）に いて、うれしい 顔を カメラへ むける（船が ↑ で
+## 来ても おいつかれない：船の はやさ ＋ 足りない きょり × RBC_LEAD_GAIN。ながれ（2 ＋ ながれ × 0.9）より おそく しない）。
+## それから RBC_DASH_IN 秒で RBC_DASH だけ はやく なり、前を むいて さんそを もって いそいで 先へ（↑ を おした 船 13 m/秒 より
+## はやい。船の そばに のこって カメラの 前を ふさがない）。道の おわりで きえる（はじめに もどして うしろから カメラの 前を とおらない）
+const RBC_DASH := 14.0
+const RBC_THANKS := 1.2
+const RBC_DASH_IN := 0.6
+const RBC_LEAD := 6.0
+const RBC_LEAD_GAIN := 2.5
+## さんそは カメラから この m より 遠いと 出さない（きりの 色と まざって うすい むらさきの 丸（あわ）に 見える）
+const OXYGEN_FAR := 20.0
+## さんその つぶ（rbc_oxygen.png：円盤の 上の 弧に 4 つ。角度は 円盤の 中心から、半径・大きさは m）
+## ながれる なかまの かげ：円盤の 半径に かける 数と、ゆかからの 浮き（m）。まるい くだの ゆかに 平らな 板を 置くので、
+## 大きく 低いと 板の はしが ゆかに もぐり、かたい ふちの 四角に 見えた
+const FLOW_SHADOW := 0.64
+const FLOW_SHADOW_LIFT := 0.1
+const OXYGEN_ANGLES := [32.0, 64.0, 116.0, 148.0]
+const OXYGEN_RING := 0.86
+const OXYGEN_R := 0.14
+const OXYGEN_COLOR := Color("#83D4DA")
+const OXYGEN_GLOW := Color(0.3, 0.6, 1.0)
 ## 当たり（FriendSolid）の 層。船（player.gd）だけが 見る。ゆかの レイ（1）・てき（1|4）・たま・カメラは 見ない
 const SOLID_LAYER := 128
 
@@ -46,9 +81,13 @@ var _bob := 0.0
 var _attack_cd := 0.0
 var _path_t := 0.0
 var _oxygen: Node3D
+var _rbc_side := 0.0
+var _cheer_t := 0.0
 ## うごかない なかまの 台（モデルの 親。原点 ＝ モデルの いちばん 下。いき・はずみ・ふくらみは この 台を のばす）
 var stand: Node3D
 var happy_mouth: Node3D
+var tired_face: Node3D
+var rest_mouth: Node3D
 var solid: StaticBody3D
 var _shadow: MeshInstance3D
 var _model_box := AABB()
@@ -86,8 +125,11 @@ func _ready() -> void:
 	else:
 		add_child(model)
 		_model_box = ModelLib._aabb(model)
-		if move_kind == "wander":
-			_shadow = HoverBody.make_shadow(_footprint() * 1.3)
+		if move_kind == "wander" or move_kind == "flow":
+			# ながれる なかま（立てた 円盤）は 足もとの はばが うすいので、円盤の 半径の FLOW_SHADOW 倍の かげ（まるい くだの ゆかに
+			# 板が もぐらない 大きさ。かげの 板は 半径の 3 倍の 四角で、見えるのは まん中の 丸）
+			var fr := _footprint() * 1.3 if move_kind == "wander" else maxf(_model_box.size.x, _model_box.size.z) * 0.5 * FLOW_SHADOW
+			_shadow = HoverBody.make_shadow(fr)
 			_shadow.visible = false
 			add_child(_shadow)
 	find_happy_mouth()
@@ -107,11 +149,23 @@ func _ready() -> void:
 	_pick_wander()
 
 
-## ひらいた 口（MouthHappy）を さがして、おうえんされて いなければ かくす（テストは 代わりの ノードを 足して よびなおす）
+## ひらいた 口（MouthHappy）・こまった 顔（FaceTired）・ふだんの 口（MouthRest）を さがして、いまの ようすの 顔に する
+## （テストは 代わりの ノードを 足して よびなおす）
 func find_happy_mouth() -> void:
 	happy_mouth = model.find_child("MouthHappy", true, false) as Node3D
+	tired_face = model.find_child("FaceTired", true, false) as Node3D
+	rest_mouth = model.find_child("MouthRest", true, false) as Node3D
+	show_face()
+
+
+## おうえん まで：FaceTired（あれば）。おうえんの あと：MouthHappy（あれば）。どちらかが 出て いる あいだは MouthRest を かくす
+func show_face() -> void:
 	if happy_mouth:
 		happy_mouth.visible = is_cheered
+	if tired_face:
+		tired_face.visible = not is_cheered
+	if rest_mouth:
+		rest_mouth.visible = not ((tired_face != null and not is_cheered) or (happy_mouth != null and is_cheered))
 
 
 ## 足もとの はば（m。モデルの よこと おくゆきの 小さい ほうの 半分）
@@ -262,16 +316,26 @@ func _physics_process(delta: float) -> void:
 			if level and level.has_method("path_direction_at"):
 				dir = level.path_direction_at(global_position)
 				sp = 2.0 + float(level.get("flow_speed")) * (0.9 if is_cheered else 0.5)
+				if is_cheered and kind == "rbc":
+					sp = _rbc_cheered_speed(dir, sp)
 			move = dir * sp
 			_path_t += delta
 	if move_kind == "static":
 		_stick_to_floor(delta)
 		_static_step(delta)
 		return
-	_vel = _vel.move_toward(move, 8.0 * delta)
+	if is_cheered and kind == "rbc" and move_kind == "flow":
+		_vel = move   # おうえんした せっけっきゅうは すぐ はやさを 合わせる（ゆっくり 加速すると ↑ の 船に おいつかれて 重なる）
+	else:
+		_vel = _vel.move_toward(move, 8.0 * delta)
 	global_position += _vel * delta
 	_stick_to_floor(delta)
 	if move_kind == "flow" and level and level.has_method("path_is_end") and level.path_is_end(global_position):
+		if is_cheered and kind == "rbc":
+			# しんぞうへ とどけた：きえる
+			visible = false
+			set_physics_process(false)
+			return
 		global_position = level.path_start_position() + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
 	# ふくらみ（cheer() の scale）は 下を 中心に：ふくらんだ ぶん 上へ ずらす
 	var swell_lift := 0.0
@@ -281,12 +345,98 @@ func _physics_process(delta: float) -> void:
 	model.position.y = sin(_bob) * 0.15 + (0.1 if is_cheered else 0.0) + swell_lift
 	if _shadow:
 		_place_wander_shadow()
-	if _vel.length() > 0.3:
-		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(_vel.normalized()), minf(1.0, 5.0 * delta))
 	if kind == "rbc":
-		model.rotation.x = sin(_bob * 0.7) * 0.3
+		_rbc_turn(delta)
+	elif _vel.length() > 0.3:
+		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(_vel.normalized()), minf(1.0, 5.0 * delta))
 	if _oxygen:
-		_oxygen.rotate_y(delta * 3.0)
+		bob_oxygen(_oxygen, _bob)
+		var oc := get_viewport().get_camera_3d()
+		_oxygen.visible = oc == null or oc.global_position.distance_to(global_position) < OXYGEN_FAR
+
+
+## おうえんした せっけっきゅうの はやさ（道に そって。base ＝ 2 ＋ ながれ × 0.9）：RBC_THANKS 秒は 船の RBC_LEAD m 先に いて、
+## それから RBC_DASH_IN 秒で RBC_DASH を たす
+func _rbc_cheered_speed(dir: Vector3, base: float) -> float:
+	var sp := base
+	var p = level.get("player")
+	var path = level.get("path")
+	if _cheer_t < RBC_THANKS + RBC_DASH_IN and p != null and is_instance_valid(p) and path != null and path.is_valid():
+		var gap: float = path.progress_at(global_position) - path.progress_at(p.global_position)
+		var ship_v := maxf(0.0, (p.velocity as Vector3).dot(dir))
+		sp = maxf(sp, ship_v + clampf((RBC_LEAD - gap) * RBC_LEAD_GAIN, -3.0, 8.0))
+	return sp + RBC_DASH * smoothstep(RBC_THANKS, RBC_THANKS + RBC_DASH_IN, _cheer_t)
+
+
+## おうえんの すぐ あと（うれしい 顔を 見せて いる あいだ）：船の 矢印を 出さない（矢印が 顔に かぶさる。player.gd）
+func holds_arrow() -> bool:
+	return kind == "rbc" and is_cheered and visible and _cheer_t < RBC_THANKS + RBC_DASH_IN
+
+
+## せっけっきゅうの むき：おうえん まで カメラを むく（顔と へこみが 見える。上むきは RBC_PITCH の はば）。
+## おうえんの あとは RBC_THANKS 秒 うれしい 顔を カメラへ むけた まま 先へ いそぎ、それから すすむ 向きを むいて すこし 前へ たおれる。円盤の 面の 中で よこに ゆれる（rotation.z。ねかせない）
+func _rbc_turn(delta: float) -> void:
+	var want := Vector3.ZERO
+	var pitch := 0.0
+	var off := 0.0
+	if _rbc_side == 0.0:
+		_rbc_side = 1.0 if (int(floor(home.x * 7.0 + home.z * 3.0)) & 1) == 0 else -1.0
+	if is_cheered:
+		_cheer_t += delta
+	if is_cheered and _cheer_t > RBC_THANKS:
+		want = Vector3(_vel.x, 0.0, _vel.z)
+		pitch = RBC_CHEER_PITCH
+	else:
+		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+		if cam:
+			var to := cam.global_position - global_position
+			want = Vector3(to.x, 0.0, to.z)
+			pitch = clampf(atan2(to.y, want.length()) - RBC_OBLIQUE.y, RBC_PITCH.x, RBC_PITCH.y)
+			off = _rbc_side * RBC_OBLIQUE.x
+		else:
+			want = -Vector3(_vel.x, 0.0, _vel.z)
+	var k := minf(1.0, RBC_TURN * (2.0 if is_cheered else 1.0) * delta)   # おうえんの あとは いそいで ふりむく
+	if want.length() > 0.2:
+		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(want.normalized()) + off, k)
+	model.rotation.x = lerpf(model.rotation.x, pitch + sin(_bob * 0.5) * 0.06, k)
+	model.rotation.z = sin(_bob * 0.7) * RBC_SWAY
+
+
+## せっけっきゅうの 前（顔の 向き。モデルの −Z）とカメラへの 向きの 内積（1 ＝ まっすぐ こちら。テストが 見る）
+func face_dot_to(p: Vector3) -> float:
+	var fw := -model.global_transform.basis.z.normalized()
+	return fw.dot((p - model.global_position).normalized())
+
+
+## さんその つぶ 4 つ（rbc_oxygen.png）：円盤の 面（モデルの XY）の 上の 弧に ならぶ。モデルの 子に すると 円盤と いっしょに むく。
+## 色は spec の #83D4DA、光は 前の つぶと 同じ（ModelLib.flat_material の 1.2）。けっかんの ブルームで やわらかく 光る
+static func make_oxygen() -> Node3D:
+	var root := Node3D.new()
+	root.name = "Oxygen"
+	var mat := ModelLib.flat_material(OXYGEN_COLOR, OXYGEN_GLOW)
+	mat.roughness = 1.0
+	for i in OXYGEN_ANGLES.size():
+		var mi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = OXYGEN_R
+		sm.height = OXYGEN_R * 2.0
+		sm.radial_segments = 16
+		sm.rings = 8
+		mi.mesh = sm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var a := deg_to_rad(OXYGEN_ANGLES[i])
+		mi.position = Vector3(cos(a), sin(a), 0.0) * OXYGEN_RING
+		root.add_child(mi)
+	return root
+
+
+## さんその つぶを 弧の 上で すこし ゆらす（1 つずつ ずらして。t は 秒の かわりの 位相）
+static func bob_oxygen(root: Node3D, t: float) -> void:
+	for i in root.get_child_count():
+		var a := deg_to_rad(OXYGEN_ANGLES[i])
+		var r := OXYGEN_RING + sin(t * 1.3 + i * 1.7) * 0.04
+		(root.get_child(i) as Node3D).position = Vector3(cos(a) * r, sin(a) * r, sin(t * 0.9 + i) * 0.03)
 
 
 func _stick_to_floor(_delta: float) -> void:
@@ -310,7 +460,7 @@ func _place_wander_shadow() -> void:
 	var h := clampf(bottom - float(hit["position"].y), 0.0, 4.0)
 	_shadow.visible = true
 	# 高く 浮いた とき（ゆかの 小さい じゅうもうの 上など）に 大きさが 負に ならない ように 下を 止める
-	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], clampf(1.0 - h * 0.6, 0.35, 1.0), 0.03)
+	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], clampf(1.0 - h * 0.6, 0.35, 1.0), FLOW_SHADOW_LIFT if move_kind == "flow" else 0.03)
 
 
 func _attack_step(delta: float) -> Vector3:
@@ -351,25 +501,14 @@ func cheer() -> void:
 		_hearts()
 		return
 	is_cheered = true
-	if happy_mouth:
-		happy_mouth.visible = true
+	show_face()
 	Sfx.play("cheer")
 	_hearts()
 	if kind == "wbc":
 		attack_mode = true
 	if kind == "rbc":
-		_oxygen = Node3D.new()
-		for i in 4:
-			var mi := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.16
-			sm.height = 0.32
-			mi.mesh = sm
-			mi.material_override = ModelLib.flat_material(Color(0.5, 0.8, 1.0), Color(0.3, 0.6, 1.0))
-			var a := TAU * i / 4.0
-			mi.position = Vector3(cos(a) * 1.1, 0.5, sin(a) * 1.1)
-			_oxygen.add_child(mi)
-		add_child(_oxygen)
+		_oxygen = make_oxygen()
+		model.add_child(_oxygen)
 	var t := create_tween()
 	if stand:
 		# 台（下が 中心）を ふくらませる：ゆかに めりこまない

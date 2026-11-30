@@ -42,6 +42,7 @@ const CheckpointScript := preload("res://src/entities/checkpoint.gd")
 const HazardScript := preload("res://src/entities/hazard_pool.gd")
 const PeristalsisScript := preload("res://src/level/peristalsis.gd")
 const SalivaRunScript := preload("res://src/level/saliva_run.gd")
+const BloodStreamScript := preload("res://src/level/blood_stream.gd")
 const GateScript := preload("res://src/entities/valve_gate.gd")
 const NeuronScript := preload("res://src/entities/neuron.gd")
 const LevelPathScript := preload("res://src/level/level_path.gd")
@@ -90,6 +91,7 @@ var _card_queue: Array[String] = []   # みつけたが まだ しらせて い�
 var _card_check := 0.0
 var peristalsis: Peristalsis = null   # しょくどうの なみ（場所の "waves" が ある とき）
 var saliva_run: SalivaRun = null      # 口の とおりみちの だえきの しずく（だんの 行に "saliva" が ある とき）
+var blood_stream: BloodStream = null  # けっかんの ちの ながれ（見た目だけ。場所の "stream" が ある とき）
 var _seq: Array[int] = []
 var _seq_input := 0
 var _seq_round := 0
@@ -129,6 +131,10 @@ func _ready() -> void:
 		saliva_run = SalivaRunScript.new()
 		saliva_run.setup(self)
 		add_child(saliva_run)
+	if BloodStreamScript.wanted(stage, path.is_valid()):
+		blood_stream = BloodStreamScript.new()
+		blood_stream.setup(self, stage["stream"])
+		add_child(blood_stream)
 
 
 ## すぐ 遊びはじめる（場所の カードは クリアの あとに Game が 出す。遊ぶ 前の 文を へらす）

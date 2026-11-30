@@ -198,6 +198,8 @@ func _ready() -> void:
 				await _check_friend_solid()
 				await _check_orbit_spacing()
 				await _check_card_pictures()
+			if _only_place == "" or _only_place == "vessel":
+				await _check_vessel_cells()
 			if _only_place == "" or _only_place == "brain":
 				await _check_overview_back()
 			for id in BACK_PLACES:
@@ -4926,6 +4928,278 @@ func _check_static_friends() -> void:
 	_info("static friends stomach: %d こ、いちばん 下と ゆかの ずれ 最大 %.2f m、上下の うごき 最大 %.3f m、むきの ずれ 最大 %.0f°（%d か所）、できた ときの むき %.0f°、MouthHappy %s、はずみ %.2f m（前 %.2f m）、おうえんの あいだの いちばん 下 %.2f〜%.2f m" % [cells.size(), worst_gap, worst_move, worst_face, sides, a0, "代わりの ノード" if stand_in else "GLB", top_hi - top_lo, calm, dip_lo, dip_hi])
 	_info("static friends stomach: いきの はば 最小 %.3f、かげと ゆかの きょり 最大 %.3f m" % [worst_breath, worst_shadow])
 	await get_tree().process_frame
+
+
+## けっかんの せっけっきゅう（ながれる なかま）と ちの ながれ（BloodStream）。船は 何も しないで ながれに のる。
+## ・おうえん まえ：カメラから 3〜16 m の 前に いる せっけっきゅうは 顔を カメラへ むける（顔の 向きと カメラへの 向きの
+##   内積が 0.5 より 小さい コマが 10 % まで。円盤の 線の ような 横むき（|内積| ＜ 0.25）は 3 % まで）
+## ・おうえん まえは FaceTired が 見え、MouthHappy・MouthRest は 見えない（GLB に その ノードが ある とき）
+## ・足もとの かげが 見えて いて、せっけっきゅうの 真下の ゆかから 0.3 m いない
+## ・ちの ながれ：かず 12 まで。見えて いる ものは カメラから 6 m より 遠く、ゆかから 2.8 m より 上。当たり（CollisionObject3D）と
+##   グループを もたない。船より はやく ながれる（ひとつずつ、道に そった はやさが 船の 1.5 倍 いじょう）。
+##   船・せっけっきゅう（なかま）・コレステロール・ハート・かんばん・ゴール（カメラから 50 m まで）の 前に こく かさならない
+##   （カメラから 見て 手前で、画面の 上で かさなり、こさが 0.35 より こい コマ 0）
+##   こく 見えて いる（こさ BloodStream.OXYGEN_MIN_ALPHA いじょう・カメラから Friend.OXYGEN_FAR m まで）ものは さんその つぶ 4 つを もち、うすい ものは さんそを
+##   出さない（うすい 水色の 球は あわに 見える）。だいじな ものの 手前に 置くと（"pin"）こさ 0.3 まで うすく なる
+## ・おうえん すると FaceTired が きえて MouthHappy、さんその つぶ 4 つ。0.6 びょうの ときは うれしい 顔が カメラを むき（内積 0.5 いじょう）、
+##   船から 3〜8 m で 画面に 大きく（半径 30 px いじょう）見え、0〜1.8 びょうの あいだ 船の 矢印が 顔に かぶさらない。
+##   2.5 びょうで 前（ながれの 向き）を むいて、船の 8 m より 先へ
+func _check_vessel_cells() -> void:
+	Game.start_stage("vessel")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var where := "vessel cells"
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var cells: Array = []
+	for f in get_tree().get_nodes_in_group("friend"):
+		if f.kind == "rbc" and lvl.is_ancestor_of(f):
+			cells.append(f)
+	if cells.is_empty():
+		_fail("%s: せっけっきゅうが いない" % where)
+		return
+	var bs = lvl.get("blood_stream")
+	if bs == null:
+		_fail("%s: ちの ながれ（BloodStream）が ない（stage_db の \"stream\"）" % where)
+	else:
+		if bs.cells.size() > 12 or bs.cells.is_empty():
+			_fail("%s: ながれの せっけっきゅうが %d こ（1〜12 の はず）" % [where, bs.cells.size()])
+		for c in bs.cells:
+			var nd: Node3D = c["node"]
+			if not nd.find_children("*", "CollisionObject3D", true, false).is_empty() or not nd.get_groups().is_empty():
+				_fail("%s: ながれの せっけっきゅうに 当たりか グループが ある" % where)
+				break
+	var keep: Array = []   # かくしては いけない もの
+	for g in ["friend", "enemy", "pickup", "goal"]:
+		for n in get_tree().get_nodes_in_group(g):
+			if n is Node3D and lvl.is_ancestor_of(n):
+				keep.append(n)
+	keep.append(p)
+	for sg in lvl.signs:
+		keep.append(sg)
+	var cam := get_viewport().get_camera_3d()
+	var n_face := 0
+	var n_away := 0
+	var n_edge := 0
+	var dot_sum := 0.0
+	var n_stream := 0
+	var near_min := INF
+	var low_min := INF
+	var hides := 0
+	var hide_what := ""
+	var max_vis := 0
+	var slow := 0
+	var ox_bad := 0
+	var ox_what := ""
+	var t := 0.0
+	var ps0: float = lvl.path.progress_at(p.global_position)
+	var ss0: Array[float] = []
+	if bs:
+		for c in bs.cells:
+			ss0.append(float(c["s"]))
+	var resets := {}
+	while t < 7.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		cam = get_viewport().get_camera_3d()
+		if cam == null or t < 1.0:
+			continue
+		var cp := cam.global_position
+		var fwd := -cam.global_transform.basis.z
+		for f in cells:
+			if f.is_cheered:
+				continue
+			var to: Vector3 = f.global_position - cp
+			if to.length() < 3.0 or to.length() > 16.0 or fwd.dot(to.normalized()) < 0.5:
+				continue
+			var d: float = f.face_dot_to(cp)
+			n_face += 1
+			dot_sum += d
+			if d < 0.5:
+				n_away += 1
+			if absf(d) < 0.25:
+				n_edge += 1
+			if f.tired_face and (not f.tired_face.is_visible_in_tree() or (f.happy_mouth and f.happy_mouth.is_visible_in_tree()) or (f.rest_mouth and f.rest_mouth.is_visible_in_tree())):
+				_fail("%s: おうえん まえの 顔が ちがう（FaceTired %s・MouthHappy %s・MouthRest %s）" % [where, f.tired_face.is_visible_in_tree(), f.happy_mouth.is_visible_in_tree() if f.happy_mouth else false, f.rest_mouth.is_visible_in_tree() if f.rest_mouth else false])
+				cells.erase(f)
+				break
+		if bs == null:
+			continue
+		var vis := 0
+		for ci in bs.cells.size():
+			var c: Dictionary = bs.cells[ci]
+			var nd: Node3D = c["node"]
+			if float(c["s"]) < ss0[ci] - 0.01:
+				resets[ci] = true
+			if not nd.visible or float(c["alpha"]) < 0.05:
+				continue
+			vis += 1
+			var oxn: Node3D = c["oxygen"]
+			var ox_want: bool = float(c["alpha"]) >= BloodStream.OXYGEN_MIN_ALPHA and nd.global_position.distance_to(cp) < Friend.OXYGEN_FAR
+			if oxn.is_visible_in_tree() != ox_want or oxn.get_child_count() != 4:
+				ox_bad += 1
+				ox_what = "こさ %.2f・カメラから %.1f m で さんそ %s（%d こ）" % [float(c["alpha"]), nd.global_position.distance_to(cp), "あり" if oxn.is_visible_in_tree() else "なし", oxn.get_child_count()]
+			var covering: bool = float(c["alpha"]) > 0.35
+			n_stream += 1
+			var dc := nd.global_position.distance_to(cp)
+			near_min = minf(near_min, dc)
+			var fy := _floor_under(space, nd.global_position)
+			if not is_nan(fy):
+				low_min = minf(low_min, nd.global_position.y - fy)
+			if cam.is_position_behind(nd.global_position):
+				continue
+			var sc := cam.unproject_position(nd.global_position)
+			var rad: float = (cam.unproject_position(nd.global_position + cam.global_transform.basis.x * 0.7 * float(bs.cfg.get("scale", 0.8))) - sc).length()
+			for k in keep:
+				if not is_instance_valid(k) or not (k as Node3D).is_visible_in_tree():
+					continue
+				var kp: Vector3 = (k as Node3D).global_position
+				# きりの 中（50 m より 先）は ほとんど 見えない
+				if cam.is_position_behind(kp) or kp.distance_to(cp) < dc or kp.distance_to(cp) > 50.0:
+					continue
+				if covering and cam.unproject_position(kp).distance_to(sc) < rad + 6.0:
+					hides += 1
+					hide_what = "%s %s（%.0f m）を %.0f m の ながれが かくす" % [(k as Node).name, (k as Node).get_script().resource_path.get_file() if (k as Node).get_script() else (k as Node).get_class(), kp.distance_to(cp), dc]
+		max_vis = maxi(max_vis, vis)
+	var ps1: float = lvl.path.progress_at(p.global_position)
+	var ship_v := (ps1 - ps0) / t
+	if bs:
+		for ci in bs.cells.size():
+			if resets.has(ci):
+				continue
+			var v := (float(bs.cells[ci]["s"]) - ss0[ci]) / t
+			if v < ship_v * 1.5:
+				slow += 1
+	if n_face < 30:
+		_fail("%s: おうえん まえの せっけっきゅうが カメラの 前に 見えない（%d コマ）" % [where, n_face])
+	elif float(n_away) / n_face > 0.1 or float(n_edge) / n_face > 0.03:
+		_fail("%s: おうえん まえの 顔が カメラを むかない（内積 0.5 より 小さい %d / %d コマ、横むき %d コマ）" % [where, n_away, n_face, n_edge])
+	for f in cells:
+		var sh: MeshInstance3D = f._shadow
+		var fl := _floor_under(space, f.global_position)
+		if is_nan(fl):
+			continue   # 真下が コレステロールの かたまり（ゆかで ない 面）：かげは 出さない
+		if sh == null or not sh.is_visible_in_tree():
+			_fail("%s: %s の 足もとの かげが 見えない" % [where, f.global_position])
+		elif Vector2(sh.global_position.x - f.global_position.x, sh.global_position.z - f.global_position.z).length() + absf(sh.global_position.y - fl) > 0.3:
+			_fail("%s: %s の かげが 真下の ゆかから はなれて いる（%s）" % [where, f.global_position, sh.global_position])
+	if bs:
+		if max_vis > 12:
+			_fail("%s: ながれの せっけっきゅうが いちどに %d こ 見える（12 まで）" % [where, max_vis])
+		if n_stream < 30:
+			_fail("%s: ながれの せっけっきゅうが ほとんど 見えない（%d コマ・こ）" % [where, n_stream])
+		if near_min < BloodStream.NEAR_FADE.x:
+			_fail("%s: ながれの せっけっきゅうが カメラの %.1f m まで 見えて いる（%.0f m より 遠く）" % [where, near_min, BloodStream.NEAR_FADE.x])
+		if low_min < 2.8:
+			_fail("%s: ながれの せっけっきゅうが ゆかから %.2f m の ひくい ところに 見える（2.8 m より 上。船の 上の はしは 約 1.7 m）" % [where, low_min])
+		if slow > 0:
+			_fail("%s: ながれの せっけっきゅう %d こが 船（%.1f m/秒）を おいこさない" % [where, slow, ship_v])
+		if hides > 0:
+			_fail("%s: ながれの せっけっきゅうが だいじな ものの 前に かさなった（%d 回。%s）" % [where, hides, hide_what])
+		if ox_bad > 0:
+			_fail("%s: ながれの せっけっきゅうの さんそが きまりと ちがう（%d コマ・こ。%s。こい ものは 4 つ、うすい・遠い ものは なし）" % [where, ox_bad, ox_what])
+		# だいじな ものの 手前に わざと 置く：カメラから 12 m、20〜45 m 先の だいじな ものと 画面で かさなる 線の 上
+		var cam2 := get_viewport().get_camera_3d()
+		var tgt: Node3D = null
+		for k in keep:
+			if not is_instance_valid(k) or not (k as Node3D).is_visible_in_tree():
+				continue
+			var dk: float = (k as Node3D).global_position.distance_to(cam2.global_position)
+			if dk > 20.0 and dk < 45.0 and not cam2.is_position_behind((k as Node3D).global_position):
+				tgt = k
+				break
+		if tgt == null:
+			_fail("%s: かさなりの しらべに つかう だいじな ものが 20〜45 m に ない" % where)
+		else:
+			var pc: Dictionary = bs.cells[0]
+			var tc := 0.0
+			while tc < 0.5:
+				cam2 = get_viewport().get_camera_3d()
+				pc["pin"] = cam2.global_position + (tgt.global_position - cam2.global_position).normalized() * 12.0
+				pc["s"] = lvl.path.progress_at(p.global_position) + 8.0
+				await get_tree().physics_frame
+				tc += get_physics_process_delta_time()
+			var pa := float(pc["alpha"])
+			pc.erase("pin")
+			if pa > 0.3:
+				_fail("%s: ながれの せっけっきゅうを %s の 手前に 置いても うすく ならない（こさ %.2f）" % [where, tgt.name, pa])
+			_info("vessel cells: %s（%.0f m）の 手前 12 m に 置いた ながれの こさ %.2f" % [tgt.name, tgt.global_position.distance_to(cam2.global_position), pa])
+	_info("vessel cells: おうえん まえの 顔の 内積 へいきん %.2f（0.5 より 小さい %d / %d コマ、横むき %d）、ながれ 見えた %d コマ・こ（いちどに 最大 %d）、カメラまで 最小 %.1f m、ゆかから 最小 %.2f m、船 %.1f m/秒、かさなり %d" % [dot_sum / maxf(n_face, 1), n_away, n_face, n_edge, n_stream, max_vis, near_min, low_min, ship_v, hides])
+	# おうえん：いちばん 近い せっけっきゅうの すぐ うしろへ 船を 運ぶ
+	var cell = null
+	for f in cells:
+		if not f.is_cheered and (cell == null or f.global_position.distance_to(p.global_position) < cell.global_position.distance_to(p.global_position)):
+			cell = f
+	if cell == null:
+		_fail("%s: おうえん できる せっけっきゅうが ない" % where)
+		return
+	t = 0.0
+	while t < 1.0 and not cell.is_cheered:
+		p.global_position = cell.global_position - lvl.path_direction_at(cell.global_position) * 0.8
+		p.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	if not cell.is_cheered:
+		_fail("%s: 船が ふれても おうえん に ならない" % where)
+		return
+	# おうえんの すぐ あと：うれしい 顔を カメラへ むけた まま（ゲームの カメラから 顔の かわりが 見える）。船の 矢印は 顔に かぶさらない
+	t = 0.0
+	var arrow_on_face := 0
+	while t < 0.6:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		arrow_on_face += _arrow_on(p, cell)
+	var cam3 := get_viewport().get_camera_3d()
+	var thanks: float = cell.face_dot_to(cam3.global_position)
+	if thanks < 0.5:
+		_fail("%s: おうえんの すぐ あと うれしい 顔が カメラを むいて いない（内積 %.2f）" % [where, thanks])
+	var gap06: float = cell.global_position.distance_to(p.global_position)
+	var px06 := 0.0
+	if not cam3.is_position_behind(cell.global_position):
+		px06 = (cam3.unproject_position(cell.global_position + cam3.global_transform.basis.x * 0.7) - cam3.unproject_position(cell.global_position)).length()
+	if gap06 < 3.0 or gap06 > 8.0 or px06 < 30.0:
+		_fail("%s: おうえんの 0.6 びょう あと うれしい 顔が 見えにくい（船から %.1f m・画面の 半径 %.0f px。3〜8 m・30 px いじょう の はず）" % [where, gap06, px06])
+	while t < 2.5:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if t < 1.8:
+			arrow_on_face += _arrow_on(p, cell)
+	if arrow_on_face > 0:
+		_fail("%s: おうえんの あと 1.8 びょうまでに 船の 矢印が うれしい 顔に かぶさる（%d コマ）" % [where, arrow_on_face])
+	var ox: Node = cell.model.find_child("Oxygen", true, false)
+	if ox == null or ox.get_child_count() != 4:
+		_fail("%s: おうえんの あと さんその つぶが 4 つ ない" % where)
+	if cell.tired_face and cell.tired_face.is_visible_in_tree():
+		_fail("%s: おうえんの あとも FaceTired が 見える" % where)
+	if cell.happy_mouth and not cell.happy_mouth.is_visible_in_tree():
+		_fail("%s: おうえんの あと MouthHappy が 見えない" % where)
+	if cell.rest_mouth and cell.rest_mouth.is_visible_in_tree():
+		_fail("%s: おうえんの あと MouthRest も 見える（口が かさなる）" % where)
+	var fw: Vector3 = -cell.model.global_transform.basis.z
+	var dirv: Vector3 = lvl.path_direction_at(cell.global_position)
+	var fd := Vector2(fw.x, fw.z).normalized().dot(Vector2(dirv.x, dirv.z).normalized())
+	if fd < 0.7:
+		_fail("%s: おうえんの あと 2.5 びょうで 前を むかない（内積 %.2f）" % [where, fd])
+	# いそいで 先へ（船の そばに のこらない）
+	var ahead: float = lvl.path.progress_at(cell.global_position) - lvl.path.progress_at(p.global_position)
+	if ahead < 8.0 and cell.visible:
+		_fail("%s: おうえんの あと 2.5 びょうで 船の %.1f m 先（8 m より 先へ いそぐ はず）" % [where, ahead])
+	_info("vessel cells: おうえんの 0.6 びょう あと 顔と カメラの 内積 %.2f・船から %.1f m・画面の 半径 %.0f px、2.5 びょうで 前との 内積 %.2f・船の %.1f m 先、さんそ %d こ" % [thanks, gap06, px06, fd, ahead, ox.get_child_count() if ox else 0])
+	await get_tree().process_frame
+
+
+## 船の 矢印が なかまの 顔（画面の 上の 円盤）に かぶさって いれば 1
+func _arrow_on(p: Node, f: Node3D) -> int:
+	var cam := get_viewport().get_camera_3d()
+	var ar: Node3D = p.get("arrow")
+	if cam == null or ar == null or not ar.is_visible_in_tree() or not f.is_visible_in_tree() or cam.is_position_behind(f.global_position) or cam.is_position_behind(ar.global_position):
+		return 0
+	var fs := cam.unproject_position(f.global_position)
+	var r := (cam.unproject_position(f.global_position + cam.global_transform.basis.x * 0.7) - fs).length()
+	return 1 if cam.unproject_position(ar.global_position).distance_to(fs) < r + 0.06 * 720.0 else 0
 
 
 ## なかまの モデルの 前（-Z）と target への むきの ちがい（度。よこの 回転だけ）

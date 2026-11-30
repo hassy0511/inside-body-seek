@@ -21,6 +21,10 @@ static func instance(name: String) -> Node3D:
 		if ps is PackedScene:
 			var n: Node = ps.instantiate()
 			if n is Node3D:
+				# FaceTired（せっけっきゅうの こまった 顔）は ゲームの なかまだけが 出す 顔。見せる だけの 道具（カード・ずかん）は ふだんの 顔
+				var tired := n.find_child("FaceTired", true, false) as Node3D
+				if tired:
+					tired.visible = false
 				return n
 	return null
 
