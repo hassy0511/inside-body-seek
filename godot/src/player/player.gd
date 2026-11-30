@@ -86,8 +86,11 @@ var _glide_free := 0.0        # かべに ふれて いない 秒
 var _glide_n := Vector3.ZERO  # さいごに ふれた かべの 向き（かべから 船へ。水平）
 var _glide_turned := 0.0      # ひとつづきで じどうで まがった 角（rad）
 var _glide_slow := false      # じどうで まがって いて、まだ かべへ むいて いる（ゆっくり すすむ）
-## いえきの いけ：1 かい いけで へったら、どの いけからも 1 びょう 出て いるまで もう へらない（いけを よこぎっても 1 つ）
+## いえきの いけ：入って すぐは へらない。まんなかが つづけて HazardPool.GRACE 秒 いけに いたら 1 つ へる。
+## 1 かい いけで へったら、どの いけからも 1 びょう 出て いるまで もう へらない（いけを よこぎっても 1 つ）
 const POOL_REST := 1.0
+## いけの 中に つづけて いる 秒（出たら 0。hazard_pool.gd が 0 を 見て「入った しゅんかん」と する）
+var pool_time := 0.0
 var _pool_hurt_lock := false
 var _pool_out := 0.0
 var _in_pool_now := false
@@ -673,7 +676,9 @@ func _check_overlaps() -> void:
 	# ↑ の まま もどって くると、べつの 1 かいに なって また へって いた（よこぎると 2 つ）
 	if _in_pool_now:
 		_pool_out = 0.0
-	elif invulnerable <= 0.0:
+	else:
+		pool_time = 0.0
+	if not _in_pool_now and invulnerable <= 0.0:
 		_pool_out += get_physics_process_delta_time()
 		if _pool_out >= POOL_REST:
 			_pool_hurt_lock = false
@@ -720,10 +725,16 @@ func bump(from: Vector3, strength := 7.0, slow := 1.0) -> void:
 	slow_time = maxf(slow_time, slow)
 
 
-## いえきの いけが 毎フレーム よぶ（hazard_pool.gd）。いけで へるのは 1 かい：へった あとは どの いけからも
-## POOL_REST 秒 出て いるまで へらない（前は 1.2 びょうごとに へり、いけを よこぎると ハートが 2 つ へった）
-func pool_hurt(from: Vector3) -> void:
+## いえきの いけが 毎フレーム よぶ（hazard_pool.gd）。入って すぐは へらない：まんなかが つづけて
+## HazardPool.GRACE 秒 いけに いた ときに へる（入った ときの しらせを 読んで 出る ひまが ある。前は 入った しゅんかんに へった）。
+## いけで へるのは 1 かい：へった あとは どの いけからも POOL_REST 秒 出て いるまで へらない
+## （前は 1.2 びょうごとに へり、いけを よこぎると ハートが 2 つ へった）
+## warned は いけの しらせ（いえきだ！）が 出て から の 秒（まだ なら −1）：しらせより 先には へらさない
+func pool_hurt(from: Vector3, warned := HazardPool.WARN_CD) -> void:
 	_in_pool_now = true
+	pool_time += get_physics_process_delta_time()
+	if pool_time < HazardPool.GRACE or warned < HazardPool.WARN_FIRST:
+		return
 	if _pool_hurt_lock or invulnerable > 0.0 or _respawning:
 		return
 	hurt(from)
@@ -795,6 +806,11 @@ func _update_arrow(delta: float) -> void:
 	if to.length() < 3.0:
 		arrow.visible = false
 		return
+	# 指す 向きは いけを よける 道（level.arrow_waypoint）。かくす きまり（近い・見えて いる）は 本当の 行き先で きめる
+	var real_to := to
+	if level.has_method("arrow_waypoint"):
+		to = level.arrow_waypoint(global_position, tp) - global_position
+		to.y = 0.0
 	# くだの 場所で 行き先が 道の 先に ある ときは 出さない（道は 1 本。まえを 指す 矢印が ずっと 出て いると じゃまに なる）
 	if level.get("stage") is Dictionary and level.stage.get("kind", "") == "tube" and level.get("path") != null and level.path.is_valid():
 		var pd: Vector3 = level.path.direction_at(global_position)
@@ -836,5 +852,5 @@ func _update_arrow(delta: float) -> void:
 	arrow_angle = lerp_angle(arrow_angle, want, minf(1.0, 8.0 * delta))
 	(arrow.get_node("Dart") as Node3D).rotation.z = -arrow_angle
 	# 行き先が すぐ まえに 見えて いる あいだは かくす（矢印が 相手に かぶさる）
-	if to.length() < ARROW_NEAR and absf(want) < ARROW_NEAR_ANGLE:
+	if real_to.length() < ARROW_NEAR and absf(want) < ARROW_NEAR_ANGLE:
 		arrow.visible = false

@@ -35,7 +35,8 @@ static func drive(lvl, tree: SceneTree) -> void:
 		p.autopilot_target = Vector3.INF
 		return
 	if not tube:
-		p.autopilot_target = target
+		# 矢印と おなじ ように いけを よける（矢印に ついて いく 子どもと おなじ 道）
+		p.autopilot_target = lvl.arrow_waypoint(p.global_position, target) if lvl.has_method("arrow_waypoint") else target
 		return
 	var d := target.distance_to(p.global_position)
 	if d < 12.0:

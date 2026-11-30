@@ -77,11 +77,12 @@ var damage_taken := false
 var respawn_point := Vector3.ZERO
 var spawn_point := Vector3.ZERO
 var markers: Array[Dictionary] = []
-var card_points: Array[Dictionary] = []   # {key, position, node}
+var card_points: Array[Dictionary] = []   # {key, position, node}。同じ key の 点が いくつも ある（なかま・てき 1 体ずつ）
 var neurons: Array[Neuron] = []
 var gates: Array[ValveGate] = []
 var _hints: Array = []
 var _card_cd := 0.0
+var _card_queue: Array[String] = []   # みつけたが まだ しらせて いない カード（しらせの 3 秒の あいだに みつけた もの）
 var _card_check := 0.0
 var peristalsis: Peristalsis = null   # しょくどうの なみ（場所の "waves" が ある とき）
 var _seq: Array[int] = []
@@ -641,19 +642,14 @@ func _process(_delta: float) -> void:
 	_fade_signs()
 
 
+## ものしりカードの 点：もの 1 つずつ ぜんぶ おぼえる（前は key ごとに はじめの 1 つだけで、その そばを
+## しらせの 3 秒の あいだに とおると 二度と みつからなかった。い（胃）の かべの さいぼう・小腸の ぜんだまきん）
 func _add_card_point(key: String, pos: Vector3, node: Node) -> void:
 	if not stage.get("cards", {}).has(key):
 		return
 	if SaveData.card_seen(stage_id, key):
 		return
-	for cp in card_points:
-		if cp["key"] == key:
-			# もう登録してあるときは、いちばん新しいものを指す
-			if cp["node"] == null or not is_instance_valid(cp["node"]):
-				cp["node"] = node
-				cp["position"] = pos
-			return
-	card_points.append({"key": key, "position": pos, "node": node})
+	card_points.append({"key": key, "position": pos, "node": node, "has_node": node != null})
 
 
 func _spawn_player() -> void:
@@ -780,25 +776,29 @@ func remaining_text() -> String:
 
 func _on_enemy_died(e: Node) -> void:
 	var kind: String = e.get("kind")
+	_find_card_of(kind)
 	var m := _mission("boss", kind) if kind == "boss_virus" else _mission("defeat", kind)
 	if m:
 		m.add(1)
 
 
 func _on_friend_cheered(f: Node) -> void:
+	_find_card_of(String(f.get("kind")))
 	var m := _mission("cheer", f.get("kind"))
 	if m:
 		m.add(1)
 
 
 func _on_pickup_collected(p: Node) -> void:
+	_find_card_of(String(p.get("kind")))
 	var m := _mission("collect", p.get("kind"))
 	if m:
 		m.add(1)
 	missions_changed.emit()
 
 
-func _on_delivered(_zone: Node, n: int) -> void:
+func _on_delivered(zone: Node, n: int) -> void:
+	_find_card_of(String(zone.get("kind")))
 	# 先に 言う（m.add() の 中で 出る done_say／goal_say を 上書きしない）
 	Game.say_soft("えいようを とどけた！ からだが げんきに なるよ。", 2.5)
 	var m := _mission("deliver")
@@ -820,6 +820,7 @@ func _on_goal_reached() -> void:
 	var rm := _mission("reach")
 	if rm:
 		rm.add(1)
+	_flush_cards()
 	finish()
 
 
@@ -903,6 +904,88 @@ func _pool_on_line(at: Vector3, h: Vector3, pools: Array):
 		if (a + d * t).distance_to(c) < float(pool.radius) + 1.0:
 			return pool
 	return null
+
+
+## 矢印（と テストの 自動操縦）が いけを よけて 指す ところ。from から target への まっすぐの 道が いけの
+## あぶない 円（radius）＋ DETOUR_MARGIN を とおる ときは、近い がわから 円に ふれる 線（接線）の 先を かえす。
+## 船が すすむ たびに 接線が かわるので、矢印に ついて いくと 円の まわりを まわって target へ むかう。
+## target が 円の 中に ある とき（いけの 上の てき）は、円の ふちの いちばん 近い ところを target に する
+## （船が もう 円の 中に いる ときは そのまま）。まわる がわは いけごとに おぼえて ゆれない
+const DETOUR_MARGIN := 1.5
+var _pool_nodes: Array = []
+var _detour_side := {}   # いけの instance id → まわる がわ（±1。2D の 回す 向き）
+
+
+func arrow_waypoint(from: Vector3, target: Vector3) -> Vector3:
+	if target == Vector3.INF:
+		return target
+	if _pool_nodes.is_empty():
+		for c in get_children():
+			if c is HazardPool:
+				_pool_nodes.append(c)
+		if _pool_nodes.is_empty():
+			_pool_nodes.append(null)   # いけの ない 場所：もう さがさない
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(target.x, target.z)
+	# 行き先が いけの 上（ピロリきんが いけの 上を うろうろ）：いけの ふちの いちばん 近い ところまで
+	for pool in _pool_nodes:
+		if pool == null or not is_instance_valid(pool):
+			continue
+		var pc := Vector2(pool.global_position.x, pool.global_position.z)
+		var pr: float = float(pool.radius) + DETOUR_MARGIN
+		if b.distance_to(pc) < pr and a.distance_to(pc) >= pr:
+			b = pc + ((b - pc).normalized() if b.distance_to(pc) > 0.01 else (a - pc).normalized()) * (pr + 0.05)
+			target = Vector3(b.x, target.y, b.y)
+	var ab := b - a
+	var L := ab.length()
+	if L < 0.5:
+		return target
+	var d := ab / L
+	# いちばん 手前で ぶつかる いけ
+	var hit = null
+	var hit_t := INF
+	for pool in _pool_nodes:
+		if pool == null or not is_instance_valid(pool):
+			continue
+		var c := Vector2(pool.global_position.x, pool.global_position.z)
+		var R: float = float(pool.radius) + DETOUR_MARGIN
+		var id: int = pool.get_instance_id()
+		if b.distance_to(c) < R:
+			_detour_side.erase(id)
+			continue
+		var t := clampf((c - a).dot(d), 0.0, L)
+		if (c - a).dot(d) <= 0.0 or (a + d * t).distance_to(c) >= R:   # うしろの いけ・とおらない いけ
+			_detour_side.erase(id)
+			continue
+		if t < hit_t:
+			hit_t = t
+			hit = pool
+	if hit == null:
+		return target
+	var c: Vector2 = Vector2(hit.global_position.x, hit.global_position.z)
+	var R: float = float(hit.radius) + DETOUR_MARGIN
+	var id: int = hit.get_instance_id()
+	var ac := c - a
+	if not _detour_side.has(id):
+		# 道から 見て 円の まんなかと はんたいの がわを まわる ほうが 近い（2D は x と z）
+		_detour_side[id] = 1.0 if d.cross(ac) > 0.0 else -1.0
+	var side: float = _detour_side[id]
+	var dist := ac.length()
+	var dir: Vector2
+	if dist <= R + 0.05:
+		# 円の 中（ふちの そば）：まわる がわへ 円に そって、すこし 外へ
+		var out := (a - c).normalized() if dist > 0.01 else -d
+		var tang := Vector2(out.y, -out.x)
+		if tang.dot(d) < 0.0:   # target の ほうへ すすむ 向きの 接線
+			tang = -tang
+		dir = (tang + out * 0.5).normalized()
+	else:
+		# 接線：まんなかへの 向きから asin(R / dist) だけ まわる がわへ（まんなかと はんたいの がわ）
+		var ang := asin(clampf(R / dist, 0.0, 1.0))
+		dir = (ac / dist).rotated(-ang * side)
+	var reach := maxf(sqrt(maxf(dist * dist - R * R, 0.0)), 6.0)
+	var w := a + dir * reach
+	return Vector3(w.x, target.y, w.y)
 
 
 ## 矢印が指す「いま向かうところ」
@@ -1032,6 +1115,7 @@ func _physics_process(delta: float) -> void:
 	if _card_check <= 0.0:
 		_card_check = 0.3
 		_check_cards()
+	_show_queued_card()
 	# しんけいパズル
 	var sm := _mission("sequence")
 	if sm != null and not sm.done and _seq.is_empty() and not _seq_showing and not _seq_pending and not neurons.is_empty():
@@ -1044,25 +1128,52 @@ func _physics_process(delta: float) -> void:
 
 
 ## ものしりカードの 点に ちかづいた（9 m）：カードを みつける（Game.find_card：音と HUD の 小さい しらせ）。
-## ゲームは 止めない・ポップアップも 出さない。読むのは クリアの あと（「みつけた ものしりカード」）と ずかん
+## ゲームは 止めない・ポップアップも 出さない。読むのは クリアの あと（「みつけた ものしりカード」）と ずかん。
+## しらせの 3 秒の あいだに みつけた ものは _card_queue に ためて、あいたら 出す（すてない）
 func _check_cards() -> void:
-	if _card_cd > 0.0 or elapsed < 2.5:
+	if elapsed < 2.5:
 		return
-	for i in card_points.size():
-		var cp: Dictionary = card_points[i]
+	for cp in card_points:
 		var key: String = cp["key"]
-		if SaveData.card_seen(stage_id, key):
+		if SaveData.card_seen(stage_id, key) or _card_queue.has(key):
 			continue
 		var pos: Vector3 = cp["position"]
 		var node = cp["node"]
 		if node != null and is_instance_valid(node) and node is Node3D:
 			pos = (node as Node3D).global_position
+		elif cp.get("has_node", false):
+			continue   # やっつけた てき・ひろった もの（その とき _find_card_of で みつけて いる）
 		if pos == Vector3.INF:
 			continue
 		if pos.distance_to(player.global_position) < 9.0:
-			_card_cd = 3.0      # しらせ（2.5 秒）が 重ならない
-			Game.find_card(stage_id, key)
-			return
+			_card_queue.append(key)
+
+
+## おうえんした・やっつけた・ひろった・とどけた ものの カード（まだ みて いない とき）。しらせは _show_queued_card が 出す
+func _find_card_of(key: String) -> void:
+	if key == "" or not stage.get("cards", {}).has(key) or SaveData.card_seen(stage_id, key) or _card_queue.has(key):
+		return
+	_card_queue.append(key)
+	_show_queued_card()
+
+
+## たまった カードを 1 まいずつ しらせる（しらせが 重ならない ように 3 秒 あける）
+func _show_queued_card() -> void:
+	while not _card_queue.is_empty() and _card_cd <= 0.0 and elapsed >= 2.5:
+		var key: String = _card_queue.pop_front()
+		if SaveData.card_seen(stage_id, key):
+			continue
+		_card_cd = 3.0      # しらせ（2.5 秒）が 重ならない
+		Game.find_card(stage_id, key)
+
+
+## クリアの 前に、まだ しらせて いない カードを みつけた ことに する（しらせは 入れかわるが、
+## 「みつけた ものしりカード」と ずかんには 入る）
+func _flush_cards() -> void:
+	while not _card_queue.is_empty():
+		var key: String = _card_queue.pop_front()
+		if not SaveData.card_seen(stage_id, key):
+			Game.find_card(stage_id, key, true)
 
 
 # ---------------------------------------------------------------- しんけいパズル

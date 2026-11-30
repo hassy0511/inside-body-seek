@@ -177,6 +177,7 @@ func _ready() -> void:
 				await _check_wall_glide()
 				await _check_restart_heading()
 				await _check_arrow()
+				await _check_arrow_pools()
 				await _check_cam_wall()
 				await _check_static_friends()
 				await _check_friend_solid()
@@ -981,6 +982,24 @@ func _mission_state(lvl) -> String:
 	return ", ".join(parts)
 
 
+## 場面を おえたら、おうえん・やっつける・とどける ミッションの 相手の カード（場所に ある とき）は みつけて ある
+## （level.gd の _find_card_of。前は カードの 点が key ごとに 1 つで、かべの さいぼう・ぜんだまきんが みつからなかった）
+func _check_mission_cards(lvl, where: String) -> void:
+	var cards: Dictionary = lvl.stage.get("cards", {})
+	for m in lvl.missions:
+		var kinds: Array[String] = []
+		match m.type:
+			"cheer", "defeat":
+				kinds.append(String(m.target))
+			"deliver":
+				for d in get_tree().get_nodes_in_group("deliver"):
+					if lvl.is_ancestor_of(d) and not kinds.has(String(d.get("kind"))):
+						kinds.append(String(d.get("kind")))
+		for k in kinds:
+			if m.done and cards.has(k) and not SaveData.card_seen(lvl.stage_id, k):
+				_fail("%s: ミッション（%s）の 相手 %s の カードが みつかって いない" % [where, m.text, k])
+
+
 func _run_episode(id: String) -> void:
 	_info("=== episode %s ===" % id)
 	var ep := EpisodeDB.get_episode(id)
@@ -1003,6 +1022,7 @@ func _run_episode(id: String) -> void:
 	var select_done := false
 	var wrong_done := false
 	var checked_level = null
+	var kinds_level = null
 	var journeys_seen := {}
 	var hops_seen: Array[String] = []
 	var pass_t := 0.0          # いまの とおりみちの 場面の 時間
@@ -1041,7 +1061,10 @@ func _run_episode(id: String) -> void:
 					pass_t += dt
 					if lvl.damage_taken:
 						_fail("%s scene %d: とおりみちで ハートが へった" % [id, Game.scene_index])
-			elif lvl.finished and lvl.is_pass():
+			if lvl.finished and lvl != kinds_level:
+				kinds_level = lvl
+				_check_mission_cards(lvl, "%s scene %d (%s)" % [id, Game.scene_index, lvl.stage_id])
+			if lvl.finished and lvl.is_pass():
 				var key := "%s scene %d (%s)" % [id, Game.scene_index, lvl.stage_id]
 				if not _pass_times.has(key):
 					_pass_times[key] = pass_t
@@ -2884,7 +2907,64 @@ func _check_pools() -> void:
 			_fail("pool r%.0f: 水の ふちが r から %.2f m ずれる" % [r, worst_geo])
 		if worst_hurt > 0.15:
 			_fail("pool r%.0f: あぶない ふちが r から %.2f m ずれる（水が 見えない 所で へる／水の 中で へらない）" % [r, worst_hurt])
+	await _check_pool_grace(lvl, p, pools)
 	await get_tree().process_frame
+
+
+## 入ると すぐ しらせ（いえきだ！ が 0.3 びょう いないに 出る）、ハートは HazardPool.GRACE 秒 いるまで へらない、
+## GRACE を こえたら 1 つ へる。物語の 文が とめて いる（hold）ときに 入ったら、hold が おわって 0.3 びょう いないに しらせ
+func _check_pool_grace(lvl, p, pools: Array) -> void:
+	var hurts := [0]
+	var cb := func(): hurts[0] += 1
+	p.hurt_happened.connect(cb)
+	for i in pools.size():
+		var h: HazardPool = pools[i]
+		var c: Vector3 = h.global_position
+		var where := "pool grace r%.0f" % h.radius
+		# 外で まって、1 びょうの きまりと しらせの まち時間を けす
+		p.global_position = c + Vector3(h.radius + 4.0, 1.2, 0)
+		p.velocity = Vector3.ZERO
+		p.invulnerable = 0.0
+		p.hearts = p.MAX_HEARTS
+		await _sim_wait(2.0, p)
+		h._warn_cd = 0.0
+		var held := i == 1   # 2 つめの いけは 物語の 文の hold の さいちゅうに 入る
+		if held:
+			lvl.say_story("テストの 物語の ひとこと。", 3.0)
+		var said0 := _said.size()
+		hurts[0] = 0
+		var f0 := Engine.get_physics_frames()
+		p.global_position = c + Vector3.UP * 1.2
+		var t := 0.0
+		var warn_t := -1.0
+		var before := -1
+		var limit := (2.0 if held else 0.0) + 0.3
+		var first_hurt := -1.0
+		while t < maxf(HazardPool.GRACE + 0.4, limit + HazardPool.WARN_FIRST + 0.3):
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			p.global_position = c + Vector3.UP * 1.2
+			p.velocity = Vector3.ZERO
+			if warn_t < 0.0:
+				for k in range(said0, _said.size()):
+					if String(_said[k][1]) == HazardPool.WARN_TEXT:
+						warn_t = float(_said[k][0] - f0) / Engine.physics_ticks_per_second
+			if before < 0 and t >= HazardPool.GRACE - 0.1:
+				before = hurts[0]
+			if first_hurt < 0.0 and hurts[0] > 0:
+				first_hurt = t
+		var after: int = hurts[0]
+		_info("%s: しらせ %.2f びょう（%s）、%.1f びょうまでに ハート %d、へった のは %.2f びょう、さいごまでに %d" % [where, warn_t, "hold の さいちゅうに 入る" if held else "hold なし", HazardPool.GRACE - 0.1, before, first_hurt, after])
+		if warn_t < 0.0 or warn_t > limit:
+			_fail("%s: いけに 入って %.1f びょう いないに しらせ（%s）が 出ない（%.2f）" % [where, limit, HazardPool.WARN_TEXT, warn_t])
+		if before != 0:
+			_fail("%s: 入って %.1f びょうより 前に ハートが へった（%d）" % [where, HazardPool.GRACE, before])
+		if after != 1:
+			_fail("%s: いけに いても ハートが 1 つ へらない（%d）" % [where, after])
+		elif warn_t >= 0.0 and first_hurt < warn_t + HazardPool.WARN_FIRST - 0.05:
+			_fail("%s: しらせ（%.2f）より 先に ハートが へった（%.2f）" % [where, warn_t, first_hurt])
+	p.hurt_happened.disconnect(cb)
+	p.invulnerable = 9999.0
 
 
 ## いえきの いけで へるのは 1 かい（player.pool_hurt）：↑ で いけを よこぎると ハート 1 つ、10 びょう いても 1 つ、
@@ -4271,6 +4351,7 @@ func _check_arrow() -> void:
 		var tp: Vector3 = lvl.current_target_position()
 		if cam == null or tp == Vector3.INF:
 			continue
+		tp = lvl.arrow_waypoint(p.global_position, tp)   # 矢印は いけを よける 道を 指す
 		var rel: Vector3 = cam.global_transform.affine_inverse() * tp   # カメラから 見た 行き先（x ＝ 右、-z ＝ おく）
 		var flat := Vector2(rel.x, -rel.z)
 		if not p.arrow.visible:
@@ -4293,6 +4374,70 @@ func _check_arrow() -> void:
 	_info("%s: 矢印を 見た 回数 %d、行き先の むき %.0f°〜%.0f°" % [where, seen, rad_to_deg(lo), rad_to_deg(hi)])
 	if seen < 3 or hi - lo < 1.0:
 		_fail("%s: 矢印を 見た 向きが 少ない（%d 回、はば %.0f°。この テストが 何も 見て いない）" % [where, seen, rad_to_deg(hi - lo) if seen > 0 else 0.0])
+	Game.unload_level()
+
+
+## 矢印は いけを とおらない（level.arrow_waypoint）：い（胃）の いけごとに、いけを はさんで 船と 行き先を おき、
+## 矢印の 指す ところへ 自動で すすむ。船の まんなかは いけの あぶない 円（radius）に 入らず、12 びょう いないに 行き先へ つく。
+## いけの 上の 行き先（ピロリきんが いけの 上に いる）は、いけの ふちで とまる
+func _check_arrow_pools() -> void:
+	Game.start_stage("stomach")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e):
+			e.queue_free()
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var on_floor := func(at: Vector3) -> bool:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * 6.0, at + Vector3.DOWN * 8.0, 1))
+		return not hit.is_empty() and (hit["normal"] as Vector3).y > 0.8 and absf(hit["position"].y - at.y) < 1.5
+	var tried := 0
+	var pools: Array = []
+	for n in lvl.get_children():
+		if n is HazardPool:
+			pools.append(n)
+	for h in pools:
+		var c: Vector3 = h.global_position
+		for k in 4:
+			var d := Vector3(cos(TAU * k / 4.0), 0.0, sin(TAU * k / 4.0))
+			var cases := [[c - d * (h.radius + 4.0), c + d * (h.radius + 7.0), "むこう"], [c - d * (h.radius + 4.0), c + d * (h.radius * 0.5), "いけの 上"]]
+			for cs in cases:
+				var from: Vector3 = cs[0]
+				var to: Vector3 = cs[1]
+				if not on_floor.call(from) or not on_floor.call(c + d * (h.radius + 7.0)):
+					continue
+				tried += 1
+				var where := "arrow pools r%.0f %d %s" % [h.radius, k, cs[2]]
+				p.global_position = from + Vector3.UP * 1.2
+				p.velocity = Vector3.ZERO
+				p.heading = d
+				lvl.camera.snap_to_target()
+				await _sim_wait(0.3, p)
+				var t := 0.0
+				var worst := INF
+				var goal := to
+				if cs[2] == "いけの 上":
+					goal = c + (to - c).normalized() * (h.radius + lvl.DETOUR_MARGIN)
+				var reached := false
+				while t < 12.0:
+					p.autopilot_target = lvl.arrow_waypoint(p.global_position, to)
+					await get_tree().physics_frame
+					t += get_physics_process_delta_time()
+					worst = minf(worst, Vector2(p.global_position.x - c.x, p.global_position.z - c.z).length() - h.radius)
+					if Vector2(p.global_position.x - goal.x, p.global_position.z - goal.z).length() < 2.0:
+						reached = true
+						break
+				p.autopilot_target = Vector3.INF
+				_info("%s: いけの ふちまで いちばん 近くて %.1f m、%s（%.1f びょう）" % [where, worst, "ついた" if reached else "つかない", t])
+				if worst < 0.0:
+					_fail("%s: 矢印に ついて いくと いけに 入る（ふちから %.1f m 内がわ）" % [where, -worst])
+				if not reached:
+					_fail("%s: 矢印に ついて いっても 12 びょうで 行き先に つかない" % where)
+	if tried < 4:
+		_fail("arrow pools: ためした 道が %d 本（この テストが 何も 見て いない）" % tried)
 	Game.unload_level()
 
 
