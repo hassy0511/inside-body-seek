@@ -180,8 +180,26 @@ func _show_sheet() -> void:
 	rule.custom_minimum_size = Vector2(0, 3)
 	pv.add_child(rule)
 	pv.add_child(Sheet.build(ep))
+	_add_clip(paper, title)
 	_spacer()
 	_main_button("クイズに ちょうせん！", func(): _go(2))
+
+
+## カルテの 紙の クリップの 絵（karte_clip。320×120 を 3 分の 1）。紙の 上の まん中に、金具の 下を 紙の 上の ふちより
+## 少し 下に して 重ねる（紙を はさんで いる）。だいめいの 字には かからない（だいめいの 字は 紙の ふちから 約 18 px 下）。
+## だいめいの ラベル（紙の 左上に いる。コンテナで ない）の 子に して、紙と 中身の 大きさ・位置は 変えない。絵が 無ければ 何も しない
+const CLIP_SIZE := Vector2(107, 40)
+const CLIP_TOP := -31.0   # だいめいの ラベルの 上から 絵の 上まで（金具の 下 ＝ 絵の y 30 が ラベルの 上 −1、紙の ふちより 5 px 下）
+func _add_clip(paper: Control, title: Label) -> void:
+	var clip := T.icon_rect("karte_clip", CLIP_SIZE)
+	if clip == null:
+		return
+	clip.name = "ClipArt"
+	clip.stretch_mode = TextureRect.STRETCH_SCALE
+	title.add_child(clip)
+	var place := func(): clip.position = Vector2(paper.size.x * 0.5 - title.position.x - CLIP_SIZE.x * 0.5, CLIP_TOP)
+	paper.resized.connect(place)
+	place.call()
 
 
 ## 紙の 箱：絵が 無ければ 何も 描かない。中身の 余白は 0、紙は 左右 14・上 6・下 14 外へ
@@ -295,7 +313,10 @@ func _show_stars() -> void:
 	var rows := VBoxContainer.new()
 	rows.alignment = BoxContainer.ALIGNMENT_CENTER
 	rows.add_theme_constant_override("separation", 6)
-	rows.add_child(_star_row(flags[0], "カルテ かんせい！", ""))
+	var done_row := _star_row(flags[0], "カルテ かんせい！", "")
+	rows.add_child(done_row)
+	if flags[0]:
+		_add_kansei(done_row)
 	rows.add_child(_star_row(flags[1], "ハートを へらさずに", heart_todo))
 	if not flags[1] and sf.size() > 1 and not miss.is_empty():
 		var todo := T.label("　　まだ： %s" % "・".join(PackedStringArray(miss)), 20, GREY)
@@ -329,6 +350,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			Sfx.play("back")
 			finished.emit(false)
 		get_viewport().set_input_as_handled()
+
+
+## はなまるの はんこ（stamp_kansei）：「カルテ かんせい！」の 行の 字の 右に、下を 行の 下に そろえて 押す
+## （上は ピコの ふきだしの 下の あき、下の 行には かからない）。行の ラベルの 子で、行の 大きさは 変えない。
+## ぽんと 押す 動き。絵が 無ければ 何も しない
+const KANSEI_SIZE := 96.0
+func _add_kansei(row: Label) -> void:
+	var st := T.icon_rect("stamp_kansei", Vector2(KANSEI_SIZE, KANSEI_SIZE))
+	if st == null:
+		return
+	st.name = "KanseiArt"
+	st.stretch_mode = TextureRect.STRETCH_SCALE
+	var tw := row.get_theme_font("font").get_string_size(row.text, HORIZONTAL_ALIGNMENT_LEFT, -1, row.get_theme_font_size("font_size")).x
+	row.add_child(st)
+	var place := func(): st.position = Vector2(tw + 12.0, row.size.y - KANSEI_SIZE)
+	row.resized.connect(place)
+	place.call()
+	st.pivot_offset = Vector2(KANSEI_SIZE, KANSEI_SIZE) * 0.5
+	st.scale = Vector2(1.4, 1.4)
+	st.modulate.a = 0.0
+	var tw2 := create_tween()
+	tw2.tween_interval(0.35)
+	tw2.tween_property(st, "modulate:a", 1.0, 0.08)
+	tw2.parallel().tween_property(st, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _star_row(got: bool, text: String, todo: String) -> Label:

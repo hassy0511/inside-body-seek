@@ -227,9 +227,15 @@ static func raise(flat: StyleBoxFlat) -> StyleBoxFlat:
 	return flat
 
 
+## テスト用：ここに ある 名前の 絵は 無い ことに する（smoke.gd が 絵の 無い ときの 画面を 作って くらべる）
+static var art_off: Array[String] = []
+
+
 ## 納品された絵（res://assets/ui/<name>.png）があれば そのテクスチャ、なければ null。
 ## 届いた UI・カードの挿絵・顔アイコンは、同じ名前で置くだけで ここから拾われる（docs/art_orders/取り込み手順.md）。
 static func art(name: String) -> Texture2D:
+	if name in art_off:
+		return null
 	var path := "res://assets/ui/%s.png" % name
 	if ResourceLoader.exists(path):
 		var t := load(path)
@@ -250,6 +256,25 @@ static func art_rect(name: String, size: Vector2) -> TextureRect:
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
+
+
+## 小さい しるしの 絵（UI 順 2：ハート・ほし・錠・はんこ など。記録 12 章）を size で 出す TextureRect（絵が 無ければ null）。
+## 絵は 出す 大きさの 2〜5 倍で 描かれて いるので、縮める ときは mipmaps つきの 線形（.import は mipmaps あり）。
+## 線形だけで 0.2〜0.5 倍に 縮めると 細い ふちが ぎざぎざに なる（記録 12.2）
+static func icon_rect(name: String, size: Vector2) -> TextureRect:
+	var tr := art_rect(name, size)
+	if tr != null:
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mark_art(tr, name, size)
+	return tr
+
+
+## テストの ための しるし：ノード n は 絵 name を 画面の size（px）で 描いて いる（smoke.gd の _check_ui_art が 見る：
+## 受け口が 絵を 使って いるか、絵の ファイルより 大きく 描いて いないか）
+static func mark_art(n: Node, name: String, size: Vector2) -> void:
+	var d: Dictionary = n.get_meta("ui_art", {})
+	d[name] = size
+	n.set_meta("ui_art", d)
 
 
 ## 患者・ピコの 絵。<who>_face_<mood>.png（prefer_full なら 先に <who>_fullbody_<mood>.png）が あれば それ。
@@ -357,16 +382,49 @@ static func bodymap(who: String) -> Texture2D:
 
 
 ## 小さい ほし 3 つ（flags の 数だけ 黄色）。r は ほしの 半径
+## 絵（star_full／star_empty。2 枚とも ある とき）が あれば 1 辺 r × STAR_ART の 絵（ほしの 形が いまと 同じ 大きさ。
+## 絵には ふちが あるので 影は 描かない）。箱の 大きさは 絵が 無い ときと 同じ（絵は 箱から 少し はみ出す）
 static func stars(flags: Array, r: float, gap := 6.0) -> Control:
 	var c := Control.new()
 	c.custom_minimum_size = Vector2(r * 6.0 + gap * 2.0, r * 2.0)
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var full := art("star_full")
+	var empty := art("star_empty")
+	var side := r * STAR_ART
+	if full != null and empty != null:
+		c.name = "StarsArt"
+		c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mark_art(c, "star_full", Vector2(side, side))
+		mark_art(c, "star_empty", Vector2(side, side))
 	c.draw.connect(func():
-		for i in 3:
-			var p := Vector2(r + i * (r * 2.0 + gap), c.size.y * 0.5 + r * 0.06)
-			c.draw_colored_polygon(star_points(p + Vector2(0, r * 0.1), r * 1.12), Color(0.45, 0.3, 0.1, 0.25))
-			c.draw_colored_polygon(star_points(p, r), YELLOW if flags[i] else Color(0.93, 0.91, 0.92)))
+		for p in star_parts(flags, r, gap, c.size.y, full, empty):
+			if p.has("tex"):
+				draw_pic(c, p["tex"], p["rect"])
+			else:
+				draw_poly(c, p["poly"], p["color"], p["center"]))
 	return c
+
+
+## T.stars() の 描く もの（高さ h の 箱。smoke.gd の _check_ui_art が 中心・大きさ・のこりの 順・絵か コードかを 見る）。
+## 絵（full・empty の 2 枚とも ある とき）：ほし 3 つ {"center", "full", "tex", "rect"}。無い とき：かげと ほしの 多角形
+## {"poly", "color"}（ほし 1 つに 2 つ）。絵は 呼ぶ 側が 持って いる こと（ここで load すると、描いた あと 画面に 出る 前に
+## 絵が 手ばなされて 白い 四角に なる。ためした）
+static func star_parts(flags: Array, r: float, gap: float, h: float, full: Texture2D, empty: Texture2D) -> Array:
+	var out: Array = []
+	var side := r * STAR_ART
+	for i in 3:
+		var p := Vector2(r + i * (r * 2.0 + gap), h * 0.5 + r * 0.06)
+		if full != null and empty != null:
+			out.append({"center": p, "full": bool(flags[i]), "tex": full if flags[i] else empty,
+				"rect": Rect2(p - Vector2(side, side) * 0.5, Vector2(side, side))})
+		else:
+			out.append({"center": p, "poly": star_points(p + Vector2(0, r * 0.1), r * 1.12), "color": Color(0.45, 0.3, 0.1, 0.25)})
+			out.append({"center": p, "full": bool(flags[i]), "poly": star_points(p, r), "color": YELLOW if flags[i] else Color(0.93, 0.91, 0.92)})
+	return out
+
+
+## ほしの 絵の 1 辺 ÷ ほしの 半径（記録 11.5：絵の ほしの 外形 116 px ÷ 128 で、とがった ほしと 同じ 大きさに 見える）
+const STAR_ART := 2.1
 
 
 ## 画面の拡大率（SubViewport を くっきり描くため）
@@ -387,8 +445,26 @@ static func star_points(center: Vector2, r: float, inner := 0.45) -> PackedVecto
 	return pts
 
 
+## 絵・形を 描いて、テストの ための 書きとめ（ci に メタ "ui_drawn"（配列）が ある ときだけ。smoke.gd の _check_ui_art が
+## ハート・ほしで 何を どこに 描いたかを 見る。ヘッドレスでも draw は 走る）
+static func draw_pic(ci: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
+	ci.draw_texture_rect(tex, rect, false)
+	_note_drawn(ci, {"tex": tex, "rect": rect})
+
+
+static func draw_poly(ci: CanvasItem, pts: PackedVector2Array, color: Color, center: Vector2) -> void:
+	ci.draw_colored_polygon(pts, color)
+	_note_drawn(ci, {"poly": center, "color": color})
+
+
+static func _note_drawn(ci: CanvasItem, d: Dictionary) -> void:
+	if ci.has_meta("ui_drawn"):
+		(ci.get_meta("ui_drawn") as Array).append(d)
+
+
 static func draw_heart(ci: CanvasItem, center: Vector2, r: float, color: Color) -> void:
 	ci.draw_circle(center + Vector2(-r * 0.5, -r * 0.3), r * 0.55, color)
 	ci.draw_circle(center + Vector2(r * 0.5, -r * 0.3), r * 0.55, color)
 	var tri := PackedVector2Array([center + Vector2(-r * 1.02, -r * 0.12), center + Vector2(r * 1.02, -r * 0.12), center + Vector2(0, r * 0.95)])
 	ci.draw_colored_polygon(tri, color)
+	_note_drawn(ci, {"heart": center, "r": r, "color": color})

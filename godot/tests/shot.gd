@@ -44,6 +44,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +tubeguide  くだの てびきを まだ 見て いない（ふだんの 撮影は 見た ことに する）。+slide と いっしょなら「よこ」だけ おえた
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
 ##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
+##   +hearts<N>／+mdone／+paused  場面・場所で：のこりの ハートを N こ／さいしょの ミッションを おえた ことに／ポーズ（mouth+hearts1+mdone）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
 
 var _frames := 60
@@ -316,6 +317,8 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 			await get_tree().create_timer(0.9, true).timeout   # 「わかった！」が 押せる ように なる まで
 	elif stage == "bodymaps":
 		_show_bodymaps()
+	elif stage == "uiart_filters":
+		_show_filters()
 	elif stage.begins_with("model:"):
 		# キャラクターモデルを 大きく 1 体だけ映す（Blender の作り直し確認用）
 		_show_model(stage.substr(6))
@@ -410,7 +413,28 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 				t += get_physics_process_delta_time()
 				var lvl = Game.level
 				Autopilot.drive(lvl, get_tree())
+		await _hud_flags(flags)
 	return true
+
+
+## 場面・場所の HUD の しるし：+hearts<N>（のこりの ハートを N こに）、+mdone（さいしょの ミッションを おえた ことに）、
+## +paused（ポーズ）。ハートと ミッションの しるしの 絵を 見る（mouth+hearts1+mdone など）
+func _hud_flags(flags: PackedStringArray) -> void:
+	var lv = Game.level
+	if lv == null:
+		return
+	for f in flags:
+		if f.begins_with("hearts") and f.substr(6).is_valid_int() and lv.player != null:
+			lv.player.hearts = int(f.substr(6))
+			lv.player.hearts_changed.emit(lv.player.hearts)
+	if flags.has("mdone") and not lv.missions.is_empty():
+		var m = lv.missions[0]
+		m.current = m.count
+		m.done = true
+		lv.missions_changed.emit()
+	if flags.has("paused"):
+		await get_tree().process_frame
+		Game.toggle_pause()
 
 
 ## 画面の 押しすぎ よけ（flow_screen.gd の lock）が とける まで 待つ
@@ -429,6 +453,42 @@ func _press(n: int) -> void:
 		var fo := get_viewport().gui_get_focus_owner()
 		if fo is BaseButton:
 			fo.pressed.emit()
+
+
+## uiart_filters：UI 順 2 の 絵を ゲームの 大きさで、上の 段は 線形だけ、下の 段は mipmaps つきの 線形で ならべる（.import の えらびの 確認）
+func _show_filters() -> void:
+	var c := ColorRect.new()
+	c.color = Color(1.0, 0.98, 0.95)
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var items := [["star_full", 25.2], ["star_empty", 25.2], ["star_full", 42.0], ["heart_full", 48.0], ["heart_empty", 48.0],
+		["mission_dot_todo", 24.0], ["mission_dot_done", 24.0], ["icon_pause", 40.0], ["stamp_pattern_a", 36.0], ["stamp_pattern_c", 36.0],
+		["guess_marker_pink", 72.0], ["icon_lock", 76.0], ["karte_clip", 40.0], ["stamp_kansei", 96.0]]
+	for row in 2:
+		var x := 20.0
+		var bg := ColorRect.new()
+		bg.color = Color(0.85, 0.25, 0.3) if row == 0 else Color(0.85, 0.25, 0.3)
+		bg.position = Vector2(0, 60 + row * 200)
+		bg.size = Vector2(1280, 40)
+		c.add_child(bg)
+		var l := Label.new()
+		l.text = "LINEAR" if row == 0 else "LINEAR_WITH_MIPMAPS"
+		l.position = Vector2(20, 20 + row * 200)
+		l.add_theme_color_override("font_color", Color.BLACK)
+		c.add_child(l)
+		for it in items:
+			var tex = load("res://assets/ui/%s.png" % it[0])
+			var h: float = it[1]
+			var w: float = h * tex.get_width() / tex.get_height()
+			var tr := TextureRect.new()
+			tr.texture = tex
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_SCALE
+			tr.position = Vector2(x, 60 + row * 200)
+			tr.size = Vector2(w, h)
+			tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if row == 0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			c.add_child(tr)
+			x += w + 12.0
+	Game._set_screen(c)
 
 
 func _show_bodymaps() -> void:

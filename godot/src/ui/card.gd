@@ -128,6 +128,7 @@ func setup(card: Dictionary, image_kind := "", stage_id := "") -> void:
 		vb.add_child(sheet)
 	else:
 		vb.add_child(tag)
+		_add_ribbon(tag)
 		vb.add_child(title)
 		var body := T.body(card.get("text", ""), 25)
 		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -146,6 +147,37 @@ func setup(card: Dictionary, image_kind := "", stage_id := "") -> void:
 	_panel.scale = Vector2(0.7, 0.7)
 	var t := create_tween()
 	t.tween_property(_panel, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## リボンの 絵（ribbon_card）の 大きさと、リボンの 上の 字の 色（発注の 色 #BF8033 は リボンの 上で 比 2.75 と うすい。
+## #8C5A1F で 比 4.9。記録 11.5）
+const RIBBON_SIZE := Vector2(200, 40)
+const RIBBON_INK := Color("8C5A1F")
+## リボンの 左はしを 字の 左はしより どれだけ 左に 出すか（リボンの 切れこみと 折りかえしの ぶん。絵の 列との 間 24 に 入る）
+const RIBBON_LEAD := 22.0
+
+
+## 見出し「ものしりカード」の うしろに リボンの 絵を しく（絵が 無ければ 何も しない）。
+## リボンは 字の 子（show_behind_parent）で、字の 箱の 大きさと 位置は 変えない（はみ出して 描く）
+func _add_ribbon(tag: Label) -> void:
+	var rib := T.icon_rect("ribbon_card", RIBBON_SIZE)
+	if rib == null:
+		return
+	rib.name = "RibbonArt"
+	rib.stretch_mode = TextureRect.STRETCH_SCALE
+	rib.show_behind_parent = true
+	rib.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	rib.offset_left = -RIBBON_LEAD
+	rib.offset_right = -RIBBON_LEAD + RIBBON_SIZE.x
+	rib.offset_top = -RIBBON_SIZE.y * 0.5
+	rib.offset_bottom = RIBBON_SIZE.y * 0.5
+	tag.add_child(rib)
+	tag.add_theme_color_override("font_color", RIBBON_INK)
+	# 字を リボンの まん中へ（字の 箱は そのまま、中の 余白だけ。高さは 変わらない）
+	var tw := tag.get_theme_font("font").get_string_size(tag.text, HORIZONTAL_ALIGNMENT_LEFT, -1, tag.get_theme_font_size("font_size")).x
+	var pad := StyleBoxEmpty.new()
+	pad.content_margin_left = maxf((RIBBON_SIZE.x - tw) * 0.5 - RIBBON_LEAD, 0.0)
+	tag.add_theme_stylebox_override("normal", pad)
 
 
 ## カードの 絵：納品された 挿絵（res://assets/ui/cards/card_<stage_id>_<kind>.png）が あれば それ、

@@ -115,6 +115,7 @@ func _ready() -> void:
 	_check_route_rules()
 	await _check_sheets()
 	_check_portraits()
+	await _check_ui_art()
 	_check_music()
 	_check_sfx_files()
 	_check_save()
@@ -8072,3 +8073,457 @@ func _check_episode_guide(sid: String) -> void:
 			return
 		_check_guide_rects("%s %.1fs" % [where, sec])
 	_info("%s: 行 %s・%s" % [where, g.rows, "よみだし あり" if Game.hud.ride_readout() != null else "よみだし なし"])
+
+
+# ---------------------------------------------------------------- UI 順 2 の 絵（ハート・ほし・しるし・はんこ など。記録 12 章）
+const UI2_ART: Array[String] = ["heart_full", "heart_empty", "star_full", "star_empty", "mission_dot_todo", "mission_dot_done",
+	"icon_pause", "ribbon_card", "icon_lock", "icon_karte", "guess_marker_pink", "guess_marker_mint", "guess_marker_yellow",
+	"guess_marker_done", "karte_clip", "stamp_pattern_a", "stamp_pattern_b", "stamp_pattern_c", "stamp_pattern_d",
+	"stamp_pattern_e", "stamp_pattern_f", "stamp_kansei"]
+var _ui_art_seen: Dictionary = {}   # 絵の 名前 -> 受け口で 出た 回数（絵の ある ほうの 走り）
+
+
+## 受け口ごとに：絵が あれば 絵を 使う（コードの 絵では ない）、絵が 無い ときは いまの コードの 絵、どちらでも 箱
+## （ハート・HUD の hud_rects()・ミッションの 文・よそうの しるし・カルテの 行・カルテの 紙の 高さ など）が 同じ。
+## 絵は ファイルより 大きく 描かない。はんこ・クリップ・はなまるは 字に かからない。はんこは その 話の げんいんの タイプ
+func _check_ui_art() -> void:
+	_info("=== ui art (pass 2) ===")
+	for n in UI2_ART:
+		if T.art(n) == null:
+			_fail("ui art: %s が 無い（godot/assets/ui/%s.png）" % [n, n])
+	_ui_art_seen.clear()
+	var on := await _ui_art_run(false)
+	T.art_off.assign(UI2_ART)
+	var off := await _ui_art_run(true)
+	T.art_off.clear()
+	for k in on.keys():
+		if not off.has(k):
+			_fail("ui art: %s が 絵の 無い ときに ない" % k)
+		elif str(on[k]) != str(off[k]):
+			_fail("ui art: %s が 絵で 変わった（絵なし %s → 絵 %s）" % [k, off[k], on[k]])
+	for n in UI2_ART:
+		if not _ui_art_seen.has(n):
+			_fail("ui art: %s を どの 受け口も 出して いない" % n)
+	_info("ui art: %d boxes same with and without pictures; pictures shown: %s" % [on.size(), ", ".join(PackedStringArray(_ui_art_seen.keys()))])
+	Game.show_title()
+	await get_tree().process_frame
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+## 絵の ある 走り（off＝false）と 無い 走り。くらべる 箱を 返す。絵の ある・無い を 受け口ごとに 見る
+func _ui_art_run(off: bool) -> Dictionary:
+	var box := {}
+	var tag := "（絵なし）" if off else ""
+	# ほし（カルテ 38・カルテえらびの 行 12・右の 札 20）
+	for r in [38.0, 12.0, 20.0]:
+		var c := T.stars([true, false, true], r)
+		add_child(c)
+		if (c.name == "StarsArt") == off:
+			_fail("ui art: ほし r %.0f が %s" % [r, "絵の まま" if off else "コードの ほし（絵を 使って いない）"])
+		box["stars r%.0f" % r] = c.get_combined_minimum_size()
+		await _ui_art_star_parts(c, r, off)
+		_ui_art_sizes(c)
+		c.free()
+	# HUD（くち の 場所だけ）：ハート・ポーズ・ミッションの しるし
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.start_stage("mouth")
+	var lvl = Game.level
+	var waited := 0
+	while not lvl.started and waited < 900:
+		await get_tree().process_frame
+		waited += 1
+	var hud = Game.hud
+	await get_tree().process_frame
+	if (hud._heart_art.size() == 2) == off or (hud._heart_box.has_meta("ui_art")) == off:
+		_fail("ui art: HUD の ハートが %s" % ("絵の まま" + tag if off else "コードの ハート"))
+	await _ui_art_heart_parts(hud, off, box)
+	var pause_art = hud._pause_btn.get_node_or_null("PauseArt")
+	var bar_nodes: Array = hud._pause_btn.get_children().filter(func(k): return k is ColorRect)
+	var bars: int = bar_nodes.size()
+	if (pause_art != null) == off or bars != (2 if off else 0):
+		_fail("ui art: ポーズの しるしが ちがう%s（絵 %s・棒 %d）" % [tag, pause_art != null, bars])
+	# しるしは ボタンの まん中。棒は 見える こい 色（T.INK）
+	var pbc: Vector2 = hud._pause_btn.get_global_rect().get_center()
+	var sign_r := Rect2()
+	if pause_art != null:
+		sign_r = (pause_art as Control).get_global_rect()
+	for b in bar_nodes:
+		var br: Rect2 = (b as Control).get_global_rect()
+		sign_r = br if not sign_r.has_area() else sign_r.merge(br)
+		if not (b as ColorRect).is_visible_in_tree() or not (b as ColorRect).color.is_equal_approx(T.INK) or (b as CanvasItem).modulate.a < 1.0 or br.size.x < 4.0 or br.size.y < 20.0:
+			_fail("ui art: ポーズの 棒が 見えない%s（色 %s・%s）" % [tag, (b as ColorRect).color.to_html(), br])
+	if sign_r.has_area() and sign_r.get_center().distance_to(pbc) > 1.5:
+		_fail("ui art: ポーズの しるしが ボタンの まん中で ない%s（しるし %s・ボタンの まん中 %s）" % [tag, sign_r.get_center(), pbc])
+	for step in 2:
+		if step == 1 and not lvl.missions.is_empty():
+			lvl.missions[0].current = lvl.missions[0].count
+			lvl.missions[0].done = true
+			lvl.missions_changed.emit()
+			await get_tree().process_frame
+		await get_tree().process_frame
+		var rows: Array = hud._mission_box.get_children().filter(func(k): return not k.is_queued_for_deletion())
+		for i in rows.size():
+			var mark: Control = rows[i].get_node("Mark")
+			var pic = mark.get_node_or_null("MarkArt")
+			var want := T.art("mission_dot_done" if lvl.missions[i].done else "mission_dot_todo")
+			if off and (pic != null or mark.self_modulate.a < 1.0):
+				_fail("ui art: ミッション %d の しるしが 絵の まま%s" % [i, tag])
+			elif not off and (pic == null or pic.texture != want or mark.self_modulate.a != 0.0):
+				_fail("ui art: ミッション %d の しるしが %s の 絵で ない" % [i, "done" if lvl.missions[i].done else "todo"])
+			elif not off:
+				# 絵は 見えなく した 字「○」「●」の まん中（左の 余白 ＋ 字の 幅の 半分、1 行目の 高さの まん中）
+				var ml := mark as Label
+				var gw: float = ml.get_theme_font("font").get_string_size(ml.text.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, ml.get_theme_font_size("font_size")).x
+				var gc := ml.get_global_rect().position + Vector2(ml.get_theme_stylebox("normal").get_margin(SIDE_LEFT) + gw * 0.5, ml.size.y * 0.5)
+				var pc: Vector2 = (pic as Control).get_global_rect().get_center()
+				if pc.distance_to(gc) > 2.0:
+					_fail("ui art: ミッション %d の しるしの 絵が 字の 所に ない（絵の まん中 %s・字の まん中 %s）" % [i, pc, gc])
+			box["mission %d.%d mark" % [step, i]] = mark.get_global_rect()
+			box["mission %d.%d text" % [step, i]] = [hud._mission_labels[i].get_global_rect(), hud._mission_labels[i].get_line_count()]
+	var hr: Dictionary = hud.hud_rects()
+	for k in ["hearts", "title", "pause", "missions"]:
+		box["hud_rects " + k] = hr.get(k, Rect2())
+	if not off:
+		_ui_art_sizes(hud)
+	# よそうの しるし（1〜3 話）：色の 絵・考えた あとの 絵・えらんだ 絵
+	for id in ["ep01", "ep02", "ep03"]:
+		Game.start_episode(id, "guess")
+		var scr = await _ui_art_unlocked()
+		var choices: Array = EpisodeDB.get_episode(id)["guess"]["choices"]
+		for i in choices.size():
+			var m: Button = scr.marks[choices[i]["place"]]
+			var sb := m.get_theme_stylebox("normal")
+			var want_name: String = "guess_marker_%s" % ["pink", "mint", "yellow"][i % 3]
+			if off != (not sb is StyleBoxTexture):
+				_fail("ui art: %s よそうの しるし %d が %s" % [id, i, "絵の まま" + tag if off else "コードの 丸"])
+			elif not off and (sb as StyleBoxTexture).texture != T.art(want_name):
+				_fail("ui art: %s よそうの しるし %d の 色の 絵が ちがう（%s の はず）" % [id, i, want_name])
+			# しるしの 位置は 同じ。大きさは 絵なら MARK（72×72）。コードの 丸は ボタンの 字と 余白で 74×72 に なって いた（前から）
+			box["%s mark %d" % [id, i]] = m.position
+			if not off and not m.size.is_equal_approx(Vector2(scr.MARK, scr.MARK)):
+				_fail("ui art: %s よそうの しるし %d の 絵が %s（%.0f×%.0f の はず）" % [id, i, m.size, scr.MARK, scr.MARK])
+			box["%s choice %d" % [id, i]] = scr.buttons[choices[i]["place"]].get_global_rect()
+		if not off:
+			_ui_art_sizes(scr)
+		# はずれ（go で ない）を えらぶ → 考えた あとの 絵。go を えらぶ → その 色の 絵の まま 1.2 倍
+		for want_go in [false, true]:
+			for i in choices.size():
+				if choices[i].get("go", false) == want_go and not scr.buttons[choices[i]["place"]].disabled:
+					scr = await _ui_art_unlocked()
+					scr.choose(choices[i]["place"])
+					await get_tree().process_frame
+					var m: Button = scr.marks[choices[i]["place"]]
+					var dsb := m.get_theme_stylebox("disabled")
+					var want := T.art("guess_marker_%s" % ["pink", "mint", "yellow"][i % 3] if want_go else "guess_marker_done")
+					if not off and (not dsb is StyleBoxTexture or (dsb as StyleBoxTexture).texture != want):
+						_fail("ui art: %s %s の しるしの 絵が ちがう" % [id, "えらんだ" if want_go else "考えた あと"])
+					box["%s %s mark" % [id, "go" if want_go else "done"]] = [m.position, m.scale]
+					break
+	# カルテえらび：まだの 行の 錠、行の ほし
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.record_clear("ep01")
+	Game.show_episode_select()
+	var sel = await _ui_art_unlocked()
+	for id in sel.rows.keys():
+		var lock_art = sel.rows[id].find_child("LockArt", true, false)
+		if (lock_art != null) != (not off and not SaveData.is_unlocked(id)):
+			_fail("ui art: カルテえらびの %s の 錠が ちがう%s" % [id, tag])
+		var lock_dot = sel.rows[id].find_child("LockDot", true, false)
+		if (lock_dot != null) != (off and not SaveData.is_unlocked(id)):
+			_fail("ui art: カルテえらびの %s の 灰色の 円が ちがう%s" % [id, tag])
+		elif lock_dot != null and ((lock_dot as Control).get_signal_connection_list("draw").is_empty() or not (lock_dot as Control).is_visible_in_tree()):
+			_fail("ui art: カルテえらびの %s の 灰色の 円を 描いて いない%s" % [id, tag])
+		box["select row " + id] = sel.rows[id].get_global_rect()
+		box["select row min " + id] = sel._row_boxes[id].get_combined_minimum_size()
+	if (sel.rows["ep01"].find_child("StarsArt", true, false) != null) == off:
+		_fail("ui art: カルテえらびの 行の ほしが ちがう%s" % tag)
+	box["select panel"] = sel._panel.get_global_rect()
+	if not off:
+		_ui_art_sizes(sel)
+	# ものしりカード：見出しの リボン（字の 色は こく、字の 箱は 動かない）
+	var cf = load("res://src/ui/cards_found.gd").new()
+	cf.setup("mouth", ["mushiba"])
+	Game._set_screen(cf)
+	cf = await _ui_art_unlocked()
+	cf.open(0)
+	for i in 30:
+		await get_tree().process_frame
+	if cf.popup == null:
+		_fail("ui art: ものしりカードが 開かない")
+	else:
+		var tagl: Label = null
+		for l in cf.popup.find_children("*", "Label", true, false):
+			if (l as Label).text == "ものしりカード":
+				tagl = l
+		var rib = tagl.get_node_or_null("RibbonArt") if tagl != null else null
+		if tagl == null or (rib != null) == off:
+			_fail("ui art: カードの 見出しの リボンが ちがう%s" % tag)
+		elif not off and tagl.get_theme_color("font_color").get_luminance() > 0.45:
+			_fail("ui art: リボンの 上の 字の 色が うすい（%s）" % tagl.get_theme_color("font_color").to_html(false))
+		if tagl != null:
+			box["card tag"] = [tagl.position, tagl.size]
+			box["card title"] = tagl.get_parent().get_child(tagl.get_index() + 1).position
+		if not off:
+			_ui_art_sizes(cf.popup)
+		cf.popup.close()
+		for i in 20:
+			await get_tree().process_frame
+	# カルテ（どの 話も）：紙の クリップ・げんいんの はんこ（タイプに 合う）・はなまる。紙の 高さは 変わらない
+	for id in EpisodeDB.ids():
+		var ep := EpisodeDB.get_episode(id)
+		SaveData.record_clear(id)   # ほしの 段の「カルテ かんせい！」（はなまる）を 出す
+		Game.start_episode(id, "karte", 0)
+		var k = await _ui_art_unlocked()
+		k._go(1)
+		for i in 3:
+			await get_tree().process_frame
+		var paper: Control = k._vb.get_child(0)
+		box["%s paper" % id] = [paper.size, k.panel.get_combined_minimum_size()]
+		var clip = paper.find_child("ClipArt", true, false)
+		var stamps: Array = paper.find_children("StampArt", "TextureRect", true, false)
+		var keys: Array = stamps.map(func(st): return st.get_meta("pattern", ""))
+		if (clip != null) == off:
+			_fail("ui art: %s カルテの クリップが ちがう%s" % [id, tag])
+		if off and not stamps.is_empty():
+			_fail("ui art: %s はんこが 絵の まま%s" % [id, tag])
+		elif not off and keys != Array(EpisodeDB.patterns(ep)):
+			_fail("ui art: %s はんこの タイプが %s（%s の はず）" % [id, keys, EpisodeDB.patterns(ep)])
+		if not off:
+			for msg in _ui_art_stamp_problems(paper, id):
+				_fail(msg)
+			if clip != null:
+				var cr: Rect2 = clip.get_global_rect()
+				var metal := Rect2(cr.position + Vector2(cr.size.x * 7.0 / 320.0, cr.size.y * 29.0 / 120.0), Vector2(cr.size.x * 306.0 / 320.0, cr.size.y * 62.0 / 120.0))
+				_ui_art_clear(metal, paper, "%s クリップ" % id)
+				if not k.panel.get_global_rect().encloses(metal):
+					_fail("ui art: %s クリップが カードの 外" % id)
+			_ui_art_sizes(k)
+		k._go(3)
+		for i in 45:
+			await get_tree().process_frame
+		var kansei = k.find_child("KanseiArt", true, false)
+		if (kansei != null) == off:
+			_fail("ui art: %s はなまるが ちがう%s" % [id, tag])
+		if kansei != null and not off:
+			_ui_art_clear(kansei.get_global_rect(), k.panel, "%s はなまる" % id)
+			if not k.panel.get_global_rect().encloses(kansei.get_global_rect()):
+				_fail("ui art: %s はなまるが カードの 外" % id)
+			_ui_art_sizes(k)
+		box["%s stars panel" % id] = k.panel.get_combined_minimum_size()
+	# 1〜3 話に 無い タイプ（B・D・F）の はんこも 出るか（同じ 紙を ほかの タイプで 作る）。
+	# ひとことは みじかい もの（D・F の 既定の ひとことは 長くて 入らない：下の「長い ひとこと」で しらべが それを 見つけるか 見る）
+	var sheet_cases: Array = []
+	for pat in ["B・D", "F"]:
+		var fake := EpisodeDB.get_episode("ep01").duplicate(true)
+		fake["pattern"] = pat
+		fake["karte"]["pattern_msg"] = {}
+		for kk in pat.split("・"):
+			fake["karte"]["pattern_msg"][kk] = "まいにちの つみかさねが だいじ"
+		sheet_cases.append(["タイプ " + pat, fake, false])
+	var long := EpisodeDB.get_episode("ep01").duplicate(true)
+	long["pattern"] = "D・F"
+	long["karte"].erase("pattern_msg")
+	sheet_cases.append(["長い ひとこと D・F", long, true])
+	for case in sheet_cases:
+		var sh := KarteSheet.build(case[1])
+		sh.theme = Game.theme
+		add_child(sh)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var pat: String = case[1]["pattern"]
+		var fk: Array = sh.find_children("StampArt", "TextureRect", true, false).map(func(st): return st.get_meta("pattern", ""))
+		if fk != ([] if off else Array(pat.split("・"))):
+			_fail("ui art: %s の はんこが %s%s" % [case[0], fk, tag])
+		if not off:
+			var probs := _ui_art_stamp_problems(sh, case[0])
+			if case[2]:
+				# わざと 入らない 紙：しらべが 見つけなければ しらべが こわれて いる
+				if probs.is_empty():
+					_fail("ui art: はんこの しらべが %s（入らない はず）を 見のがした" % case[0])
+				else:
+					_info("ui art: %s は 入らない（しらべが 見つけた：%s）" % [case[0], probs[0]])
+			else:
+				for msg in probs:
+					_fail(msg)
+			_ui_art_sizes(sh)
+		if not case[2]:
+			box["sheet %s" % pat] = sh.get_combined_minimum_size()
+		sh.queue_free()
+	# ずかん：見出し「カルテ」の しるし
+	Game.show_zukan()
+	var zk = await _ui_art_unlocked()
+	var ic = zk.find_child("KarteIconArt", true, false)
+	if (ic != null) == off:
+		_fail("ui art: ずかんの カルテの しるしが ちがう%s" % tag)
+	if ic != null:
+		_ui_art_clear(ic.get_global_rect(), zk, "ずかんの カルテの しるし")
+		_ui_art_sizes(zk)
+	return box
+
+
+## カルテの 紙 paper の げんいんの はんこ：その 話の タイプの 絵か・字に かからないか・紙の 中か・左が そろって いるか。
+## 見つけた ことを 返す（わざと 入らない 紙で しらべ自体を ためす ため、ここでは _fail しない）
+func _ui_art_stamp_problems(paper: Control, what: String) -> Array[String]:
+	var out: Array[String] = []
+	var xs := {}
+	for st in paper.find_children("StampArt", "TextureRect", true, false):
+		var key := String(st.get_meta("pattern"))
+		var r: Rect2 = (st as Control).get_global_rect()
+		if (st as TextureRect).texture != T.art("stamp_pattern_%s" % key.to_lower()):
+			out.append("ui art: %s はんこ %s の 絵が ちがう" % [what, key])
+		out.append_array(_ui_art_overlaps(r, paper, "%s はんこ %s" % [what, key]))
+		if not paper.get_global_rect().grow_individual(10, 2, 10, 10).encloses(r):   # 紙の 絵は 中身の 外へ 14 px
+			out.append("ui art: %s はんこ %s が 紙の 外（%s）" % [what, key, r])
+		xs[snappedf(r.position.x, 0.5)] = true
+	if xs.size() > 1:
+		out.append("ui art: %s はんこの 左が そろって いない（%s）" % [what, xs.keys()])
+	return out
+
+
+## node を 描きなおさせて、T.draw_pic・T.draw_poly・T.draw_heart で 描いた ものを 返す（メタ "ui_drawn" の 書きとめ）
+func _ui_art_drawn(node: CanvasItem) -> Array:
+	node.set_meta("ui_drawn", [])
+	node.queue_redraw()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var d: Array = node.get_meta("ui_drawn")
+	node.remove_meta("ui_drawn")
+	return d
+
+
+## ハート：じっさいに 描いた もの（のこり 3 と 1）。中心は (30 ＋ 56i, 32)、のこり → へった の 順。
+## 絵なら heart_full／heart_empty を 48×48 で 3 つ（うしろの 板つき：hud.heart_parts()）。
+## 無ければ コードの ハート 3 つ（影 ＋ 見える 色。のこりと へったで 色が ちがう）
+func _ui_art_heart_parts(hud: Node, off: bool, box: Dictionary) -> void:
+	var tag := "（絵なし）" if off else ""
+	var keep: int = hud._hearts
+	for n in [3, 1]:
+		hud._hearts = n
+		var plates: Array = hud.heart_parts().filter(func(p): return p.has("plate"))
+		if plates.size() != (0 if off else 1):
+			_fail("ui art: ハートの うしろの 板が %d まい%s" % [plates.size(), tag])
+		for p in plates:
+			if not (p["plate"] as Rect2).encloses(Rect2(6, 8, 160, 48)) or (p["color"] as Color).a < 0.5:
+				_fail("ui art: ハートの うしろの 板が ハートを おおって いない（%s・%s）" % [p["plate"], p["color"]])
+		var drawn: Array = await _ui_art_drawn(hud._heart_box)
+		var got: Array = []   # [中心, のこり か]
+		if off:
+			var bodies: Array = drawn.filter(func(d): return d.has("heart") and (d["color"] as Color).a >= 0.5)
+			var full_c := Color(1.0, 0.35, 0.45)
+			for d in bodies:
+				got.append([(d["heart"] as Vector2).snapped(Vector2(0.01, 0.01)), (d["color"] as Color).is_equal_approx(full_c)])
+			if drawn.any(func(d): return d.has("tex")):
+				_fail("ui art: ハートが 絵の まま（絵なし）")
+			if bodies.size() == 3 and n == 1 and (bodies[1]["color"] as Color).is_equal_approx(bodies[0]["color"]):
+				_fail("ui art: コードの ハートの のこりと へったが 同じ 色（絵なし）")
+		else:
+			for d in drawn.filter(func(d): return d.has("tex")):
+				var rr: Rect2 = d["rect"]
+				got.append([rr.get_center().snapped(Vector2(0.01, 0.01)), d["tex"] == T.art("heart_full")])
+				if d["tex"] != T.art("heart_full") and d["tex"] != T.art("heart_empty"):
+					_fail("ui art: ハートに ちがう 絵（%s）" % d["tex"])
+				if not rr.size.is_equal_approx(Vector2(48, 48)):
+					_fail("ui art: ハートの 絵が 48×48 で ない（%s）" % rr)
+			if drawn.any(func(d): return d.has("heart")):
+				_fail("ui art: ハートの 絵の 上に コードの ハートも 描いて いる")
+		var want: Array = []
+		for i in 3:
+			want.append([Vector2(30 + i * 56, 32), i < n])
+		if str(got) != str(want):
+			_fail("ui art: 描いた ハートが ちがう%s（のこり %d：%s。%s の はず）" % [tag, n, got, want])
+		box["heart centres %d" % n] = got
+	hud._hearts = keep
+	hud._heart_box.queue_redraw()
+
+
+## ほし：じっさいに 描いた もの。中心は 箱の 中の 前と 同じ 所、のこり（黄色・star_full）→ のこって いない。
+## 絵なら 1 辺 ＝ 半径 × 2.0〜2.2（記録 11.5：絵の ほしの 外形 116／128 で とがった ほしと 同じ 大きさに 見える）
+func _ui_art_star_parts(c: Control, r: float, off: bool) -> void:
+	var flags := [true, false, true]   # T.stars([true, false, true], r) で 作った 箱
+	c.size = c.get_combined_minimum_size()
+	var drawn: Array = await _ui_art_drawn(c)
+	var got: Array = []
+	if off:
+		for d in drawn.filter(func(d): return d.has("poly") and (d["color"] as Color).a >= 0.5):
+			got.append([(d["poly"] as Vector2).snapped(Vector2(0.01, 0.01)), (d["color"] as Color).is_equal_approx(T.YELLOW)])
+		if drawn.any(func(d): return d.has("tex")):
+			_fail("ui art: ほし r %.0f が 絵の まま（絵なし）" % r)
+	else:
+		for d in drawn.filter(func(d): return d.has("tex")):
+			var rr: Rect2 = d["rect"]
+			got.append([rr.get_center().snapped(Vector2(0.01, 0.01)), d["tex"] == T.art("star_full")])
+			if d["tex"] != T.art("star_full") and d["tex"] != T.art("star_empty"):
+				_fail("ui art: ほし r %.0f に ちがう 絵" % r)
+			if rr.size.x < r * 2.0 - 0.01 or rr.size.x > r * 2.2 + 0.01 or not is_equal_approx(rr.size.x, rr.size.y):
+				_fail("ui art: ほし r %.0f の 絵の 大きさが ちがう（%s。1 辺 %.1f〜%.1f の はず）" % [r, rr.size, r * 2.0, r * 2.2])
+		if drawn.any(func(d): return d.has("poly")):
+			_fail("ui art: ほし r %.0f の 絵の 上に コードの ほしも 描いて いる" % r)
+	var want: Array = []
+	for i in 3:
+		want.append([Vector2(r + i * (r * 2.0 + 6.0), r + r * 0.06).snapped(Vector2(0.01, 0.01)), flags[i]])
+	if str(got) != str(want):
+		_fail("ui art: 描いた ほし r %.0f が ちがう%s（%s。%s の はず）" % [r, "（絵なし）" if off else "", got, want])
+
+
+## 画面が おちつく（押しすぎ よけが とける）まで 待って、いまの 画面を 返す
+func _ui_art_unlocked() -> Control:
+	for i in 600:
+		await get_tree().process_frame
+		var scr := Game.screen()
+		if scr != null and scr.has_method("locked") and not scr.locked():
+			return scr
+	return Game.screen()
+
+
+## root の 下の 絵の しるし（T.mark_art）：絵を ファイルより 大きく 描いて いないか（ぼける）。出た 絵を 数える
+func _ui_art_sizes(root: Node) -> void:
+	var nodes: Array = [root] + root.find_children("*", "", true, false)
+	for n in nodes:
+		if not n.has_meta("ui_art"):
+			continue
+		var d: Dictionary = n.get_meta("ui_art")
+		# 絵は ファイルの 0.2〜0.6 倍で 出す：mipmaps つきの 線形で ないと ふちが ぎざぎざ（記録 12.1）
+		if (n as CanvasItem).texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS:
+			_fail("ui art: %s（%s）の 絵の 描きかたが mipmaps つきの 線形で ない（%d）" % [n.name, ", ".join(PackedStringArray(d.keys())), (n as CanvasItem).texture_filter])
+		for name in d.keys():
+			var tex := T.art(name)
+			var sz: Vector2 = d[name]
+			if tex == null:
+				_fail("ui art: %s の 絵が 無いのに しるしが ある" % name)
+				continue
+			_ui_art_seen[name] = int(_ui_art_seen.get(name, 0)) + 1
+			if sz.x > tex.get_width() or sz.y > tex.get_height():
+				_fail("ui art: %s を ファイル（%d×%d）より 大きく 描いて いる（%s）" % [name, tex.get_width(), tex.get_height(), sz])
+
+
+## 絵の 四角 r が root の 下の 字に かからないか（1 行の ラベルは 字の 幅だけ）
+func _ui_art_clear(r: Rect2, root: Node, what: String) -> void:
+	for msg in _ui_art_overlaps(r, root, what):
+		_fail(msg)
+
+
+func _ui_art_overlaps(r: Rect2, root: Node, what: String) -> Array[String]:
+	var out: Array[String] = []
+	for l in root.find_children("*", "Label", true, false):
+		var lab := l as Label
+		if not lab.is_visible_in_tree() or lab.text.strip_edges() == "" or lab.self_modulate.a == 0.0:
+			continue
+		var tr := lab.get_global_rect()
+		if lab.get_line_count() <= 1:
+			var w := lab.get_theme_font("font").get_string_size(lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.get_theme_font_size("font_size")).x
+			var x := tr.position.x
+			match lab.horizontal_alignment:
+				HORIZONTAL_ALIGNMENT_CENTER:
+					x += (tr.size.x - w) * 0.5
+				HORIZONTAL_ALIGNMENT_RIGHT:
+					x += tr.size.x - w
+				_:
+					x += lab.get_theme_stylebox("normal").get_margin(SIDE_LEFT)
+			tr = Rect2(x, tr.position.y, w, tr.size.y)
+		if r.intersects(tr.grow(-2.0)):
+			out.append("ui art: %s が 字「%s」に かかる（絵 %s・字 %s）" % [what, lab.text.left(16), r, tr])
+	return out
+

@@ -74,6 +74,7 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 	prow.add_child(head)
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", 4)
+	var stamps: Array = []   # [はんこの 絵, その 行の ひとことの ラベル]
 	for p in EpisodeDB.patterns(ep):
 		var info: Dictionary = EpisodeDB.PATTERNS[p]
 		var line := HBoxContainer.new()
@@ -91,6 +92,56 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 		ml.add_theme_font_override("font", Game.font_regular)
 		line.add_child(ml)
 		list.add_child(line)
+		_add_stamp(stamps, ml, p)
 	prow.add_child(list)
 	foot.add_child(prow)
+	if not stamps.is_empty():
+		var place := func(): _place_stamps(vb, stamps)
+		for c in [vb, foot, prow, list] + list.get_children():
+			(c as Container).sort_children.connect(place)
 	return vb
+
+
+## げんいんの タイプの はんこの 絵（stamp_pattern_a〜_f。タイプの キーの 小文字）の 1 辺と、ひとことの 字との 間
+const STAMP_ART := 36.0
+const STAMP_GAP := 10.0
+
+
+## はんこを その タイプの 行の ひとことの すぐ 右に、行の 高さの まん中で 押す。行の ラベルの 子で、行の 高さ・位置は
+## 変えない（紙の 高さも そのまま。カルテ 2 の 紙は あと 約 7 px しか ない。行の 間 32 に 36 の はんこ）。
+## 絵が 無ければ 何も しない
+static func _add_stamp(stamps: Array, ml: Label, key: String) -> void:
+	var st := T.icon_rect("stamp_pattern_%s" % key.to_lower(), Vector2(STAMP_ART, STAMP_ART))
+	if st == null:
+		return
+	st.name = "StampArt"
+	st.stretch_mode = TextureRect.STRETCH_SCALE
+	st.set_meta("pattern", key)
+	ml.add_child(st)
+	stamps.append([st, ml])
+
+
+## はんこの 位置：どの はんこも 同じ 列（いちばん 長い ひとことの 右 STAMP_GAP）に、その 行の 高さの まん中で 押す
+## （タイプの 札と 同じく 左を そろえる）。行の 間 32 に 36 の はんこだが、絵の 円は 32 px なので 上下の はんこは ふれない。
+## 列が 紙の 右はしを こえる ときは 紙の 中に とどめる（字に かかる：smoke.gd の _check_ui_art が どの 話でも おしえる。
+## D・F の 既定の ひとことは 長い：その タイプの 話は karte.pattern_msg を みじかく。記録 12 章）
+static func _place_stamps(vb: Control, stamps: Array) -> void:
+	var col_x := -INF
+	var offs: Array = []
+	for e in stamps:
+		var st: TextureRect = e[0]
+		var ml: Label = e[1]
+		var off := Vector2.ZERO
+		if is_instance_valid(st):
+			var n: Node = ml
+			while n != vb and n is Control:
+				off += (n as Control).position
+				n = n.get_parent()
+			col_x = maxf(col_x, off.x + ml.size.x + STAMP_GAP)
+		offs.append(off)
+	col_x = minf(col_x, vb.size.x - STAMP_ART)
+	for i in stamps.size():
+		var st: TextureRect = stamps[i][0]
+		var ml: Label = stamps[i][1]
+		if is_instance_valid(st):
+			st.position = Vector2(col_x - offs[i].x, (ml.size.y - STAMP_ART) * 0.5)

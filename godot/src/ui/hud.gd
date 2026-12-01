@@ -25,6 +25,8 @@ const TITLE_FACE := 40.0
 var level: Node = null
 var _hearts := 3
 var _heart_box: Control
+var _heart_art: Array[Texture2D] = []   # [のこり, へった]（絵が 無ければ 空）
+const HEART_ART := 48.0                 # ハートの 絵の 1 辺（中心は コードの ハートと 同じ）
 var _mission_box: VBoxContainer
 var _mission_labels: Array[Label] = []
 var _msg_panel: PanelContainer
@@ -53,6 +55,14 @@ func _ready() -> void:
 	_heart_box.draw.connect(_draw_hearts)
 	_heart_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_heart_box)
+	# ハートの 絵（heart_full／heart_empty。2 枚とも ある とき だけ。無ければ コードの ハート）
+	var hf := T.art("heart_full")
+	var he := T.art("heart_empty")
+	if hf != null and he != null:
+		_heart_art = [hf, he]
+		_heart_box.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		T.mark_art(_heart_box, "heart_full", Vector2(HEART_ART, HEART_ART))
+		T.mark_art(_heart_box, "heart_empty", Vector2(HEART_ART, HEART_ART))
 
 	var top := PanelContainer.new()
 	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -106,7 +116,17 @@ func _ready() -> void:
 	add_child(_pause_btn)
 	# 一時停止の しるし（たての 棒 2 本）は、字で なく 形で 描く。
 	# ブラウザ版には パソコンの フォントの 代わりが 無いので、記号の 字は 四角に 化ける
-	for x in [-14.0, 5.0]:
+	# 絵（icon_pause）が あれば 40×40 で まん中に（棒の はしが 丸い）。無ければ ColorRect の 棒 2 本
+	var pause_pic := T.icon_rect("icon_pause", Vector2(PAUSE_ART, PAUSE_ART))
+	if pause_pic != null:
+		pause_pic.name = "PauseArt"
+		pause_pic.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		pause_pic.offset_left = -PAUSE_ART * 0.5
+		pause_pic.offset_right = PAUSE_ART * 0.5
+		pause_pic.offset_top = -PAUSE_ART * 0.5
+		pause_pic.offset_bottom = PAUSE_ART * 0.5
+		_pause_btn.add_child(pause_pic)
+	for x in ([] if pause_pic != null else [-14.0, 5.0]):
 		var bar := ColorRect.new()
 		bar.color = T.INK
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -204,6 +224,18 @@ func _refresh_missions() -> void:
 		mark.custom_minimum_size.x = _mark_width()
 		mark.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(mark)
+		# 絵（mission_dot_todo／_done。2 枚とも ある とき）：字の 箱は そのまま のこして 字だけ 見えなく し（self_modulate）、
+		# 字の あった 所（左はし・1 行目の 高さの まん中）に 24×24 の 絵。行の 高さと 文の 位置・折りかえしは 変わらない
+		if T.art("mission_dot_todo") != null and T.art("mission_dot_done") != null:
+			var pic := T.icon_rect("mission_dot_done" if m.done else "mission_dot_todo", Vector2(MISSION_ART, MISSION_ART))
+			pic.name = "MarkArt"
+			pic.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+			pic.offset_left = 0.0
+			pic.offset_right = MISSION_ART
+			pic.offset_top = -MISSION_ART * 0.5
+			pic.offset_bottom = MISSION_ART * 0.5
+			mark.self_modulate = Color(1, 1, 1, 0)
+			mark.add_child(pic)
 		var txt: String = m.text if m.is_reach() else m.text + T.glue("  %d / %d" % [m.current, m.count])
 		var l := T.body(txt, MISSION_SIZE, col, false)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -213,6 +245,8 @@ func _refresh_missions() -> void:
 
 
 const MISSION_SIZE := 24
+const MISSION_ART := 24.0   # ミッションの しるしの 絵の 1 辺（字「○」と ほぼ 同じ 大きさ）
+const PAUSE_ART := 40.0     # ポーズの しるしの 絵の 1 辺
 ## しるしの 列の 幅（前の 1 つの 文「○ 」と 同じ：しるし ＋ 空白）
 func _mark_width() -> float:
 	return ceilf(Game.font_bold.get_string_size("○ ", HORIZONTAL_ALIGNMENT_LEFT, -1, MISSION_SIZE).x)
@@ -573,9 +607,42 @@ func hud_rects() -> Dictionary:
 	return out
 
 
-func _draw_hearts() -> void:
+## ハートの 描く もの（_draw_hearts は これを 描く だけ。smoke.gd の _check_ui_art が 中心・のこりと へったの 順・
+## 絵か コードか を 見る。描く 中身は ここで 決める）
+## 絵：さいしょに うしろの 板 {"plate": Rect2, "color"}、つぎに ハート 3 つ {"center", "full", "tex", "rect"}。
+## 絵が 無い とき：ハート 3 つ {"center", "full", "color", "shadow"}（いままでの コードの ハート）
+func heart_parts() -> Array:
+	var out: Array = []
+	var art := _heart_art.size() == 2
+	if art:
+		# 絵の のこりの ハート（コーラル）は 赤い かべ（しょくどう・けっかん）と 色が 近く、ふちだけ 見える。
+		# 題・ミッションの 札と 同じ 白い 板を しいて、どの 場所でも 同じ 地の 上に 出す
+		out.append({"plate": HEART_PLATE, "color": HEART_PLATE_COLOR})
 	for i in 3:
 		var c := Vector2(30 + i * 56, 32)
-		var col := Color(1.0, 0.35, 0.45) if i < _hearts else Color(0.85, 0.8, 0.82, 0.7)
-		T.draw_heart(_heart_box, c + Vector2(2, 3), 22, Color(0, 0, 0, 0.12))
-		T.draw_heart(_heart_box, c, 22, col)
+		var full := i < _hearts
+		if art:
+			var s := Vector2(HEART_ART, HEART_ART)
+			out.append({"center": c, "full": full, "tex": _heart_art[0] if full else _heart_art[1], "rect": Rect2(c - s * 0.5, s)})
+		else:
+			out.append({"center": c, "full": full, "color": Color(1.0, 0.35, 0.45) if full else Color(0.85, 0.8, 0.82, 0.7),
+				"shadow": Color(0, 0, 0, 0.12)})
+	return out
+
+
+const HEART_PLATE := Rect2(0, 4, 172, 56)              # ハートの 絵の うしろの 板（_heart_box の 中。ハートの 外に 6・4 px）
+const HEART_PLATE_COLOR := Color(1, 1, 1, 0.8)         # 題の 札と 同じ
+var _heart_plate_box: StyleBoxFlat = null
+
+
+func _draw_hearts() -> void:
+	for p in heart_parts():
+		if p.has("plate"):
+			if _heart_plate_box == null:
+				_heart_plate_box = T.rounded(p["color"], 20, 0)
+			_heart_box.draw_style_box(_heart_plate_box, p["plate"])
+		elif p.has("tex"):
+			T.draw_pic(_heart_box, p["tex"], p["rect"])
+		else:
+			T.draw_heart(_heart_box, p["center"] + Vector2(2, 3), 22, p["shadow"])
+			T.draw_heart(_heart_box, p["center"], 22, p["color"])

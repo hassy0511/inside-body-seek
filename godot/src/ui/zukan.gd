@@ -62,7 +62,9 @@ func _ready() -> void:
 	var total := 0
 	var first_btn: Button = null
 	# 1. カルテの 段（カルテ画面で 紙を 見た 話だけ 開ける）
-	vb.add_child(T.label("カルテ", 28, Color(0.9, 0.35, 0.5)))
+	var khead := T.label("カルテ", 28, Color(0.9, 0.35, 0.5))
+	vb.add_child(khead)
+	_add_karte_icon(khead)
 	var kflow := HFlowContainer.new()
 	kflow.add_theme_constant_override("h_separation", 10)
 	kflow.add_theme_constant_override("v_separation", 10)
@@ -241,3 +243,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		Sfx.play("back")
 		Game.show_title()
 		get_viewport().set_input_as_handled()
+
+
+## カルテの しるしの 絵（icon_karte）を 見出し「カルテ」の 字の 右に 32 px で（場所の 段の 見出しと 見分ける。
+## 見出しの 子で、字と 段の 位置・高さは 変えない）。絵が 無ければ 何も しない
+const KARTE_ICON := 32.0
+func _add_karte_icon(head: Label) -> void:
+	var ic := T.icon_rect("icon_karte", Vector2(KARTE_ICON, KARTE_ICON))
+	if ic == null:
+		return
+	ic.name = "KarteIconArt"
+	var tw := head.get_theme_font("font").get_string_size(head.text, HORIZONTAL_ALIGNMENT_LEFT, -1, head.get_theme_font_size("font_size")).x
+	ic.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	ic.offset_left = tw + 8.0
+	ic.offset_right = tw + 8.0 + KARTE_ICON
+	ic.offset_top = -KARTE_ICON * 0.5
+	ic.offset_bottom = KARTE_ICON * 0.5
+	head.add_child(ic)

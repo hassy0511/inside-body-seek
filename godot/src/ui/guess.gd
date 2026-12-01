@@ -183,9 +183,16 @@ func _place_marks(places: Array[String]) -> void:
 func _add_mark(place: String, mark: String, col: Color) -> void:
 	var m := T.button(mark, 30)
 	m.focus_mode = Control.FOCUS_NONE
+	var pic := _mark_style(col)
 	for st in ["normal", "hover", "pressed"]:
-		m.add_theme_stylebox_override(st, T.rounded(col, int(MARK * 0.5), 4, col.darkened(0.25)))
-	m.add_theme_stylebox_override("disabled", T.rounded(Color(0.9, 0.88, 0.89), int(MARK * 0.5), 4, Color(0.75, 0.72, 0.74)))
+		m.add_theme_stylebox_override(st, pic if pic != null else T.rounded(col, int(MARK * 0.5), 4, col.darkened(0.25)))
+	var done := _mark_art("guess_marker_done")
+	m.add_theme_stylebox_override("disabled", done if done != null else T.rounded(Color(0.9, 0.88, 0.89), int(MARK * 0.5), 4, Color(0.75, 0.72, 0.74)))
+	if pic != null or done != null:
+		# 絵は 152 px：72 px（えらぶと 86 px）に 縮めるので mipmaps つきの 線形
+		m.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		for n in ([_mark_name(col)] if pic != null else []) + (["guess_marker_done"] if done != null else []):
+			T.mark_art(m, n, (Vector2(MARK, MARK) + Vector2.ONE * MARK_ART_BLEED * 2.0) * 1.2)
 	m.add_theme_color_override("font_pressed_color", T.INK)
 	m.size = Vector2(MARK, MARK)
 	m.pivot_offset = m.size * 0.5
@@ -193,6 +200,34 @@ func _add_mark(place: String, mark: String, col: Color) -> void:
 	m.pressed.connect(func(): choose(place))
 	_map.add_child(m)
 	marks[place] = m
+
+
+const MARK_ART_BLEED := 2.0
+
+
+## よそうの しるしの 絵（UI 順 2）の 名前：えらびの 色 → pink／mint／yellow（COLORS と 同じ 順）
+func _mark_name(col: Color) -> String:
+	var i := COLORS.find(col)
+	return "guess_marker_%s" % ["pink", "mint", "yellow"][maxi(i, 0) % 3]
+
+
+## しるしの 色の 絵（StyleBoxTexture。絵 全体を しるしの 箱 72×72 に のばす。9 分割では ない）。絵が 無ければ null
+func _mark_style(col: Color) -> StyleBox:
+	return _mark_art(_mark_name(col))
+
+
+func _mark_art(name: String) -> StyleBox:
+	var tex := T.art(name)
+	if tex == null:
+		return null
+	var sb := StyleBoxTexture.new()
+	sb.texture = tex
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		sb.set_content_margin(side, 0.0)
+		# 絵の 円は ふちの すきま（152 の うち 4 px）だけ 小さい：箱（MARK）は そのまま、絵を 外へ 2 px ずつ はみ出させて、
+		# 見える 円を 前の 丸（74×72）と 同じ くらいに
+		sb.set_expand_margin(side, MARK_ART_BLEED)
+	return sb
 
 
 ## 臓器の 点と、ずらした しるしへの 線
@@ -266,7 +301,8 @@ func choose(place: String) -> void:
 			marks[k].disabled = true
 		var col: Color = COLORS[idx % COLORS.size()]
 		var m: Button = marks[place]
-		m.add_theme_stylebox_override("disabled", T.rounded(col, int(MARK * 0.5), 4, col.darkened(0.25)))
+		var pic := _mark_style(col)
+		m.add_theme_stylebox_override("disabled", pic if pic != null else T.rounded(col, int(MARK * 0.5), 4, col.darkened(0.25)))
 		m.add_theme_color_override("font_disabled_color", T.INK)
 		m.scale = Vector2.ONE * 1.2
 		m.z_index = 1

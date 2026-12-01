@@ -62,7 +62,17 @@ func _ready() -> void:
 	total.add_child(th)
 	var one := Control.new()
 	one.custom_minimum_size = Vector2(30, 30)
-	one.draw.connect(func(): one.draw_colored_polygon(T.star_points(Vector2(15, 16), 15), T.YELLOW))
+	# ほしの 絵（star_full）が あれば 行の ほしと 同じ 絵（1 辺 ＝ 半径 15 × T.STAR_ART）
+	var star_pic := T.art("star_full")
+	if star_pic != null:
+		one.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		T.mark_art(one, "star_full", Vector2.ONE * 15.0 * T.STAR_ART)
+	one.draw.connect(func():
+		if star_pic != null:
+			var side := 15.0 * T.STAR_ART
+			one.draw_texture_rect(star_pic, Rect2(Vector2(15, 16) - Vector2(side, side) * 0.5, Vector2(side, side)), false)
+		else:
+			one.draw_colored_polygon(T.star_points(Vector2(15, 16), 15), T.YELLOW))
 	th.add_child(one)
 	th.add_child(T.label("あつめた ほし　%d / %d" % [SaveData.total_stars(), EpisodeDB.EPISODES.size() * 3], 22))
 	box.add_child(total)
@@ -102,11 +112,17 @@ func _make_row(ep: Dictionary) -> Button:
 		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hb.add_child(face)
 	else:
-		var q := Control.new()
-		q.custom_minimum_size = Vector2(76, 76)
+		# まだ 開いて いない 行：錠の 絵（icon_lock）。無ければ 灰色の 円
+		var q: Control = T.icon_rect("icon_lock", Vector2(76, 76))
+		if q != null:
+			q.name = "LockArt"
+		else:
+			q = Control.new()
+			q.name = "LockDot"
+			q.custom_minimum_size = Vector2(76, 76)
+			q.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			q.draw.connect(func(): q.draw_circle(q.size * 0.5, 34, Color(0.8, 0.78, 0.8)))
 		q.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		q.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		q.draw.connect(func(): q.draw_circle(q.size * 0.5, 34, Color(0.8, 0.78, 0.8)))
 		hb.add_child(q)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
