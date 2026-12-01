@@ -15,6 +15,9 @@ const PIC_SIZE := Vector2(176, 220)   # 挿絵の わく。広く すると 文�
 const STAMP := Color(0.85, 0.42, 0.25)
 const ROUTE_INK := Color(0.55, 0.42, 0.1)
 const RouteLine := preload("res://src/ui/route_line.gd")
+## げんいんの タイプ（PATTERNS）の 行の 見出し。子どもの ことばで（「げんいんの タイプ」は おとなの ことば）。
+## タイプの 札と ひとことは「おぼえて おく こと」として 読める
+const PATTERN_HEAD := "おぼえて おこう"
 
 
 ## reserve_pic は テスト用：挿絵が 無くても 挿絵の 列を 空けて 作る（絵が 届いた ときの 高さを 先に 調べる）
@@ -69,7 +72,7 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 	# げんいんの タイプ：はんこの ような ふだ ＋ ひとこと を 1 行ずつ
 	var prow := HBoxContainer.new()
 	prow.add_theme_constant_override("separation", 12)
-	var head := T.label("げんいんの タイプ", 20, STAMP)
+	var head := T.label(PATTERN_HEAD, 20, STAMP)
 	head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	prow.add_child(head)
 	var list := VBoxContainer.new()
@@ -124,7 +127,7 @@ static func _add_stamp(stamps: Array, ml: Label, key: String) -> void:
 ## はんこの 位置：どの はんこも 同じ 列（いちばん 長い ひとことの 右 STAMP_GAP）に、その 行の 高さの まん中で 押す
 ## （タイプの 札と 同じく 左を そろえる）。行の 間 32 に 36 の はんこだが、絵の 円は 32 px なので 上下の はんこは ふれない。
 ## 列が 紙の 右はしを こえる ときは 紙の 中に とどめる（字に かかる：smoke.gd の _check_ui_art が どの 話でも おしえる。
-## D・F の 既定の ひとことは 長い：その タイプの 話は karte.pattern_msg を みじかく。記録 12 章）
+## 見出しを「おぼえて おこう」に みじかく してから D・F の 既定の ひとことも 入る。長い pattern_msg は 入らない ことが ある。記録 12 章）
 static func _place_stamps(vb: Control, stamps: Array) -> void:
 	var col_x := -INF
 	var offs: Array = []

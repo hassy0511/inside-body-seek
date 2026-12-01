@@ -110,6 +110,50 @@ func set_hit_radius(r: float) -> void:
 	((hit_area.get_child(0) as CollisionShape3D).shape as SphereShape3D).radius = r
 
 
+## ふれて ハートが へる ときの きまり（player.gd の touch_excused）を つかう てきか。だいおう（boss.gd）は じぶんの きまり
+func fair_touch() -> bool:
+	return CONFIG.has(kind)
+
+
+## 船に ふれた（player.gd が よぶ。hurt ＝ ハートが へった）。ふれた てきは RECOIL 秒 ひく：船から はなれ、船の すすむ 線の
+## よこへ よけて、そのあいだ おいかけない・ふれても へらない。前は おいかける あくだまきんが 船の まえに いすわり、
+## ハートが へって ちかちかが きれる 1.5 びょうごとに また へらして、↑＋← で 16 びょうに 3 つ とも なくなった
+## （かべぎわの 船は よけられない）。へらない ふれかた（はじめの まもり・見えない）でも ひく（まもりが おわった しゅんかんに へらさない）
+const RECOIL := 2.5
+const RECOIL_MOVE := 1.0        # はじめの この 秒は うごいて はなれる（あとは その場で ゆれる）
+## おいかける てき（chase）が ほんとうに ハートを へらした ときは もっと ながく ひき（RECOIL_HURT_CHASE 秒）、そのあとも
+## 船が LET_GO_FAR m より はなれるまで おいかけず、家の まわりを うろうろ する（_let_go）。RECOIL 2.5 秒だけだと、← だけで
+## かべぞいを すすむ 船に 2.8 びょうごとに おいついて 3 つ とも へらし、場面の はじめへ もどして いた（点検 2）
+const RECOIL_HURT_CHASE := 6.0
+const LET_GO_FAR := 10.0
+var recoil := 0.0
+var _recoil_dir := Vector3.ZERO
+var _let_go := false
+var _recoil_len := RECOIL
+func touched_ship(player: Node3D, hurt_now: bool) -> void:
+	if recoil > 0.0:
+		return
+	recoil = RECOIL
+	if hurt_now and behavior == "chase":
+		recoil = RECOIL_HURT_CHASE
+		_let_go = true
+	_recoil_len = recoil
+	var away := global_position - player.global_position
+	away.y = 0.0
+	if away.length() < 0.01:
+		away = Vector3.FORWARD
+	away = away.normalized()
+	# 船の すすむ 線の よこへ（船の 向きから 見て てきの いる がわ）
+	var h: Vector3 = player.get("heading") if player.get("heading") is Vector3 else Vector3.FORWARD
+	h.y = 0.0
+	h = h.normalized() if h.length() > 0.01 else Vector3.FORWARD
+	var side := Vector3(-h.z, 0.0, h.x)
+	if away.dot(side) < 0.0:
+		side = -side
+	_recoil_dir = (away * 0.6 + side).normalized()
+	velocity += away * 4.0
+
+
 func _pick_wander() -> void:
 	var a := randf() * TAU
 	var roam: Array = CONFIG.get(kind, {}).get("roam", [2.0, 6.0])
@@ -124,6 +168,36 @@ func _physics_process(delta: float) -> void:
 	hover_step(delta)
 	var player := _player()
 	var move := Vector3.ZERO
+	if recoil > 0.0:
+		recoil -= delta
+	var recoiling := recoil > 0.0
+	if recoiling and recoil > _recoil_len - RECOIL_MOVE:
+		move = _recoil_dir * speed * 1.2
+	elif recoiling:
+		move = Vector3.ZERO
+	else:
+		move = _move_step(delta, player)
+	steer(move, 14.0, delta)
+	move_and_slide()
+	_after_move(delta, player, move)
+	_count_seen(delta, player)
+
+
+## 画面に 見えて いた 秒（つづけて。画面の 外・HUD の 札の 下・カメラの うしろで 0 に もどる）。ふれて ハートが へるのは
+## SEEN_MIN 秒 いじょう 見えて いた てきだけ（player.gd の touch_excused。子どもが 見る ひまの ない てきに へらされない）
+const SEEN_MIN := 0.8
+var seen_for := 0.0
+func _count_seen(delta: float, player: Node3D) -> void:
+	if not fair_touch() or player == null or not player.has_method("on_screen_clear"):
+		return
+	if player.on_screen_clear(fx_center()):
+		seen_for += delta
+	else:
+		seen_for = 0.0
+
+
+func _move_step(delta: float, player: Node3D) -> Vector3:
+	var move := Vector3.ZERO
 	match behavior:
 		"wander":
 			_wander_t -= delta
@@ -134,7 +208,9 @@ func _physics_process(delta: float) -> void:
 			else:
 				move = to.normalized() * speed
 		"chase":
-			if player and player.global_position.distance_to(global_position) < 14.0:
+			if _let_go and player and player.global_position.distance_to(global_position) > LET_GO_FAR:
+				_let_go = false
+			if player and not _let_go and player.global_position.distance_to(global_position) < 14.0:
 				var to := player.global_position - global_position
 				to.y = 0.0
 				if to.length() > 1.2:
@@ -168,8 +244,10 @@ func _physics_process(delta: float) -> void:
 			if to_home.length() > 9.0:
 				_jitter_dir = to_home.normalized()
 			move = _jitter_dir * speed
-	steer(move, 14.0, delta)
-	move_and_slide()
+	return move
+
+
+func _after_move(delta: float, player: Node3D, move: Vector3) -> void:
 	# 見た目
 	_bob += delta * 3.0
 	model.position.y = sin(_bob) * 0.12

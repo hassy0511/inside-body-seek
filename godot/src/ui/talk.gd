@@ -8,6 +8,9 @@ extends "res://src/ui/flow_screen.gd"
 ##   "start_page"  何ページ目から 出すか（よそうから もどった とき ＝ さいごの ページ）
 ##   "mood"        患者の 顔（"sick"／"happy"）。ピコは 見出しが ある とき（はっけん）だけ "happy"
 ## 背景は consult_bg.png が あれば それ、無ければ コードで 描く しんりょうじょ。
+## ページの "pic"（"<場所 id>_<カードの キー>"。ピコの ページだけ）：絵の わくに その ものしりカードの 挿絵
+## （assets/ui/cards/card_<pic>.png）と カードの 名前、ピコは 右下に 小さく（「ピコッと はっけん！」で げんいんを 見せる）。
+## 挿絵の ファイルが 無ければ ふだんの ページ（ピコの 大きい 絵）。
 
 signal finished
 signal cancelled
@@ -19,6 +22,10 @@ const TEXT_LINES := 6
 const BUBBLE_SIZE := Vector2(770, 320)
 const PORTRAIT_POS := Vector2(30, 110)
 const PORTRAIT_SIZE := Vector2(300, 400)
+## "pic" の ページ：挿絵（カードの 絵は 512×600）・名前の ふだ・小さい ピコ（わくの 中の 位置。ピコは わくの 右下に はみ出す）
+const PIC_RECT := Rect2(20, 62, 260, 305)
+const PIC_NAME_Y := 12.0
+const PIC_PICO := Rect2(214, 318, 118, 118)
 
 var lines: Array = []
 var opts: Dictionary = {}
@@ -153,13 +160,18 @@ func _show() -> void:
 	var mood: String = opts.get("mood", "sick")
 	if id == "pico":
 		mood = "happy" if opts.get("banner", "") != "" else "normal"
-	# 絵は 話す 人（と 顔）が 変わった ときだけ 作りなおす
-	var key := "%s:%s" % [id, mood]
+	# 絵は 話す 人（と 顔・挿絵）が 変わった ときだけ 作りなおす
+	var pic := pic_name(lines[page])
+	var key := "%s:%s:%s" % [id, mood, pic]
 	if key != _portrait_key:
 		_portrait_key = key
 		if _portrait != null:
+			# 先に はずす（のこると つぎの 挿絵の わくが 同じ 名前に なれず「@Control@…」に なる。挿絵が 2 まい つづく ページ）
+			_box.remove_child(_portrait)
 			_portrait.queue_free()
-		_portrait = T.portrait(id, mood, PORTRAIT_SIZE, _color, true)
+		_portrait = _pic_portrait(pic, mood) if pic != "" else null
+		if _portrait == null:
+			_portrait = T.portrait(id, mood, PORTRAIT_SIZE, _color, true)
 		_portrait.position = PORTRAIT_POS
 		_box.add_child(_portrait)
 		_box.move_child(_portrait, _backdrop.get_index() + 1)
@@ -181,6 +193,52 @@ func _show() -> void:
 	_back.visible = page > 0 or opts.get("can_cancel", false)
 	set_focus(_next)
 	lock()
+
+
+## ページの 挿絵の 名前（"pic"。ピコの ページだけ。挿絵の ファイルが 無ければ ""）
+static func pic_name(line: Dictionary) -> String:
+	var pic = line.get("pic", "")
+	if not (pic is String) or pic == "" or line.get("who", "") != "pico":
+		return ""
+	return pic if T.art("cards/card_%s" % pic) != null else ""
+
+
+## "pic" の ページの 絵の わく：挿絵（まん中）・カードの 名前の ふだ（上）・小さい ピコ（右下）。挿絵が 無ければ null
+func _pic_portrait(pic: String, mood: String) -> Control:
+	var art := T.art_rect("cards/card_%s" % pic, PIC_RECT.size)
+	if art == null:
+		return null
+	var c := Control.new()
+	c.name = "PicPortrait"
+	c.size = PORTRAIT_SIZE
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.name = "CardPic"
+	art.position = PIC_RECT.position
+	art.size = PIC_RECT.size
+	c.add_child(art)
+	var place := pic.get_slice("_", 0)
+	var card: Dictionary = StageDB.get_stage(place).get("cards", {}).get(pic.substr(place.length() + 1), {})
+	if card.has("title"):
+		var chip := PanelContainer.new()
+		chip.name = "PicName"
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_theme_stylebox_override("panel", _chip_style(Color.WHITE, _color))
+		# 長い 名前（「い（胃）の かべの さいぼう」13 字）は 字を 小さく して わくに 入れる（全角 1 字 ≒ 字の 大きさ）
+		var title: String = card["title"]
+		var fs := clampi(int((PORTRAIT_SIZE.x - 48.0) / maxf(1.0, title.length())), 18, 26)
+		chip.add_child(T.label(title, fs, _color.darkened(0.55), HORIZONTAL_ALIGNMENT_CENTER))
+		# ふだは わくの まん中に（字の 大きさは テーマが 付いて から 決まるので CenterContainer に まかせる）
+		var row := CenterContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.position = Vector2(0, PIC_NAME_Y)
+		row.size = Vector2(PORTRAIT_SIZE.x, 0)
+		row.add_child(chip)
+		c.add_child(row)
+	var pico := T.portrait("pico", mood, PIC_PICO.size, _color, false)
+	pico.name = "PicPico"
+	pico.position = PIC_PICO.position
+	c.add_child(pico)
+	return c
 
 
 ## 名前・ページの まるの 小さい ふだ

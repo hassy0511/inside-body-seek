@@ -134,6 +134,8 @@ func _ready() -> void:
 			_shadow = HoverBody.make_shadow(fr)
 			_shadow.visible = false
 			add_child(_shadow)
+	if move_kind == "wander":
+		near_mats = near_fade(model, NEAR_FADE_MIN, NEAR_FADE_MAX)
 	find_happy_mouth()
 	area = TouchRelay.new()
 	area.collision_layer = 16   # trigger(5)
@@ -149,6 +151,53 @@ func _ready() -> void:
 	home = global_position
 	_bob = randf() * TAU
 	_pick_wander()
+
+
+## カメラの すぐ 近くを とおる うろうろ なかまは、近い ところを あみめで ぬく（材質の 距離フェード。画素ごとに カメラからの
+## きょりで ぬく：NEAR_FADE_MIN m より 近い 画素は 見えず、NEAR_FADE_MAX m で ぜんぶ 見える）。前は しょうちょうの
+## ぜんだまきんが カメラの よこを とおって、顔と 目が 画面の 左 3 ぶんの 1 を うめた。船の まわり（カメラから 4 m より 先）は
+## かわらない。visibility_range の フェードは この 描画方式では きかない（CLAUDE.md）
+const NEAR_FADE_MIN := 1.0
+const NEAR_FADE_MAX := 2.8
+var near_mats: Array[BaseMaterial3D] = []
+
+
+## m の 下の メッシュの 材質（BaseMaterial3D だけ）を この なかま 用に 写して、距離フェード（画素の あみめ）を つける。
+## 写した 材質を 返す（あとで きょりを かえる：deliver_zone.gd）。GLB の 材質は ほかの なかまと 共有なので 写す
+static func near_fade(m: Node, near_min: float, near_max: float) -> Array[BaseMaterial3D]:
+	var out: Array[BaseMaterial3D] = []
+	var stack: Array[Node] = [m]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		stack.append_array(n.get_children())
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		if mi.material_override != null:
+			var bo := mi.material_override as BaseMaterial3D
+			if bo != null:
+				var d := bo.duplicate() as BaseMaterial3D
+				mi.material_override = d
+				out.append(d)
+			continue
+		for i in mi.mesh.get_surface_count():
+			var src := mi.get_active_material(i) as BaseMaterial3D
+			if src == null:
+				continue
+			var dm := src.duplicate() as BaseMaterial3D
+			mi.set_surface_override_material(i, dm)
+			out.append(dm)
+	for mat in out:
+		mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+		mat.distance_fade_min_distance = near_min
+		mat.distance_fade_max_distance = near_max
+	return out
+
+
+static func set_near_fade(mats: Array[BaseMaterial3D], near_min: float, near_max: float) -> void:
+	for mat in mats:
+		mat.distance_fade_min_distance = near_min
+		mat.distance_fade_max_distance = near_max
 
 
 ## 顔の ノード（GLB に あっても なくても よい）を さがして、いまの ようすの 顔に する（テストは 代わりの ノードを 足して よびなおす）

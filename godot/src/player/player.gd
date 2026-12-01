@@ -56,6 +56,17 @@ const ARROW_NEAR_ANGLE := 0.45   # まえ ±26° に ある 行き先には 矢�
 const ARROW_REF_DEPTH := 4.8     # ふつうの カメラ（うしろ 5.2 m）から 矢印までの ふかさ（約 4.9 m）より 少し 小さく：ひろい ところでは 大きさ そのまま
 const ARROW_HALF := 0.06         # 矢じるしの 大きさの 半分（画面の 高さの わり。ひろい ところで 約 80 px ÷ 2 ÷ 720）
 const ARROW_EDGE := 0.09         # 矢印の まんなかを 画面の はしから 高さの この わり 内がわに たもつ（矢じるしの 半分より 大きく）
+## 行き先が うしろの とき（ひろい 場所）：「ふりかえる」の 矢印に かわる 角（まえ 0 から。もどる ときは BEHIND_OFF）
+const BEHIND_ON := deg_to_rad(120.0)
+const BEHIND_OFF := deg_to_rad(100.0)
+const BEHIND_DX := 0.2           # 船の 画面の 位置から よこへ（画面の 高さの わり。約 145 px）
+const BEHIND_DY := 0.05          # 少し 上へ
+const BEHIND_SIZE := 1.15
+## いま「ふりかえる」の 矢印か（テストが 見る）と、その 画面の 位置
+var arrow_behind := false
+const BEHIND_SIDE_KEEP := deg_to_rad(25.0)
+var _behind_side := 0.0
+var turn_spot := Vector2.ZERO
 var hitbox: Area3D
 var _blink := 0.0
 var _propeller: Node3D
@@ -157,8 +168,55 @@ func _make_arrow() -> Node3D:
 	# 白い ふちの 上に 水色（光る 黄色は ゴールだけ）。光を 受けない 色で 描く（かげで 色が かわらない）
 	dart.add_child(_dart_mesh(1.0, Color(1.0, 1.0, 1.0), 0.0))
 	dart.add_child(_dart_mesh(0.74, Color(0.22, 0.62, 0.98), 0.012))
+	# 行き先が うしろの とき：「くるっと ふりかえる」の まがった 矢印（船の よこに 出す。_update_arrow）
+	var turn := Node3D.new()
+	turn.name = "Turn"
+	turn.visible = false
+	pivot.add_child(turn)
+	turn.add_child(_turn_mesh(0.07, Color(1.0, 1.0, 1.0), 0.0))
+	turn.add_child(_turn_mesh(0.0, Color(0.22, 0.62, 0.98), 0.012))
 	pivot.visible = false
 	return pivot
+
+
+## 「ふりかえる」の 矢印（ひだりまわり ↶。みぎまわりは x を はんてん）：上に まるく まがった 帯の ひだりの はしに 下むきの
+## 矢じるし。fat は ふちの ふとり（白い ふち用）。はば 約 0.8 m・たか 約 0.6 m
+func _turn_mesh(fat: float, color: Color, z: float) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r_in := 0.17 - fat
+	var r_out := 0.31 + fat
+	var c := Vector3(0.0, 0.0, z)
+	var seg := 14
+	for i in seg:
+		var a0 := PI * float(i) / seg
+		var a1 := PI * float(i + 1) / seg
+		var p0 := c + Vector3(cos(a0), sin(a0), 0.0) * r_in
+		var p1 := c + Vector3(cos(a0), sin(a0), 0.0) * r_out
+		var p2 := c + Vector3(cos(a1), sin(a1), 0.0) * r_out
+		var p3 := c + Vector3(cos(a1), sin(a1), 0.0) * r_in
+		for v in [p0, p1, p2, p0, p2, p3]:
+			st.add_vertex(v)
+	# みぎの はしの みじかい 足（まがりはじめ）
+	var drop := 0.12 + fat
+	for v in [Vector3(r_in, 0.0, z), Vector3(r_out, 0.0, z), Vector3(r_out, -drop, z), Vector3(r_in, 0.0, z), Vector3(r_out, -drop, z), Vector3(r_in, -drop, z)]:
+		st.add_vertex(v)
+	# ひだりの はしの 矢じるし（下むき）
+	var mid := -(0.17 + 0.31) * 0.5
+	var half := 0.2 + fat * 1.6
+	var tip := Vector3(mid, -0.26 - fat * 1.8, z)
+	for v in [Vector3(mid - half, 0.02 + fat * 0.5, z), Vector3(mid + half, 0.02 + fat * 0.5, z), tip]:
+		st.add_vertex(v)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position.y = 0.1
+	return mi
 
 
 ## 矢じるしの 形（上向き。たて 0.66 m・よこ 0.60 m に k を かけた 大きさ）。z は 画面の 手前へ ずらす 量
@@ -227,6 +285,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				input = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 				dir = _camera_relative(input)
+	dir = _flow_wall_slide(dir)
 	if not is_steering() or not control_enabled or _respawning or hit_stun > 0.0:
 		turn_rate = 0.0
 	if hit_stun > 0.0:
@@ -243,8 +302,10 @@ func _physics_process(delta: float) -> void:
 		var along := target_vel.dot(carry_dir)
 		if along < carry_speed or carry_exact:
 			target_vel += carry_dir * (carry_speed - along)
+	target_vel = _hold_for_delivery(target_vel)
 	steer(target_vel, ACCEL if hit_stun <= 0.0 else 5.0, delta)
 	velocity = _tube_start_guard(velocity, true)   # はねかえり（hurt・bump）も はじめから 外へ 出さない
+	velocity = _hold_for_delivery(velocity)
 	if _tube_heads():
 		_tube_heading(dir, delta)
 	elif dir.length() > 0.1 and not is_steering():
@@ -335,7 +396,9 @@ func _check_stuck(delta: float, dir: Vector3) -> void:
 	if _stuck_time > 5.0 and level:
 		_stuck_time = 0.0
 		_stuck_count += 1
-		if _stuck_count <= 2 and level.has_method("path_direction_at"):
+		if _stuck_count <= 2 and _in_flow_tube() and _rescue_ahead():
+			Game.say("はさまっちゃった！ まんなかへ もどるね。", 2.0)
+		elif _stuck_count <= 2 and level.has_method("path_direction_at"):
 			# まず 3 m 後ろへ（くだなら道にそって）
 			var back: Vector3 = -level.path_direction_at(global_position) if level.path.is_valid() else -heading
 			if _in_tube() and level.path.is_valid() and dir.dot(-back) < 0.0:
@@ -361,6 +424,129 @@ func _check_stuck(delta: float, dir: Vector3) -> void:
 			_face_restart()
 			Game.say("あれ？ ぬけられない。チェックポイントから やりなおそう。", 3.0)
 		_stuck_from = global_position
+
+
+## ながれの ある くだ（しょうちょう・ちの くだ。なみで はこぶ しょくどうは のぞく）か
+func _in_flow_tube() -> bool:
+	if not _tube_heads() or level.get("peristalsis") != null:
+		return false
+	return float(level.get("flow_speed")) > 0.0
+
+
+## ながれの ある くだで、よこの かべ（ゆかでも おくの ふたでも ない かべ）に おしつけて いる とき、かべへ むかう ぶんを
+## けして、その ぶんを かべに そって 道の まえへ むける（かべを すべって すすむ）。かべに おしつけて とまりかけた ときだけ（WALL_STUCK）。前は ← だけ・→ だけで かべに おしつけた
+## 船が かべの でこぼこに ひっかかって 14〜20 びょう とまり、もどしが 同じ 所へ もどし、24 びょうで チェックポイントへ
+## もどして くりかえした（ながれ 0.8 m/s では かべから はがれない）。↓ を おして いる ときは なにも しない（もどれる）。
+## 自動操縦にも かかる（テストと 子どもの 船が 同じ うごき）
+const WALL_FEED := 0.55        # かべへ むかう ぶんの この わりを、かべに そった まえへ（← だけで 約 5 m/s）
+const WALL_PEEL := 0.15        # かべから すこし はがす（でこぼこに ひっかからない）
+const WALL_STUCK := 2.5       # 道の まえへの はやさ（m/s）が これより おそいと「かべに おしつけて とまって いる」
+const WALL_KEEP := 0.6         # かべから はなれても この 秒は すべりを つづける（でこぼこで 1 コマ はなれる）
+const WALL_STALL := 0.5        # かべに おしつけて この 秒 おそい ままなら すべりだす（けっかんの ように かべぞいを はやく
+                               # すすむ 船や、まがり角で ちょっと おそく なった 船には なにも しない。点検 4）
+var _wall_gap := 0.0
+var _wall_slow := 0.0
+var _wall_on := false
+var _wall_keep := 0.0
+## いま かべを すべって いる（テストが 見る）
+var wall_sliding := false
+func _flow_wall_slide(dir: Vector3) -> Vector3:
+	wall_sliding = false
+	var dt := get_physics_process_delta_time()
+	_wall_gap += dt
+	_wall_keep = maxf(_wall_keep - dt, 0.0)
+	if _wall_gap > WALL_KEEP:
+		_wall_on = false
+		_wall_slow = 0.0
+	if dir.length() < 0.1 or not _in_flow_tube() or _respawning or not control_enabled:
+		return dir
+	var fwd: Vector3 = level.path_direction_at(global_position)
+	fwd.y = 0.0
+	if fwd.length() < 0.01 or dir.dot(fwd.normalized()) < -0.3 or _at_tube_end(fwd):
+		return dir
+	fwd = fwd.normalized()
+	var n := Vector3.ZERO
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		var body := c.get_collider() as CollisionObject3D
+		if body == null or (body.collision_layer & (1 | Friend.SOLID_LAYER)) == 0 or body.is_in_group("friend_solid"):
+			continue
+		var cn := c.get_normal()
+		if absf(cn.y) > 0.7:
+			continue
+		cn.y = 0.0
+		n += cn
+	if n.length() < 0.2:
+		return dir
+	n = n.normalized()
+	var into := dir.dot(-n)
+	if into < 0.05:
+		return dir
+	# かべに そった まえ（かべが 道を ななめに ふさいで いても、かべに そう 向きの うち まえの がわ）
+	var along := fwd - n * fwd.dot(n)
+	if along.length() < 0.2:
+		return dir   # 道を まっすぐ ふさぐ かべ（おくの ふた など）：すべらせない
+	along = along.normalized()
+	# かべに おしつけて いる。道の まえへの はやさが WALL_STUCK m/s より おそい まま WALL_STALL 秒 たったら、この かべで
+	# すべって よい（_wall_on。かべに ふれて いる あいだ。はなれて WALL_KEEP 秒で わすれる）。すべるのは おそい とき だけで、
+	# WALL_KEEP 秒 つづける（すべりだすと はやく なるので）。はやく すすんで いる 船は じゃましない：けっかんで ずっと
+	# すべらせると ← だけで 172 m（なにも しないと 202 m）に おそく なった
+	_wall_gap = 0.0
+	var slow := Vector3(velocity.x, 0.0, velocity.z).dot(fwd) < WALL_STUCK
+	if not _wall_on:
+		_wall_slow = _wall_slow + dt if slow else 0.0
+		_wall_on = _wall_slow >= WALL_STALL
+	if _wall_on and slow:
+		_wall_keep = WALL_KEEP
+	if _wall_keep <= 0.0:
+		return dir
+	wall_sliding = true
+	var out := dir + n * into + along * into * WALL_FEED + n * WALL_PEEL
+	return out.limit_length(1.0)
+
+
+## とどけて いる あいだの とどけ先（deliver_zone.gd が 入れる）。わたし おわるまで 船は とどけ先の 手前の 線
+## （DeliverZone.HOLD_FRONT）より 先へ すすまない：よこ・うしろへは うごける。前は ↑ の まま じゅうもうの 中へ
+## すすんで、とどける あいだ じゅう 船も とぶ えいようも じゅうもうに かくれて いた（点検 1）
+var deliver_hold: Node3D = null
+## いま とどけの ために とめて いる（テストが 見る）
+var delivery_held := false
+func _hold_for_delivery(v: Vector3) -> Vector3:
+	delivery_held = false
+	if deliver_hold == null:
+		return v
+	if not is_instance_valid(deliver_hold) or not deliver_hold.holds_ship() or _respawning:
+		deliver_hold = null
+		return v
+	var fwd: Vector3 = deliver_hold.hold_front()
+	var s := (global_position - deliver_hold.global_position).dot(fwd)
+	# 線の 手前では すこしずつ おそく（線の 0.25 m 手前で 1 m/s）、線を こえたら まえへは 0
+	var room := -DeliverZone.HOLD_FRONT - s
+	var cap := maxf(room * 4.0, 0.0)
+	var along := v.dot(fwd)
+	if along > cap:
+		v -= fwd * (along - cap)
+		delivery_held = true
+	return v
+
+
+## ながれの ある くだの もどし：道の まん中の 線の RESCUE_AHEAD m 先へ（ながれの むき。うしろへ もどすと、ながれと
+## おした 向きで また 同じ かべへ もどって いた）。下に ゆかが ない ときは false（いつもの もどし）
+const RESCUE_AHEAD := 3.0
+func _rescue_ahead() -> bool:
+	var pr: float = level.path.progress_at(global_position)
+	var to := minf(pr + RESCUE_AHEAD, level.path.total - 1.0)
+	var c: Vector3 = level.path.sample(maxf(to, pr)).get("position", global_position)
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(c + Vector3.UP * 3.0, c + Vector3.DOWN * 8.0, 1)
+	var g := space.intersect_ray(q)
+	if g.is_empty() or (g["normal"] as Vector3).y < 0.35:
+		return false
+	global_position = (g["position"] as Vector3) + Vector3.UP * (hover_height + 0.3)
+	var fwd: Vector3 = level.path_direction_at(global_position)
+	velocity = fwd * 3.0
+	_stuck_from = global_position
+	return true
 
 
 ## しょくどうの い（胃）の とびらが しまって いて、まって いる（はさまった ことに しない。つぎの なみで ひらく）
@@ -741,11 +927,76 @@ func _check_overlaps() -> void:
 			var src: Node3D = area.get_parent() if area.get_parent() is Node3D else area
 			if src.get("alive") == false:
 				continue
+			if src.has_method("fair_touch") and src.fair_touch():
+				# ふつうの てき（だいおうは のぞく）：見えない てき・はじめの 数秒・ひいて いる てきでは へらない（enemy.gd）
+				var why := touch_excused(src)
+				src.touched_ship(self, why == "")
+				if why != "":
+					spared += 1
+					spared_why = why
+					continue
 			hurt(src.global_position)
 			if src.get("bounces_ship") == true and hearts > 0 and not _respawning:
 				_bounce_from(src.global_position)
 		elif area.has_method("on_player_stay"):
 			area.on_player_stay(self, get_physics_process_delta_time())
+
+
+## てきに ふれても ハートが へらない わけ（"" ＝ へる）。子どもが 見て いない ものに ハートを とられない：
+##   "opening"：場面の はじめ（OPEN_SAFE 秒。はじめの ひとこと（intro）が 出て いる あいだは OPEN_SAFE_MAX 秒まで）。
+##              前は い（胃）で ピコの はじめの ことばが 出て いる 3.6 びょうに、ミッションの 札の 下の ピロリきんに へらされた
+##   "recoil"：さっき ふれて ひいて いる てき（enemy.gd の recoil。1 ぴきに つづけて へらされない）
+##   "unseen"：てきの まん中が 画面の 外・カメラの うしろ・HUD の 札（ピコの ふきだし・ミッション など）の 下、
+##              または 見えだして から Enemy.SEEN_MIN 秒 たって いない
+##   "deliver"：とどけの ために 船を じゅうもうの 手前に とめて いる あいだ（_hold_for_delivery。よけられない）
+const OPEN_SAFE := 4.0
+const OPEN_SAFE_MAX := 12.0
+var spared := 0            # へらさなかった 回数（テストが 見る）
+var spared_why := ""
+func touch_excused(src: Node3D) -> String:
+	if opening_safe():
+		return "opening"
+	if deliver_hold != null:
+		return "deliver"   # とどけの ために 船を とめて いる あいだ（よけられない）
+	if float(src.get("recoil")) > 0.0:
+		return "recoil"
+	if not on_screen_clear(src.call("fx_center") if src.has_method("fx_center") else src.global_position):
+		return "unseen"
+	if src.get("seen_for") != null and float(src.get("seen_for")) < Enemy.SEEN_MIN:
+		return "unseen"   # いま 画面に 出て きた ばかり（よこ・うしろから 来た）
+	return ""
+
+
+## 場面の はじめの まもり（てきに ふれても へらない）が まだ つづいて いるか
+func opening_safe() -> bool:
+	if level == null or level.get("elapsed") == null:
+		return false
+	var t: float = level.elapsed
+	if t < OPEN_SAFE:
+		return true
+	var intro := String(level.stage.get("intro", "")) if level.get("stage") is Dictionary else ""
+	return intro != "" and t < minf(OPEN_SAFE_MAX, level.read_time(intro, 6.0))
+
+
+## 世界の 点 p が 画面の 中に うつって いて、HUD の 札の 下に ない（カメラが 無い テストでは いつも true）
+func on_screen_clear(p: Vector3) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return true
+	if cam.is_position_behind(p):
+		return false
+	var vs := get_viewport().get_visible_rect().size
+	var sp := cam.unproject_position(p)
+	if not Rect2(Vector2.ZERO, vs).has_point(sp):
+		return false
+	if Game.hud != null and is_instance_valid(Game.hud) and Game.hud.has_method("hud_rects"):
+		var rects: Dictionary = Game.hud.hud_rects()
+		for k in rects:
+			if k == "title":
+				continue   # 上の 帯は うすく、てきは 帯の 下でも 見える（船の 近くには 来ない）
+			if (rects[k] as Rect2).has_point(sp):
+				return false
+	return true
 
 
 func hurt(from: Vector3) -> void:
@@ -985,6 +1236,15 @@ func _arrow_off_spot(cam: Camera3D, p: Vector2, vs: Vector2, m: float, a: Vector
 	return p
 
 
+## 大きい てき（arrow_box の ある だいおう）が 近くに いる：矢印は だいおうを よける ふだんの きまり（boss arrow の しらべ）の まま。
+## 「ふりかえる」の 矢印は 出さない（だいおう戦の 矢印の 置き場所は だいおうの はこから きめて ある）
+func _big_enemy_near() -> bool:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.has_method("arrow_box") and e.get("alive") and (e as Node3D).global_position.distance_to(global_position) <= ARROW_SPOT_FAR:
+			return true
+	return false
+
+
 ## カメラが うごいた あとに よばれる（follow_camera.gd）：矢印は いまの カメラに 合わせて 置く
 func camera_moved(delta: float) -> void:
 	_update_arrow(delta)
@@ -1038,7 +1298,39 @@ func _update_arrow(delta: float) -> void:
 	# 画面の はしで 切れない ように、はみ出す ときは 内がわへ よせる（前は かべの 前で 大きく なって 上の はしで 切れた）
 	var depth := -(cam.global_transform.affine_inverse() * at).z
 	var k := clampf(depth / ARROW_REF_DEPTH, 0.1, 1.0)
-	(arrow.get_node("Dart") as Node3D).scale = Vector3(k, k, k)
+	var dart := arrow.get_node("Dart") as Node3D
+	var turn := arrow.get_node("Turn") as Node3D
+	dart.scale = Vector3(k, k, k)
+	# 行き先を カメラから 見た 向き（x ＝ 右、-z ＝ おく）。0 ＝ まえ（画面の 上）、＋ ＝ 右
+	var rel := cb.inverse() * to
+	var want := atan2(rel.x, -rel.z)
+	# 行き先が うしろ（ひろい 場所）：下むきの 矢じるしを 道の 上（船の すぐ 上 ＝ まえに ある もの）に 出さず、
+	# 船の よこに「くるっと ふりかえる」の まがった 矢印を 出す（まわる がわの よこ）。前は 下むきの 矢じるしが 口の
+	# のどの ゴールの 輪の 上に のって「ここへ 入れ」に 見えた（見なおし A1）。くだでは うしろへは ↓ で もどる ので 前の まま。
+	# 出る 所が かわる とき（まえ ⇔ うしろ、まわる がわ）は しばらく かくす（1 コマで とばさない）
+	var was_behind := arrow_behind
+	var wide: bool = not (level.get("stage") is Dictionary and level.stage.get("kind", "") == "tube")
+	arrow_behind = wide and absf(want) > (BEHIND_OFF if arrow_behind else BEHIND_ON) and not _big_enemy_near()
+	if arrow_behind != was_behind:
+		_box_hide = BOX_SWITCH_HIDE
+		_behind_side = 0.0
+		arrow.visible = false
+		return
+	if arrow_behind:
+		# まがる がわ：まうしろ（±BEHIND_SIDE_KEEP）では 前の がわの まま（船が まわって まうしろを よこぎっても 左右に とばない）
+		var want_side := 1.0 if want > 0.0 else -1.0
+		if _behind_side == 0.0:
+			_behind_side = want_side
+		elif want_side != _behind_side and absf(want) < PI - BEHIND_SIDE_KEEP:
+			_behind_side = want_side
+			_box_hide = BOX_SWITCH_HIDE
+			arrow.visible = false
+			return
+	else:
+		_behind_side = 0.0
+	dart.visible = not arrow_behind
+	turn.visible = arrow_behind
+	turn.scale = Vector3(-_behind_side * k * BEHIND_SIZE, k * BEHIND_SIZE, k)   # もとの 形は ひだりまわり（↶）。みぎへ まわる ときは はんてん
 	if depth > cam.near:
 		var vs := get_viewport().get_visible_rect().size
 		var sp := cam.unproject_position(at)
@@ -1049,7 +1341,12 @@ func _update_arrow(delta: float) -> void:
 			var bar: Rect2 = Game.hud.hud_rects().get("title", Rect2())
 			if bar.size.y > 0.0:
 				top = maxf(m, bar.end.y + ARROW_HALF * vs.y + 8.0)
-		var inside := Vector2(clampf(sp.x, m, vs.x - m), clampf(sp.y, top, vs.y - m))
+		var base := sp
+		if arrow_behind:
+			# 船の よこ（まがる がわ）。てき・とどけ先・HUD を よける きまりは ふだんの 矢印と 同じ
+			var ship_sp := cam.unproject_position(global_position + Vector3.UP * 0.5)
+			base = ship_sp + Vector2(_behind_side * BEHIND_DX * vs.y, -BEHIND_DY * vs.y)
+		var inside := Vector2(clampf(base.x, m, vs.x - m), clampf(base.y, top, vs.y - m))
 		inside = _arrow_off_deliver(cam, inside, vs, m)
 		arrow_dodged = false
 		_arrow_tick += 1
@@ -1072,12 +1369,10 @@ func _update_arrow(delta: float) -> void:
 			return
 		if inside != sp:
 			at = cam.project_position(inside, depth)
-	arrow.global_transform = Transform3D(cb.scaled(sc), at)
-	# 行き先を カメラから 見た 向き（x ＝ 右、-z ＝ おく）。0 ＝ まえ（画面の 上）、＋ ＝ 右
-	var rel := cb.inverse() * to
-	var want := atan2(rel.x, -rel.z)
+		turn_spot = inside
 	arrow_angle = lerp_angle(arrow_angle, want, minf(1.0, 8.0 * delta))
-	(arrow.get_node("Dart") as Node3D).rotation.z = -arrow_angle
+	arrow.global_transform = Transform3D(cb.scaled(sc), at)
+	dart.rotation.z = -arrow_angle
 	# 行き先が すぐ まえに 見えて いる あいだは かくす（矢印が 相手に かぶさる）
-	if real_to.length() < ARROW_NEAR and absf(want) < ARROW_NEAR_ANGLE:
+	if not arrow_behind and real_to.length() < ARROW_NEAR and absf(want) < ARROW_NEAR_ANGLE:
 		arrow.visible = false

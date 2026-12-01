@@ -1,6 +1,9 @@
 class_name Goal
 extends Area3D
-## ゴールのわっか。ほかのミッションが終わるまでは灰色でロック。
+## ゴールのわっか。ほかのミッションが終わるまでは ロック：わっかは 見せず、うすい 光の 柱だけ（とおりぬける わっかに 見えない）。
+## 開いたら わっかが ぽんと 出て、光る 黄色に なる（光る 黄色は ゴールだけ）。
+## ロックの あいだに 船が ふれた ときの ことばと 音は Level（locked_goal_touched）が 決める（ひろい 場所は もどす ときの
+## ひとこと、くだは おくの しらせ。前は ここで「まだ やることが あるよ：…」を 出し、ほかの ことばと かさなった）
 
 signal reached
 
@@ -54,12 +57,22 @@ func set_locked(v: bool) -> void:
 	_apply_look()
 	if not v and level != null and level.get("started"):
 		Sfx.play("goal_open")
+		# わっかが ぽんと 出る（ひらいた ことが 見える）
+		_ring.scale = Vector3.ONE * 0.05
+		var tw := create_tween()
+		tw.tween_property(_ring, "scale", Vector3.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## わっかが 見えるか（しまって いる あいだは 見せない。テストが 見る）
+func ring_shown() -> bool:
+	return _ring != null and _ring.visible
 
 
 func _apply_look() -> void:
+	_ring.visible = not locked
 	if locked:
-		# まだ あかない：光らない うすい 白（光を 自分の 色の まま うける 場所（い（胃））で、くすんだ 灰色の かたまりに 見えない ように 明るめ）
-		_ring.material_override = ModelLib.flat_material(Color(0.82, 0.82, 0.88), Color.BLACK, 0.9)
+		# まだ あかない：わっかは 見せない（前は うすい 白の わっか。↑ だけの 子は「ここを くぐる」と 思って とびこみ、
+		# わっかが 画面を よこぎった）。光らない うすい 白の 柱だけ：あとで ゴールに なる ところが 遠くから わかる
 		_beam.material_override = ModelLib.flat_material(Color(0.85, 0.85, 0.9), Color.BLACK, 0.12)
 	else:
 		_ring.material_override = ModelLib.flat_material(Color(1.0, 0.9, 0.3), Color(1.0, 0.8, 0.2))
@@ -78,9 +91,10 @@ func on_player_touch(_player: Node) -> void:
 	if locked:
 		if _hint_cd <= 0.0:
 			_hint_cd = 4.0
-			Sfx.play("locked")
-			if level and level.has_method("remaining_text"):
-				Game.say("まだ やることが あるよ：" + level.remaining_text(), 4.0)
+			if level and level.has_method("locked_goal_touched"):
+				level.locked_goal_touched()
+			else:
+				Sfx.play("locked")
 		return
 	reached.emit()
 
