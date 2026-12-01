@@ -42,7 +42,9 @@ const ARROW_HIDE_R := 18.0
 const LID_CLEAR := 0.2
 ## うき上がりは ひらく LIFT_EARLY 秒 前から（船へ ふりむく TURN_EARLY より 前。ばねで 上がるので、ふたが ひらく 前に 上がりきる）。
 ## ふたの 下は いまの 向きと、船への 向き（ふりむいた あとの 向き）の 両方で 見つもる
-const LIFT_EARLY := 1.4
+const LIFT_EARLY := 1.8
+## うき上がり・下がりの はやさ（m/秒）。前は ゆかに 合わせて すぐ 変えて いて、おわんの ふちで 0.3 秒に 1.2 m（1 コマ 0.16 m）とんだ
+const LIFT_RATE := 2.5
 const LID_SAMPLES := 6
 const LID_LIFT_MAX := 4.5
 ## うく 高さの ゆれ（model.position.y の 大きさ）。ひらく ころ（うき上がって いる あいだ）は BOB_CALM まで ちいさく する
@@ -63,13 +65,24 @@ const RAM_WHEN_CLOSED := true
 ## よわって いく ようす：たいりょくが 4 ぶんの 3・半分・4 ぶんの 1 を 下まわる たびに、体が SHRINK_STEP ずつ ちいさく なり
 ## （ぷくっと ふくらんで から）、ピコが ひとこと 言う。前は 76 の たいりょくが へっても 見た目が かわらず、30〜65 秒 おなじ 絵だった（記録 16 章）
 const SHRINK_STEP := 0.08
+## ちいさく なる ときは SHRINK_TIME 秒で なめらかに（ふたが ひらいて いて ぷくっと しない ときも。前は 1 コマで 8 % とんだ）
+const SHRINK_TIME := 0.3
+const STAGE_LINE_WAIT := 12.0
+## よわる たびの ピコの ひとこと（4 ぶんの 3・半分・4 ぶんの 1 を 下まわった とき）
+const STAGE_LINES := ["だいおうが ちいさく なった！ その ちょうし！", "また ちいさく なった！ もう すこし！", "あと ちょっと！ がんばれ！"]
 ## たすけ：たたかいが HELP_AFTER 秒 すぎても おうえんした はっけっきゅうが 3 より 少ない ときは、まだの はっけっきゅうが 船へ
 ## やって くる（さわると おうえん。friend.gd の _help_step）。おうえん しない 子・ねらえない 子も いつか かならず たおせる。
 ## たたかいの 時間は 船が だいおうから FIGHT_R m より 近い あいだ だけ 数える
 const HELP_AFTER := 40.0
 const FIGHT_R := 22.0
+## たすけは さいごに おうえん してから HELP_QUIET 秒（たたかいの 時間で）すぎて から。ゆっくり でも じぶんで おうえんして いる 子から
+## さいごの はっけっきゅうを とらない（前は 40 秒で かならず 来て、3 つめへ 行く とちゅうの 子の ミッションを とった。記録 17 章）。
+## いちど 来たら、ぜんぶ おうえん される まで 来つづける
+const HELP_QUIET := 25.0
 
 var weak := false
+## 船は ぶつかって ハートが へった あと、↑ だけなら じぶんで はなれる 向きへ まがる（player.gd の _bounce_from）
+var bounces_ship := true
 var _cycle := 0.0
 var _spawn_t := 6.0
 var core: Node3D               # GLB の Core（無い ときは 自前の 球）
@@ -89,6 +102,11 @@ var _lid_low := PackedVector3Array()   # ひらいた ふたの いちばん 下
 var _help := false
 var _calm := 0.0               # 0 ＝ ふだんの ゆれ … 1 ＝ うき上がって いる あいだの 小さい ゆれ
 var _help_check := 0.0
+var since_cheer := 0.0         # さいごに おうえん してからの たたかいの 時間（テストが 見る）
+var _cheered_n := 0
+var _shown_k := 1.0            # いま 見せて いる 大きさ（_size_k() へ SHRINK_TIME 秒で 近づく）
+var _stage_line := ""          # まだ 言えて いない よわった ひとこと（ほかの 文が 出て いる あいだ まつ）
+var _stage_line_t := 0.0
 
 
 func _ready() -> void:
@@ -198,7 +216,7 @@ func _lid_lift_need() -> float:
 	if _lid_low.is_empty() or not floor_found:
 		return lift
 	var space := get_world_3d().direct_space_state
-	var s := _base_scale * _size_k()
+	var s := _base_scale * maxf(_shown_k, _size_k())
 	var yaws: Array[float] = [model.rotation.y]
 	var p := _player()
 	if p != null:
@@ -244,6 +262,7 @@ func _help_step(delta: float, player: Node3D) -> void:
 	to.y = 0.0
 	if to.length() < FIGHT_R:
 		fight_t += delta
+		since_cheer += delta
 	_help_check -= delta
 	if _help_check > 0.0:
 		return
@@ -255,9 +274,13 @@ func _help_step(delta: float, player: Node3D) -> void:
 			total += 1
 			if f.get("is_cheered"):
 				cheered += 1
-	var want := fight_t >= HELP_AFTER and cheered < total
+	if cheered > _cheered_n:
+		since_cheer = 0.0
+	_cheered_n = cheered
+	var want := cheered < total and (_help or (fight_t >= HELP_AFTER and since_cheer >= HELP_QUIET))
 	if want and not _help and level:
-		var line := "はっけっきゅうが たすけに きたよ！ さわって おうえん しよう！"
+		# たすけの はっけっきゅうは 船に とどくと じぶんで おうえん される（friend.gd の _help_step。さわらなくても よい）
+		var line := "はっけっきゅうが たすけに きたよ！ いっしょに たたかおう！"
 		if level.has_method("say_story"):
 			level.say_story(line)
 		else:
@@ -275,9 +298,27 @@ func _check_stage() -> void:
 	for c in touch.get_children():
 		if c is CollisionShape3D and c.shape is SphereShape3D:
 			(c.shape as SphereShape3D).radius = TOUCH_R * _size_k()
+	# 体の 当たりも 合わせる（前は 体の 球が そのままで、船が 2.2 m より 近づけず、ちいさく なった ハートの 球に とどかなかった：
+	# 3 だん目 から 体に ふれた まま 4 秒 ハートが へらなかった。記録 17 章）
+	for c in get_children():
+		if c is CollisionShape3D and c.shape is SphereShape3D:
+			(c.shape as SphereShape3D).radius = BODY_R * _size_k()
 	if level:
-		var line := "だいおうが ちいさく なった！ もう すこし！" if stage < 3 else "あと ちょっと！ がんばれ！"
-		Game.say_soft(line, 2.5)
+		# ほかの 文が 出て いる あいだは STAGE_LINE_WAIT 秒まで まって から 言う（前は say_soft で、3 ぶんの 2 が 消えた）
+		# 1 だん目で「もう すこし」と 言わない（まだ 4 ぶんの 3 のこって いる）
+		_stage_line = STAGE_LINES[clampi(stage - 1, 0, STAGE_LINES.size() - 1)]
+		_stage_line_t = STAGE_LINE_WAIT
+
+
+func _say_stage_line(delta: float) -> void:
+	if _stage_line == "":
+		return
+	_stage_line_t -= delta
+	if _stage_line_t <= 0.0:
+		_stage_line = ""
+	elif not Game.hud_busy():
+		Game.say(_stage_line, 2.5)
+		_stage_line = ""
 
 
 func holds_arrow() -> bool:
@@ -337,7 +378,7 @@ func _physics_process(delta: float) -> void:
 	var facing_up := weak or _cycle < TURN_EARLY
 	var lifting := lid != null and (weak or _cycle < LIFT_EARLY or _lid_t > 0.0)
 	_calm = move_toward(_calm, 1.0 if lifting else 0.0, delta * 3.0)
-	lift = _lid_lift_need() if lifting else 0.0
+	lift = move_toward(lift, _lid_lift_need() if lifting else 0.0, LIFT_RATE * delta)
 	hover_height = HOVER + lift
 	hover_step(delta)
 	var player := _player()
@@ -375,6 +416,7 @@ func _physics_process(delta: float) -> void:
 		_lid_step(delta)
 	_flash = maxf(_flash - delta, 0.0)
 	_hurt_t = maxf(_hurt_t - delta, 0.0)
+	_say_stage_line(delta)
 	# ミニオン
 	_spawn_t -= delta
 	minions = minions.filter(func(m): return is_instance_valid(m) and m.get("alive"))
@@ -402,7 +444,8 @@ func _lid_step(delta: float) -> void:
 	var pulse := (1.0 + CORE_PULSE * sin(_bob * 6.0)) if weak else 1.0
 	core.scale = Vector3.ONE * lerpf(0.85, 1.0, e) * pulse
 	Friend.show_face(model, false, true, _lid_t > 0.02 or _hurt_t > 0.0)
-	model.scale = _base_scale * _size_k() * (1.0 + (_flash * 0.3 if _flash > 0.0 and _lid_t <= 0.0 else 0.0))
+	_shown_k = move_toward(_shown_k, _size_k(), SHRINK_STEP * delta / SHRINK_TIME)
+	model.scale = _base_scale * _shown_k * (1.0 + (_flash * 0.3 if _flash > 0.0 and _lid_t <= 0.0 else 0.0))
 
 
 func _old_core_step() -> void:

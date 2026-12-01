@@ -656,12 +656,33 @@ func _shoot() -> void:
 			# のりものの ときは 船の むきを かえない（たまは 船の まえの ほうへ とぶ）。くだでも かえない（はなは 道の まえ：_tube_heading）
 			if not steering and not _tube_heads():
 				heading = dir
+	var muzzle := global_position + dir * 0.9 + Vector3.UP * 0.1
+	var fly := dir
+	if target != null:
+		fly = shot_dir(muzzle, dir, target)
 	var p := Projectile.new()
-	p.direction = dir
+	p.direction = fly
 	p.owner_level = level
 	get_parent().add_child(p)
-	p.global_position = global_position + dir * 0.9 + Vector3.UP * 0.1
+	p.global_position = muzzle
 	Sfx.play("shoot", randf_range(0.95, 1.1))
+
+
+## ねらった てきへの たまの 向き：よこは dir（平ら）の まま、たては おくすりの 当たる 球（hit_area。無ければ 体の まん中）へ
+## 上げ下げする（SHOT_PITCH_MAX 度 まで）。船の 向き（heading）は 平らの まま。前は いつも 平らに とんで、はいの おわんの ふちで
+## 坂の 上に いる だいおう（船より 3〜4 m 高い）の 下を とおり、ひらいた コアに 1 発も 当たらなかった（記録 W2_01_boss_virus 17 章）
+const SHOT_PITCH_MAX := 35.0
+static func shot_dir(muzzle: Vector3, dir: Vector3, target: Node3D) -> Vector3:
+	var aim: Vector3 = target.global_position
+	var ha = target.get("hit_area")
+	if ha is Node3D and is_instance_valid(ha):
+		aim = (ha as Node3D).global_position
+	var flat := Vector2(aim.x - muzzle.x, aim.z - muzzle.z).length()
+	if flat < 0.1:
+		return dir
+	var pitch := clampf(atan2(aim.y - muzzle.y, flat), -deg_to_rad(SHOT_PITCH_MAX), deg_to_rad(SHOT_PITCH_MAX))
+	var h := Vector3(dir.x, 0.0, dir.z).normalized()
+	return (h * cos(pitch) + Vector3.UP * sin(pitch)).normalized()
 
 
 ## front_only：船の まえ（AIM_CONE ど）の てきだけ ねらう（のりものの 操作の とき）
@@ -721,6 +742,8 @@ func _check_overlaps() -> void:
 			if src.get("alive") == false:
 				continue
 			hurt(src.global_position)
+			if src.get("bounces_ship") == true and hearts > 0 and not _respawning:
+				_bounce_from(src.global_position)
 		elif area.has_method("on_player_stay"):
 			area.on_player_stay(self, get_physics_process_delta_time())
 
@@ -742,6 +765,25 @@ func hurt(from: Vector3) -> void:
 	Sfx.play("hurt")
 	if hearts <= 0:
 		_respawn()
+
+
+## 大きくて 船を とおさない てき（だいおう。てきの `bounces_ship`）に ぶつかって ハートが へった あと、↑ だけ おして いる 子の
+## 船を てきから はなれる 向きへ まわす：かべの はねかえり（_wall_glide）に、てきを かべと して おぼえさせる（ひるみが とけて から
+## BOUNCE_KEEP 秒 まで。GLIDE_AWAY まで まがったら おわり。←→ を おしたら やめる）。前は ↑ を おした まま 1.5 秒ごとに ぶつかり、
+## はいの はじめ 6 秒で ハートが 3 つとも なくなった（だいおうは スタートの まっすぐ 先。記録 W2_01_boss_virus 17 章）
+const BOUNCE_KEEP := 1.6
+func _bounce_from(from: Vector3) -> void:
+	if not is_steering():
+		return
+	var n := global_position - from
+	n.y = 0.0
+	if n.length() < 0.01:
+		return
+	_glide_n = n.normalized()
+	_glide_on = true
+	_glide_side = 0.0
+	_glide_turned = 0.0
+	_glide_free = -BOUNCE_KEEP
 
 
 ## やわらかい ものに ぶつかった（しょくどうの たべものの かたまり）：はねかえって 少しの あいだ ゆっくり。ハートは へらない
@@ -848,6 +890,12 @@ func _arrow_off_deliver(cam: Camera3D, p: Vector2, vs: Vector2, m: float) -> Vec
 ## おぼえた 先が 画面から はみ出す・札に かかる ように なって ほかの 先へ うつる ときは、矢印を BOX_SWITCH_HIDE 秒 かくしてから
 ## 新しい 先に 出す（前は 1 コマで 169 px とんだ。おわんの ふちの だいおう。すべらせると だいおうの 上を よこぎる）
 const BOX_SWITCH_HIDE := 0.25
+## よけはじめ・よけおわり（だいおうの はこが ゆれて 矢印に かかる・はなれる）で 矢印が 1 コマに BOX_JUMP_SPEED × コマの 時間 px
+## より 大きく うごく ときも、BOX_SWITCH_HIDE 秒 かくす（前は 1 コマで 101 px とぶ ことが あった。記録 W2_01_boss_virus 17 章）
+const BOX_JUMP_SPEED := 1440.0
+var _box_prev := Vector2.INF
+var _box_prev_tick := -10
+var _box_prev_dodged := false
 var _box_side := {}
 var _box_tick := {}
 var _arrow_tick := 0
@@ -1006,6 +1054,13 @@ func _update_arrow(delta: float) -> void:
 		arrow_dodged = false
 		_arrow_tick += 1
 		inside = _arrow_off_boxes(cam, inside, vs, m)
+		if not is_nan(inside.x):
+			var fr := Engine.get_physics_frames()
+			if _box_prev_tick == fr - 1 and (arrow_dodged or _box_prev_dodged) and inside.distance_to(_box_prev) > BOX_JUMP_SPEED * maxf(delta, 1.0 / 120.0):
+				_box_hide = BOX_SWITCH_HIDE
+			_box_prev = inside
+			_box_prev_tick = fr
+			_box_prev_dodged = arrow_dodged
 		if is_nan(inside.x):
 			# よける 所が 画面に ない（てきが 画面いっぱい）：出さない
 			arrow.visible = false

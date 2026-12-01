@@ -1191,7 +1191,7 @@ func _physics_process(delta: float) -> void:
 	if _hints.size() > 0 and hint_dropped(_hints[0]):
 		_hints.remove_at(0)
 	# 出て いる「↑ で おいつこう」は、おいついた（おうえんした）・↑ を おした ら すぐ 消す（しめた あとも 1 びょう のこす）
-	if not _hint_shown.is_empty() and String(_hint_shown.get("unless", "")) == "cheered" and hint_dropped(_hint_shown):
+	if not _hint_shown.is_empty() and String(_hint_shown.get("unless", "")) in ["cheered", "cheered_any"] and hint_dropped(_hint_shown):
 		if Game.hud != null and is_instance_valid(Game.hud) and Game.hud.has_method("cut_say"):
 			Game.hud.cut_say(_hint_text(_hint_shown), 1.0)
 		_hint_shown = {}
@@ -1218,6 +1218,8 @@ func _physics_process(delta: float) -> void:
 ##              下の まんなか（かたまりが くる ところ）を ふさぐので、てびきが 言う）
 ##   "cheered"：だれか ひとりでも おうえんした 子・もう ↑ を おした 子には 出さない（けっかんで ↑ を おさないと
 ##              せっけっきゅうに おいつけない）。出て いる あいだに そう なったら すぐ 消す
+##   "cheered_any"：だれか ひとりでも おうえんした 子には 出さない（↑ は 見ない。ひろい 場所の「さわると たたかってくれるよ」。
+##              はいでは ↑ を おすのは あたりまえなので "cheered" だと だれにも 出ない）。出て いる あいだに おうえんしたら すぐ 消す
 func hint_dropped(h: Dictionary) -> bool:
 	match String(h.get("unless", "")):
 		"steered":
@@ -1228,9 +1230,16 @@ func hint_dropped(h: Dictionary) -> bool:
 		"cheered":
 			if _sped >= STEERED_ENOUGH:
 				return true
-			for m in missions:
-				if m.type == "cheer" and m.current > 0:
-					return true
+			return _cheered_any()
+		"cheered_any":
+			return _cheered_any()
+	return false
+
+
+func _cheered_any() -> bool:
+	for m in missions:
+		if m.type == "cheer" and m.current > 0:
+			return true
 	return false
 
 

@@ -215,6 +215,8 @@ func _ready() -> void:
 				await _check_boss_arrow()
 				await _check_boss_arrow_clear()
 				await _check_boss_fight()
+				await _check_boss_reach()
+				await _check_boss_bounce()
 			if _only_place == "" or _only_place == "brain":
 				await _check_overview_back()
 				await _check_neuron_stand()
@@ -6524,12 +6526,21 @@ func _check_boss_arrow_clear() -> void:
 	for weak in [true, false]:
 		for ang in [0.0, 60.0]:
 			poses.append([weak, ang, 8.0, 0.0, ARROW_EDGE_AT])
+	# だいおうが 画面の 左：いちばん 近い よけ先（右）が ミッションの 札の 下（HUD を 見ないと そこへ 出る）
+	for yo in ARROW_LEFT_YAWS:
+		poses.append([true, 0.0, 4.0, yo, null])
+	# 船が ゆっくり まわって、だいおうの はこが 矢印に かかる・はなれる（よけはじめ・よけおわりで 矢印を かくす。player.gd の
+	# BOX_SWITCH_HIDE。かくさないと 1 コマで とぶ）。5 つめは まわる はやさ（度/コマ）
+	poses.append([false, 0.0, 6.0, -ARROW_SWEEP_DEG, null, ARROW_SWEEP_DEG * 2.0 / 120.0])
+	poses.append([true, 0.0, 6.0, ARROW_SWEEP_DEG, null, -ARROW_SWEEP_DEG * 2.0 / 120.0])
 	var right_x := 0.0
+	var sweep_hidden := 0
 	for pose in poses:
 		var weak: bool = pose[0]
 		var ang: float = pose[1]
 		var d: float = pose[2]
 		var at: Vector3 = home if pose[4] == null else pose[4]
+		var turn: float = pose[5] if pose.size() > 5 else 0.0
 		if pose[4] != null:
 			at.y = _floor_y_at(lvl, at) + Boss.HOVER
 		boss.global_position = at
@@ -6541,12 +6552,20 @@ func _check_boss_arrow_clear() -> void:
 		var spot: Vector3 = at + dir * d
 		var py: float = p.global_position.y if pose[4] == null else _floor_y_at(lvl, spot) + 1.2
 		var last := Vector2.INF
-		for i in 50:
+		# まいかい 同じ ように：だいおうの ゆれの 位相・向き、矢印の おぼえた よけ先を そろえる（前は 走るたびに ゆれが ちがい、
+		# 17 回に 1 回 とびを 見つけた）
+		boss._bob = 0.0
+		boss.model.rotation.y = HoverBody.yaw_for(dir)
+		p._box_side.clear()
+		p._box_tick.clear()
+		p._box_hide = 0.0
+		var n_frames := 50 if turn == 0.0 else 140
+		for i in n_frames:
 			await get_tree().physics_frame
 			_kill_small_viruses(boss)
 			p.global_position = Vector3(spot.x, py if i < 2 else p.global_position.y, spot.z)
 			p.velocity = Vector3.ZERO
-			p.heading = (-dir).rotated(Vector3.UP, deg_to_rad(pose[3]))
+			p.heading = (-dir).rotated(Vector3.UP, deg_to_rad(pose[3] + turn * maxf(i - 20, 0)))
 			boss.global_position.x = at.x
 			boss.global_position.z = at.z
 			if i == 2:
@@ -6561,8 +6580,10 @@ func _check_boss_arrow_clear() -> void:
 			if not get_viewport().get_visible_rect().has_point(cam.unproject_position(boss.global_position)):
 				continue
 			frames += 1
-			if pose[3] != 0.0:
+			if pose[3] > 0.0 and turn == 0.0:
 				right_x = maxf(right_x, cam.unproject_position(boss.global_position).x)
+			if turn != 0.0 and p._box_hide > 0.0 and not p.arrow.is_visible_in_tree():
+				sweep_hidden += 1
 			if not p.arrow.is_visible_in_tree():
 				last = Vector2.INF
 				continue
@@ -6616,14 +6637,20 @@ func _check_boss_arrow_clear() -> void:
 		_fail("%s: 右に よせた ポーズで だいおうが 画面の x %.0f px（%.0f px より 右の はず。ARROW_RIGHT_YAW）" % [where, right_x, ARROW_RIGHT_MIN_X])
 	elif dodged < shown / 2:
 		_fail("%s: よけた コマが すくない（%d / %d。しらべが きいて いない）" % [where, dodged, shown])
+	elif sweep_hidden < ARROW_SWEEP_HIDE_MIN:
+		_fail("%s: 船が まわって だいおうが 矢印に かかる・はなれる とき、矢印を かくした コマ %d（%d いじょうの はず。player.gd の BOX_SWITCH_HIDE）" % [where, sweep_hidden, ARROW_SWEEP_HIDE_MIN])
 	else:
-		_info("%s: だいおうが 画面に いる %d コマ（%s m、正面と 60°、ひらいた・とじた ＋ 画面の 右 %.0f px・おわんの ふち）で 矢印 %d コマ（よけた %d）、だいおうに かさなる 0、HUD の 札の 下 0、となりの コマからの とび いちばん 大きくて %.0f px（%s）" % [where, frames, ARROW_CLEAR_D, right_x, shown, dodged, worst_jump, jump_at])
+		_info("%s: だいおうが 画面に いる %d コマ（%s m、正面と 60°、ひらいた・とじた ＋ 画面の 右 %.0f px・おわんの ふち）で 矢印 %d コマ（よけた %d）、だいおうに かさなる 0、HUD の 札の 下 0、となりの コマからの とび いちばん 大きくて %.0f px（%s）、まわる ときに かくした %d コマ" % [where, frames, ARROW_CLEAR_D, right_x, shown, dodged, worst_jump, jump_at, sweep_hidden])
 
 
 ## 画面の 右に だいおうを うつす 船の 向きの ずれ（度）と、そのとき だいおうの まん中が 来る はずの x（1280 px の 画面）
 const ARROW_RIGHT_YAW := 36.0
 const ARROW_RIGHT_MIN_X := 820.0
 const ARROW_EDGE_AT := Vector3(0, 0, 27.3)
+## だいおうを 画面の 左に うつす 船の 向きの ずれ（度。4 m）と、まわる ポーズの はば（±度）・かくす コマの 下限
+const ARROW_LEFT_YAWS := [-16.0, -24.0]
+const ARROW_SWEEP_DEG := 40.0
+const ARROW_SWEEP_HIDE_MIN := 14
 
 
 ## だいおう戦の 数（boss.gd の HP・SHOT_DMG・RAM_DMG。決めかたは 記録 W2_01_boss_virus 15 章の 表）：
@@ -6639,6 +6666,7 @@ const BOSS_RAM_MIN := 2
 const BOSS_HELP_MAX := 45.0    # たすけが 来る までの たたかいの 時間は これ まで（秒）
 const BOSS_HELP_MOVE := 4.0    # たすけの はっけっきゅうが 2 秒で 船へ 近づく きょり（m）
 const BOSS_CORE_HUE := Vector2(10.0, 35.0)
+const BOSS_SHRINK_FRAME_MAX := 0.01   # ちいさく なる とき 1 コマの 大きさの かわり（わり）
 func _check_boss_fight() -> void:
 	var where := "boss fight"
 	var shots := ceili(float(Boss.HP) / float(Boss.SHOT_DMG))
@@ -6722,38 +6750,85 @@ func _check_boss_fight() -> void:
 		by_wbc = hp2 - boss.hp
 		ram_seen = boss.took["ram"] - ram0
 		w0.process_mode = Node.PROCESS_MODE_DISABLED
-	# (7) たすけ：たたかいが BOSS_HELP_MAX 秒 すぎて おうえんが たりない とき、まだの はっけっきゅうは 船へ 来る（boss.gd の wants_help・friend.gd の _help_step）
+	# (7) たすけ：たたかいが HELP_AFTER 秒 すぎて おうえんが たりない とき、まだの はっけっきゅうは 船へ 来る（boss.gd の wants_help・friend.gd の _help_step）。
+	#     たたかいの 時間は 本物の _help_step で 数える（船は だいおうから 10 m。前は テストが fight_t を 入れて いて、数えなくても 通った）。
+	#     (a) おうえん しない 子：HELP_AFTER 秒で 来る。(b) ゆっくり おうえん して いる 子（30 秒で 2 つめ）：さいごの おうえんから
+	#     HELP_QUIET 秒 まで 来ない（3 つめを じぶんで さがせる）
+	var help_at := -1.0
+	var help_slow := -1.0
 	var help_moved := -1.0
-	if wbcs.size() >= 2:
-		var w1: Node3D = wbcs[1]
-		var ship := boss.global_position + Vector3(0, 0, 12.0)
+	if wbcs.size() >= 3:
+		var ship := boss.global_position + Vector3(0, 0, 10.0)
 		p.global_position = Vector3(ship.x, p.global_position.y, ship.z)
+		var step := 1.0 / 60.0
+		for run in 2:
+			boss.fight_t = 0.0
+			boss.since_cheer = 0.0
+			boss._help = false
+			boss._help_check = 0.0
+			var tt := 0.0
+			while tt < 70.0:
+				if run == 1 and tt <= 30.0 and tt + step > 30.0:
+					wbcs[2].cheer()
+				boss._help_step(step, p)
+				tt += step
+				if boss.wants_help():
+					if run == 0:
+						help_at = tt
+					else:
+						help_slow = tt
+					break
+		var w1: Node3D = wbcs[1]
 		w1.global_position = Vector3(ship.x + 14.0, w1.global_position.y, ship.z)
 		w1.process_mode = Node.PROCESS_MODE_INHERIT
-		boss.fight_t = BOSS_HELP_MAX
-		boss._help_check = 0.0
 		var d0 := Vector2(w1.global_position.x - p.global_position.x, w1.global_position.z - p.global_position.z).length()
 		for i in 120:
 			p.global_position = Vector3(ship.x, p.global_position.y, ship.z)
 			await get_tree().physics_frame
 		help_moved = d0 - Vector2(w1.global_position.x - p.global_position.x, w1.global_position.z - p.global_position.z).length()
 		w1.process_mode = Node.PROCESS_MODE_DISABLED
-	# (8) よわって いく ようす：たいりょくが 4 ぶんの 3 を 下まわると 体が SHRINK_STEP ちいさく なり、ハートの 球も 合わせる
+	# (8) よわって いく ようす：たいりょくが 4 ぶんの 3 を 下まわると 体が SHRINK_STEP ちいさく なり、ハートの 球も 合わせる。
+	#     ふたが ひらいて いても 1 コマで とばない（SHRINK_TIME 秒で）。ひとことは ほかの 文が 出て いても まって から 言う
+	boss.weak = true
+	boss._cycle = 99.0
+	for i in 30:
+		await get_tree().physics_frame
 	var sc0: float = boss.model.scale.x
 	boss._flash = 0.0
+	# はじめの ヒント（場面の はじめから 数えて 出る。たたかいの なかばには もう 出おわって いる）は ここでは 出さない
+	lvl._hints.clear()
+	Game.hud._msg_hold = 0.0
+	Game.say("テスト の ひとこと", 1.5)
+	var said: Array = []
+	var on_said := func(t: String): said.append(t)
+	Game.said.connect(on_said)
 	while boss.alive and float(boss.hp) >= float(boss.max_hp) * 0.75:
 		boss.take_ram(boss.global_position + Vector3(0, 0, 3))
-	boss._flash = 0.0
-	await get_tree().physics_frame
+	var step_max := 0.0
+	var prev_sc: float = sc0
+	for i in 300:
+		await get_tree().physics_frame
+		boss._flash = 0.0
+		step_max = maxf(step_max, absf(boss.model.scale.x - prev_sc) / sc0)
+		prev_sc = boss.model.scale.x
+	Game.said.disconnect(on_said)
 	var shrink := 1.0 - boss.model.scale.x / sc0
+	var stage_said := said.has(Boss.STAGE_LINES[0])
+	boss.weak = false
 	if live_shots < BOSS_SHOTS_MIN or live_shots > BOSS_SHOTS_MAX:
 		_fail("%s: 本物の だいおうの たいりょく %d（おくすり だけで %d 発。%d〜%d 発の はず）" % [where, boss.max_hp, live_shots, BOSS_SHOTS_MIN, BOSS_SHOTS_MAX])
 	elif by_wbc != Boss.RAM_DMG or ram_seen <= 0:
 		_fail("%s: おうえんした はっけっきゅうが とじた だいおうに たいあたりして へった 数 %d（%d の はず）、take_ram の 数 %d" % [where, by_wbc, Boss.RAM_DMG, ram_seen])
-	elif Boss.HELP_AFTER > BOSS_HELP_MAX or help_moved < BOSS_HELP_MOVE:
-		_fail("%s: たすけ（%.0f 秒 すぎ）：まだの はっけっきゅうが 2 秒で 船へ %.1f m（%.0f m いじょう 来る はず。HELP_AFTER %.0f 秒、%.0f 秒 まで）" % [where, BOSS_HELP_MAX, help_moved, BOSS_HELP_MOVE, Boss.HELP_AFTER, BOSS_HELP_MAX])
+	elif Boss.HELP_AFTER > BOSS_HELP_MAX or help_at < 0.0 or help_at > Boss.HELP_AFTER + 1.0 or help_moved < BOSS_HELP_MOVE:
+		_fail("%s: たすけ：おうえん しない 子に %.1f 秒で 来た（たたかいの 時間で %.0f 秒の はず。%.0f 秒 まで。-1 は 来ない）、まだの はっけっきゅうが 2 秒で 船へ %.1f m（%.0f m いじょう 来る はず）" % [where, help_at, Boss.HELP_AFTER, BOSS_HELP_MAX, help_moved, BOSS_HELP_MOVE])
+	elif help_slow < 30.0 + Boss.HELP_QUIET - 1.0:
+		_fail("%s: たすけ：30 秒で 2 つめを おうえんした 子に %.1f 秒で 来た（さいごの おうえんから %.0f 秒 まで 来ない はず。3 つめを とる）" % [where, help_slow, Boss.HELP_QUIET])
 	elif absf(shrink - Boss.SHRINK_STEP) > 0.01 or Boss.SHRINK_STEP < 0.05:
 		_fail("%s: たいりょくが 4 ぶんの 3 を 下まわって 体が %.0f%% ちいさく なった（%.0f%% の はず。5%% いじょう）" % [where, shrink * 100.0, Boss.SHRINK_STEP * 100.0])
+	elif step_max > BOSS_SHRINK_FRAME_MAX:
+		_fail("%s: ふたが ひらいた まま ちいさく なる とき 1 コマで %.1f%%（%.1f%% まで。boss.gd の SHRINK_TIME）" % [where, step_max * 100.0, BOSS_SHRINK_FRAME_MAX * 100.0])
+	elif not stage_said:
+		_fail("%s: ほかの 文が 出て いる ときに ちいさく なって、「だいおうが ちいさく なった」が 出なかった（まって から 言う はず）。出た 文 %s" % [where, said])
 	elif after_shot != hp0:
 		_fail("%s: とじた だいおうに おくすりが きいた（%d → %d）" % [where, hp0, after_shot])
 	elif after_shot - after_ram != Boss.RAM_DMG:
@@ -6763,7 +6838,231 @@ func _check_boss_fight() -> void:
 	elif mat == null or not mat.disable_fog or hue < BOSS_CORE_HUE.x or hue > BOSS_CORE_HUE.y or mat.emission_energy_multiplier > 0.5:
 		_fail("%s: コアの 材質（色相 %.0f°、光 %.2f、きりを うけない %s）。色相 %.0f〜%.0f°、光 0.5 まで、きりを うけない はず" % [where, hue, mat.emission_energy_multiplier if mat else -1.0, mat.disable_fog if mat else "-", BOSS_CORE_HUE.x, BOSS_CORE_HUE.y])
 	else:
-		_info("%s: おくすり だけで %d 発（本物の だいおう %d）、たいあたり 1 回 ＝ おくすり %.0f 発（とじて いても きく。本物の はっけっきゅうで %d へる）、とじた ふたに おくすり 0、たま 1 つで %d、たすけの はっけっきゅう 2 秒で %.1f m 船へ、4 ぶんの 1 へって %.0f%% ちいさく、コア 色相 %.0f°・光 %.2f・きり なし" % [where, shots, live_shots, ram_worth, by_wbc, by_shot, help_moved, shrink * 100.0, hue, mat.emission_energy_multiplier])
+		_info("%s: おくすり だけで %d 発（本物の だいおう %d）、たいあたり 1 回 ＝ おくすり %.0f 発（とじて いても きく。本物の はっけっきゅうで %d へる）、とじた ふたに おくすり 0、たま 1 つで %d、たすけ %.1f 秒（30 秒で おうえんした 子は %.1f 秒）・はっけっきゅう 2 秒で %.1f m 船へ、4 ぶんの 1 へって %.0f%% ちいさく（1 コマ %.1f%% まで）・ひとこと まって 出た、コア 色相 %.0f°・光 %.2f・きり なし" % [where, shots, live_shots, ram_worth, by_wbc, by_shot, help_at, help_slow, help_moved, shrink * 100.0, step_max * 100.0, hue, mat.emission_energy_multiplier])
+
+
+## だいおうに とどくか（本物の 入力・本物の たま）：
+## (1) おわんの ふちの だいおう（坂の 上。うき上がった ひらいた ふた）を 坂の 下 BOSS_SHOT_D m から ねらう：_shoot() を 20 回、
+##     BOSS_SHOT_HITS 発 いじょう 当たる（player.gd の shot_dir。たまは ねらった 球へ 上げ下げ。前は 平らに とんで 0 / 20）
+## (2) 3 だん よわった（いちばん ちいさい）ひらいた だいおうへ ↑ で 3 秒 つっこむと ハートが へる（体の 当たりも ちいさく なる。
+##     前は 体の 球が 大きい まま、船が ちいさい ハートの 球に とどかず、ふれた まま 4 秒 へらなかった）
+## (3)「いまだ！ まんなかを ねらえ！」は だいおうが 画面に いる ときだけ（25 m 先・船の うしろ 12 m では 言わない。画面の まん中 8 m では 言う）
+const BOSS_SHOT_AT := Vector3(0, 0, 25.0)
+const BOSS_SHOT_D := 6.0
+const BOSS_SHOT_HITS := 18
+const BOSS_SHIP_HIT_R := 0.7    # 船の ハートの 球（player.gd の Hitbox）
+const AIM_LINE := "いまだ！ まんなかを ねらえ！"
+func _check_boss_reach() -> void:
+	var where := "boss reach"
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null:
+		_fail("%s: だいおうが いない" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	boss.speed = 0.0
+	boss._spawn_t = 9999.0
+	# (1)
+	var at := BOSS_SHOT_AT
+	var inward := -Vector3(at.x, 0.0, at.z).normalized()
+	var sp := at + inward * BOSS_SHOT_D
+	var py := _floor_y_at(lvl, sp) + 1.2
+	boss.global_position = Vector3(at.x, _floor_y_at(lvl, at) + Boss.HOVER, at.z)
+	boss.velocity = Vector3.ZERO
+	boss.weak = false
+	boss._cycle = Boss.LIFT_EARLY + 0.4
+	var fired := 0
+	var shot0: int = boss.took["shot"]
+	var dy := 0.0
+	var tt := 0.0
+	var next := 0.0
+	while tt < 9.0:
+		if boss.weak:
+			boss._cycle = 99.0
+		boss.hp = maxi(boss.hp, boss.max_hp / 2)
+		p.global_position = Vector3(sp.x, py if tt < 0.05 else p.global_position.y, sp.z)
+		p.velocity = Vector3.ZERO
+		p.heading = -inward
+		boss.global_position.x = at.x
+		boss.global_position.z = at.z
+		boss.velocity.x = 0.0
+		boss.velocity.z = 0.0
+		_kill_small_viruses(boss)
+		# ひらいて 1 秒 たって から 0.25 秒ごとに 1 発
+		if boss.weak and boss.lid_amount() >= 1.0 and fired < 20:
+			if next <= 0.0:
+				next = tt + 1.0
+			elif tt >= next:
+				p.shot_timer = 0.0
+				p._shoot()
+				fired += 1
+				next += 0.25
+				dy = maxf(dy, boss.global_position.y - p.global_position.y)
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		if fired >= 20 and tt > next + 1.0:
+			break
+	var hits: int = boss.took["shot"] - shot0
+	# (2)
+	boss.weak = false
+	boss._cycle = 99.0
+	boss.hp = int(ceil(boss.max_hp * 0.25)) - 1
+	boss._check_stage()
+	var home := Vector3(0, 0, 0)
+	var dir := Vector3(0, 0, 1)
+	var bsp := home + dir * 9.0
+	boss.global_position = Vector3(home.x, _floor_y_at(lvl, home) + Boss.HOVER, home.z)
+	boss._cycle = Boss.LIFT_EARLY + 0.4
+	tt = 0.0
+	while not (boss.weak and boss.lid_amount() >= 1.0) and tt < 5.0:
+		p.global_position = Vector3(bsp.x, _floor_y_at(lvl, bsp) + 1.2, bsp.z)
+		p.velocity = Vector3.ZERO
+		p.heading = -dir
+		boss.global_position.x = home.x
+		boss.global_position.z = home.z
+		_kill_small_viruses(boss)
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+	lvl.camera.snap_to_target()
+	p.invulnerable = 0.0
+	p.hearts = 3
+	p.control_enabled = true
+	Input.action_press("move_up")
+	var lost_at := -1.0
+	var lost_d := -1.0
+	var min_d := 99.0
+	tt = 0.0
+	while tt < 3.0 + 1.5:
+		boss._cycle = 99.0
+		boss.global_position.x = home.x
+		boss.global_position.z = home.z
+		boss.velocity.x = 0.0
+		boss.velocity.z = 0.0
+		_kill_small_viruses(boss)
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		if p.hearts < 3:
+			# ハートが へった コマには もう はねかえって いる：へる 前の いちばん 近い きょりで 見る
+			lost_at = tt
+			lost_d = min_d
+			break
+		min_d = minf(min_d, p.global_position.distance_to(boss.global_position))
+	Input.action_release("move_up")
+	p.control_enabled = false
+	p.invulnerable = 9999.0
+	var stage_k := boss._size_k()
+	# (3)
+	var said: Array = []
+	var on_said := func(t: String): said.append(t)
+	Game.said.connect(on_said)
+	var aim_cases := {}
+	for c in [["far", 25.0, 0.0], ["behind", 12.0, 180.0], ["front", 8.0, 0.0]]:
+		boss.weak = false
+		boss._cycle = 99.0
+		var cd: Vector3 = dir * float(c[1])
+		var cs: Vector3 = home + cd
+		for i in 20:
+			p.global_position = Vector3(cs.x, _floor_y_at(lvl, cs) + 1.2 if i == 0 else p.global_position.y, cs.z)
+			p.velocity = Vector3.ZERO
+			p.heading = (-dir).rotated(Vector3.UP, deg_to_rad(c[2]))
+			if i == 2:
+				lvl.camera.snap_to_target()
+			await get_tree().physics_frame
+		said.clear()
+		Game.hud._msg_hold = 0.0
+		boss._set_weak(true)
+		aim_cases[c[0]] = said.has(AIM_LINE)
+	Game.said.disconnect(on_said)
+	boss.weak = false
+	if hits < BOSS_SHOT_HITS:
+		_fail("%s: おわんの ふちの ひらいた だいおう（船より %.1f m 上）を 坂の 下 %.0f m から ねらって %d / %d 発 当たった（%d 発 いじょうの はず。player.gd の shot_dir）" % [where, dy, BOSS_SHOT_D, hits, fired, BOSS_SHOT_HITS])
+	elif lost_at < 0.0:
+		_fail("%s: いちばん ちいさい（%.0f%%）ひらいた だいおうへ ↑ で つっこんで 3 秒 ハートが へらない（まん中まで %.2f m。体の 当たりが ちいさく なって いない）" % [where, stage_k * 100.0, min_d])
+	elif lost_d > Boss.TOUCH_R * stage_k + BOSS_SHIP_HIT_R + 0.1:
+		_fail("%s: いちばん ちいさい だいおうで ハートが へった とき まん中から %.2f m（ハートの 球 %.2f ＋ 船 %.2f まで。ハートの 球が 体と いっしょに ちいさく なって いない）" % [where, lost_d, Boss.TOUCH_R * stage_k, BOSS_SHIP_HIT_R])
+	elif aim_cases.get("far", true) or aim_cases.get("behind", true):
+		_fail("%s: だいおうが 画面に いないのに「%s」と 言った（25 m 先 %s、船の うしろ %s）" % [where, AIM_LINE, aim_cases.get("far"), aim_cases.get("behind")])
+	elif not aim_cases.get("front", false):
+		_fail("%s: 画面の まん中 8 m の だいおうが ひらいても「%s」と 言わない（しらべが きいて いない）" % [where, AIM_LINE])
+	else:
+		_info("%s: おわんの ふち（船より %.1f m 上）へ %d / %d 発、ちいさい（%.0f%%）だいおうに つっこんで %.2f 秒で ハート（まん中まで %.2f m）、「ねらえ」は 画面の まん中だけ" % [where, dy, hits, fired, stage_k * 100.0, lost_at, lost_d])
+
+
+## だいおうに ぶつかった あと（本物の 入力）：↑ を おした まま だいおうに ぶつかった 船は、ハートが 1 つ へった あと じぶんで
+## だいおうから はなれる 向きへ まがって はなれる（player.gd の _bounce_from）。前は ↑ の まま 1.5 秒ごとに ぶつかり、
+## はいの はじめ 6 秒で ハートが 3 つとも なくなった（だいおうは スタートの まっすぐ 先）
+const BOSS_BOUNCE_SECS := 7.0
+const BOSS_BOUNCE_AWAY := 6.0   # おわりに だいおうから これ いじょう はなれて いる（m）
+func _check_boss_bounce() -> void:
+	var where := "boss bounce"
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null:
+		_fail("%s: だいおうが いない" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	boss.speed = 0.0
+	boss._spawn_t = 9999.0
+	boss.weak = false
+	var home := Vector3(0, 0, 0)
+	var dir := Vector3(0, 0, 1)
+	var sp := home + dir * 9.0
+	boss.global_position = Vector3(home.x, _floor_y_at(lvl, home) + Boss.HOVER, home.z)
+	p.global_position = Vector3(sp.x, _floor_y_at(lvl, sp) + 1.2, sp.z)
+	p.velocity = Vector3.ZERO
+	p.heading = -dir
+	for i in 10:
+		boss._cycle = 99.0
+		_kill_small_viruses(boss)
+		await get_tree().physics_frame
+	lvl.camera.snap_to_target()
+	p.invulnerable = 0.0
+	p.hearts = 3
+	p.control_enabled = true
+	Input.action_press("move_up")
+	var lost := 0
+	var prev := 3
+	var tt := 0.0
+	while tt < BOSS_BOUNCE_SECS:
+		boss._cycle = 99.0
+		boss.global_position.x = home.x
+		boss.global_position.z = home.z
+		boss.velocity.x = 0.0
+		boss.velocity.z = 0.0
+		_kill_small_viruses(boss)
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		if p.hearts < prev:
+			lost += prev - p.hearts
+		prev = p.hearts
+	Input.action_release("move_up")
+	var away := Vector2(p.global_position.x - home.x, p.global_position.z - home.z).length()
+	p.control_enabled = false
+	p.invulnerable = 9999.0
+	if lost != 1:
+		_fail("%s: ↑ を おした まま だいおうに ぶつかって %.0f 秒で ハートが %d つ へった（1 つの はず：ぶつかった あと じぶんで はなれる。player.gd の _bounce_from）" % [where, BOSS_BOUNCE_SECS, lost])
+	elif away < BOSS_BOUNCE_AWAY:
+		_fail("%s: ↑ を おした まま だいおうに ぶつかって %.0f 秒 あと、だいおうから %.1f m（%.0f m いじょう はなれる はず）" % [where, BOSS_BOUNCE_SECS, away, BOSS_BOUNCE_AWAY])
+	else:
+		_info("%s: ↑ を おした まま だいおうに ぶつかって ハート 1 つ、%.0f 秒 あとに だいおうから %.1f m" % [where, BOSS_BOUNCE_SECS, away])
 
 
 func _kill_small_viruses(boss: Node) -> void:
@@ -7379,7 +7678,7 @@ func _check_tube_rescue(lvl) -> void:
 
 # ---------------------------------------------------------------- くだの そうじゅうの てびき（steer_guide.gd の mode "tube"）
 ## ヒントの "unless" は level.gd の hint_dropped が 知って いる ものだけ（書きまちがいは だまって いつも 出る）
-const HINT_UNLESS := ["steered", "cheered"]
+const HINT_UNLESS := ["steered", "cheered", "cheered_any"]
 func _check_hint_unless() -> void:
 	var lists: Array = []
 	for sid in StageDB.stage_ids():
