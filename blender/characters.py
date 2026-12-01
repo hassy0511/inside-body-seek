@@ -18,6 +18,7 @@ try:
     from . import akudama as AKUDAMA
     from . import common as C
     from . import mushiba as MUSHIBA
+    from . import neuron as NEURON
     from . import pod as POD
     from . import pylori as PYLORI
     from . import rbc as RBC
@@ -32,6 +33,7 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import akudama as AKUDAMA
     from blender import common as C
     from blender import mushiba as MUSHIBA
+    from blender import neuron as NEURON
     from blender import pod as POD
     from blender import pylori as PYLORI
     from blender import rbc as RBC
@@ -276,26 +278,8 @@ def build_heart_item():
 
 
 def build_neuron():
-    lav = C.material("NeuronLav", (0.85, 0.78, 1.0), 0.6)
-    core = C.material("NeuronCore", (1.0, 0.95, 0.6), 0.3, emission=(1.0, 0.9, 0.4), emission_strength=1.5)
-    body = C.add_sphere("neuron_body", 0.55, (0, 0, 1.3), 20, 14, lav, scale=(1.0, 1.0, 0.85))
-    nucleus = C.add_sphere("neuron_core", 0.25, (0, 0, 1.35), 14, 10, core)
-    axon = C.add_cylinder("neuron_axon", 0.12, 1.3, (0, 0, 0.65), (0, 0, 0), 10, lav)
-    parts = [body, nucleus, axon]
-    for i in range(6):
-        a = i * math.pi / 3
-        d = Vector((math.cos(a) * 0.5, math.sin(a) * 0.5, 0.45)).normalized()
-        loc = Vector((0, 0, 1.3)) + d * 0.7
-        rot = d.to_track_quat("Z", "Y").to_euler()
-        parts.append(C.add_cone(f"neuron_dend{i}", 0.1, 0.02, 0.6, loc, rot, 6, lav))
-        parts.append(C.add_sphere(f"neuron_tip{i}", 0.07, Vector((0, 0, 1.3)) + d * 1.0, 8, 6, core))
-    base = C.add_sphere("neuron_base", 0.4, (0, 0, 0), 14, 8, lav, scale=(1.0, 1.0, 0.3))
-    parts.append(base)
-    parts += C.eyes("neuron", 0.48, 1.4, spacing=0.16, r=0.08, pupil=0.04)
-    parts.append(C.smile("neuron", 0.52, 1.25, 0.1, thickness=0.018))
-    o = C.join(parts, "neuron")
-    C.shade_smooth(o, 50)
-    return o
+    """しんけいさいぼう：blender/neuron.py（納品の 絵から 作りなおした）。"""
+    return NEURON.build_neuron()
 
 
 BUILDERS = {

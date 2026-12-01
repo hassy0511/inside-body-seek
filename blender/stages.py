@@ -363,11 +363,15 @@ def build_brain():
     for i in range(5):
         a = math.radians(90 + i * 72)
         neuron_pos.append(Vector((math.cos(a) * 15, math.sin(a) * 15, -13.2)))
+    # 線は しんけいの 枝の 先の 手前で とめる（しんけいは 顔を カメラへ 向けて かたむくので、まんなかまで 通すと 顔を よこぎる）
+    SYN_CLEAR = 2.3
     lines = []
     for i in range(5):
         a, b = neuron_pos[i], neuron_pos[(i + 1) % 5]
         mid = (a + b) * 0.5 + Vector((0, 0, 3.0))
-        lines.append(tube(f"line{i}", catmull_rom([a + Vector((0, 0, 1.8)), mid, b + Vector((0, 0, 1.8))], 8), 0.12, spark, 0.0, 1.0, caps=True, resolution=2, flip=False))
+        pts = [p for p in catmull_rom([a + Vector((0, 0, 1.8)), mid, b + Vector((0, 0, 1.8))], 24)
+               if min((p - a).xy.length, (p - b).xy.length) >= SYN_CLEAR]
+        lines.append(tube(f"line{i}", pts, 0.12, spark, 0.0, 1.0, caps=True, resolution=2, flip=False))
     objs.append(C.join(lines, "NC_Synapses"))
     sparks = []
     for i in range(40):

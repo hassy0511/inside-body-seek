@@ -44,6 +44,17 @@ var boost := 0.0
 const BOOST_FOV := 9.0
 ## 俯瞰モード（しんけいパズルで ぜんぶの しんけいを 見せるとき）
 var overview_center: Vector3 = Vector3.INF
+## 俯瞰の 向き（rad。INF ＝ いまの 向きの まま）。俯瞰に なる あいだに この 向きへ まわる
+var overview_yaw := INF
+## 俯瞰（のうの しんけいの 見本）：まんなかの 手前 overview_back m・右 overview_side m・上 overview_height m を、
+## overview_dist m はなれて overview_pitch（rad）で 見おろす。画角 overview_fov
+## （しんけいが ひかる あいだ ピコの ふきだしは 出ないので、画面の 下まで 使う。しんけいの 高さ 70 px いじょう）
+var overview_dist := 36.0
+var overview_pitch := -1.25
+var overview_fov := 80.0
+var overview_height := 6.0
+var overview_back := 1.0
+var overview_side := -5.0
 var _cur_distance := 5.2
 var _cur_pitch := -0.33
 var _cur_height := 0.8
@@ -108,12 +119,14 @@ func _desired_yaw() -> float:
 	return HoverBody.yaw_for(dir)
 
 
-func set_overview(center: Vector3) -> void:
+func set_overview(center: Vector3, yaw_to := INF) -> void:
 	overview_center = center
+	overview_yaw = yaw_to
 
 
 func clear_overview() -> void:
 	overview_center = Vector3.INF
+	overview_yaw = INF
 
 
 func _physics_process(delta: float) -> void:
@@ -127,10 +140,10 @@ func _physics_process(delta: float) -> void:
 
 func _step(delta: float) -> void:
 	var ov := overview_center != Vector3.INF
-	var want_h := 6.0 if ov else height
-	var want_d := 36.0 if ov else distance
-	var want_p := -1.25 if ov else pitch
-	var want_fov := 85.0 if ov else 68.0 + BOOST_FOV * boost
+	var want_h := overview_height if ov else height
+	var want_d := overview_dist if ov else distance
+	var want_p := overview_pitch if ov else pitch
+	var want_fov := overview_fov if ov else 68.0 + BOOST_FOV * boost
 	var pw := 1.0 - exp(-3.0 * delta)
 	_cur_height = lerpf(_cur_height, want_h, pw)
 	_cur_distance = lerpf(_cur_distance, want_d, pw)
@@ -138,7 +151,7 @@ func _step(delta: float) -> void:
 	_cam.fov = lerpf(_cam.fov, want_fov, pw)
 	var focus: Vector3 = target.global_position
 	if ov:
-		focus = overview_center - Vector3(-sin(yaw), 0, -cos(yaw)) * 9.0
+		focus = overview_center - Vector3(-sin(yaw), 0, -cos(yaw)) * overview_back + Vector3(cos(yaw), 0, -sin(yaw)) * overview_side
 	var want := focus + Vector3.UP * _cur_height
 	# はやく はこばれて いる ときは おくれを へらす（まがる くだで カメラが かべの 外に 出ない）
 	var w := 1.0 - exp(-(6.0 + 14.0 * boost) * delta)
@@ -156,6 +169,9 @@ func _step(delta: float) -> void:
 		yw *= clampf(h.dot(cam_fwd), 0.0, 1.0)
 	if ov:
 		yw = 0.0
+		if overview_yaw != INF:
+			ty = overview_yaw
+			yw = pw
 	yaw = lerp_angle(yaw, ty, yw)
 	rotation = Vector3(_cur_pitch, yaw, 0)
 	if not _keeps_distance():

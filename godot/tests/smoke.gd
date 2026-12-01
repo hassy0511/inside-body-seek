@@ -205,6 +205,13 @@ func _ready() -> void:
 				await _check_attack_facing()
 			if _only_place == "" or _only_place == "brain":
 				await _check_overview_back()
+				await _check_neuron_stand()
+				await _check_neuron_lit()
+				await _check_neuron_touch()
+				await _check_neuron_solid()
+				await _check_neuron_overview_hud()
+				if _only_place == "brain":
+					_check_glb_faces()
 			for id in BACK_PLACES:
 				if _only_place == "" or id == _only_place:
 					await _check_back_hold(id)
@@ -4355,6 +4362,11 @@ func _check_overview_back() -> void:
 	var p = lvl.player
 	var where := "overview back brain"
 	p.invulnerable = 9999.0
+	# さいしょの 見本（はじめの せつめいの あと）が おわる まで まつ（とちゅうで はじまると カメラが 上へ いく）
+	var g0 := 0
+	while (lvl._seq.is_empty() or lvl._seq_showing) and g0 < 2400:
+		await get_tree().physics_frame
+		g0 += 1
 	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
 	var seen := 0
 	if lvl.neurons.is_empty():
@@ -4410,6 +4422,439 @@ func _check_overview_back() -> void:
 		_fail("%s: しらべた かべが %d（この テストが 何も 見て いない）" % [where, seen])
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+## のうを ひらいて、さいしょの 見本が おわる まで まつ（しんけいの しらべの 前おき）
+func _brain_ready():
+	Game.start_stage("brain")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	lvl.player.invulnerable = 9999.0
+	var guard := 0
+	while (lvl._seq.is_empty() or lvl._seq_showing) and guard < 2400:   # さいしょの 見本は はじめの せつめいの あと（〜17 秒）
+		await get_tree().physics_frame
+		guard += 1
+	await _sim_wait(1.0, lvl.player)
+	return lvl
+
+
+## しんけいさいぼう（neuron.gd の face_camera）：顔の 面は ひらたいので、いつも 顔を カメラへ 向け、カメラが 高い ほど
+## うしろへ かたむく。ふだんの カメラでは ほぼ 立った まま（かたむき 20° まで）、俯瞰では 顔の 向きと カメラへの 向きの
+## ずれが 40° まで（かたむかないと 70° ちかい）。どちらでも 体が ゆかに めりこまず、のうの 線（NC_Synapses）に ふれない
+func _check_neuron_stand() -> void:
+	var lvl = await _brain_ready()
+	var where := "neuron stand"
+	if lvl.neurons.is_empty():
+		_fail("%s: しんけいが ない" % where)
+	else:
+		_neuron_pose(lvl, where + " play", false)
+		var center := Vector3.ZERO
+		for nn in lvl.neurons:
+			center += nn.global_position
+		center /= lvl.neurons.size()
+		lvl.camera.set_overview(center)
+		await _sim_wait(2.5, lvl.player)
+		_neuron_pose(lvl, where + " overview", true)
+		lvl.camera.clear_overview()
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+func _neuron_pose(lvl, where: String, overview: bool) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var syn := lvl.find_child("NC_Synapses", true, false) as MeshInstance3D
+	var syn_pts := PackedVector3Array()
+	if syn == null:
+		_fail("%s: のうの 線（NC_Synapses）が 見つからない" % where)
+	else:
+		for v in syn.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			syn_pts.append(syn.global_transform * v)
+	var worst_yaw := 0.0
+	var worst_face := 0.0
+	var max_lean := 0.0
+	var min_lean := 99.0
+	var worst_floor := 99.0
+	var worst_syn := 99.0
+	for nn in lvl.neurons:
+		var front: Vector3 = -nn.stand.global_transform.basis.z.normalized()
+		var head: Vector3 = nn.global_position + Vector3.UP * 1.47
+		var to := cam.global_position - head
+		var fh := Vector2(front.x, front.z)
+		var th := Vector2(to.x, to.z)
+		if th.length() > 1.0 and fh.length() > 0.05:
+			worst_yaw = maxf(worst_yaw, rad_to_deg(absf(fh.angle_to(th))))
+		worst_face = maxf(worst_face, rad_to_deg(front.angle_to(to)))
+		max_lean = maxf(max_lean, rad_to_deg(nn.lean()))
+		min_lean = minf(min_lean, rad_to_deg(nn.lean()))
+		var mi: MeshInstance3D = nn._body_mesh
+		if mi == null:
+			_fail("%s: しんけい %d の 体（NeuronBody）が 見つからない" % [where, nn.index])
+			continue
+		var verts: PackedVector3Array = mi.mesh.surface_get_arrays(nn._body_surface)[Mesh.ARRAY_VERTEX]
+		var near_syn := PackedVector3Array()
+		for q in syn_pts:
+			if Vector2(q.x - nn.global_position.x, q.z - nn.global_position.z).length() < 5.0:
+				near_syn.append(q)
+		for i in range(0, verts.size(), 7):
+			var g: Vector3 = mi.global_transform * verts[i]
+			var hit: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(g + Vector3.UP * 4.0, g + Vector3.DOWN * 6.0, 1))
+			if not hit.is_empty():
+				worst_floor = minf(worst_floor, g.y - (hit["position"] as Vector3).y)
+			for q in near_syn:
+				worst_syn = minf(worst_syn, g.distance_to(q))
+	_info("%s: 顔の 向き と カメラ（よこ）の ずれ いちばん %.0f°、顔の 面と カメラの ずれ いちばん %.0f°、かたむき %.0f〜%.0f°、ゆかから いちばん %.2f m、線まで いちばん %.2f m" % [
+		where, worst_yaw, worst_face, min_lean, max_lean, worst_floor, worst_syn])
+	if worst_yaw > 15.0:
+		_fail("%s: しんけいの 顔が カメラを 向いて いない（よこの ずれ %.0f°。15° まで）" % [where, worst_yaw])
+	if overview and worst_face > 40.0:
+		_fail("%s: 俯瞰で しんけいの 顔が 上を 向かない（顔の 面と カメラの ずれ %.0f°。40° まで）" % [where, worst_face])
+	if overview and min_lean < 10.0:
+		_fail("%s: 俯瞰で かたむかない しんけいが ある（%.0f°）" % [where, min_lean])
+	if not overview and max_lean > 20.0:
+		_fail("%s: ふだんの カメラで しんけいが たおれすぎ（%.0f°。20° まで）" % [where, max_lean])
+	if worst_floor < -0.03:
+		_fail("%s: しんけいの 体が ゆかに めりこむ（%.2f m）" % [where, worst_floor])
+	if worst_syn < 0.25:
+		_fail("%s: しんけいの 体が のうの 線に ふれる（%.2f m）" % [where, worst_syn])
+
+
+## しんけいの「ひかった」：体（NeuronBody）が その しんけいの 色に なって 光り、うれしい 顔に なる。おわると もとの 色と
+## ふだんの 顔に もどる。顔の 円（NeuronFace）は 光らない（光る 黄色は ゴールだけ）
+func _check_neuron_lit() -> void:
+	var lvl = await _brain_ready()
+	var where := "neuron lit"
+	var lav := Color("#C9B8E9")
+	var n_ok := 0
+	for nn in lvl.neurons:
+		var happy := nn.model.find_child("MouthHappy", true, false) as Node3D
+		var before := nn.model.find_child("FaceBefore", true, false) as Node3D
+		if happy == null or before == null or nn._body_mesh == null:
+			_fail("%s %d: うれしい 顔・ふだんの 顔・体の どれかが ない" % [where, nn.index])
+			continue
+		var face_mat := nn._body_mesh.mesh.surface_get_material(0) as StandardMaterial3D
+		if face_mat == null or face_mat.resource_name != "NeuronFace" or face_mat.emission_enabled:
+			_fail("%s %d: 顔の 円が 光る（光る 黄色は ゴールだけ）か 見つからない" % [where, nn.index])
+		nn.light_up(0.6)
+		await _sim_wait(0.15, lvl.player)
+		var m := nn._body_mesh.get_surface_override_material(nn._body_surface) as StandardMaterial3D
+		var lit_ok: bool = m != null and m.emission_enabled and m.emission_energy_multiplier > 0.3
+		if lit_ok:
+			var c: Color = m.albedo_color
+			var d_col := Vector3(c.r - nn.color().r, c.g - nn.color().g, c.b - nn.color().b).length()
+			var d_lav := Vector3(c.r - lav.r, c.g - lav.g, c.b - lav.b).length()
+			lit_ok = d_col < d_lav and m.emission.is_equal_approx(nn.color())
+		if not lit_ok:
+			_fail("%s %d: ひかって いる のに 体が その しんけいの 色に ならない" % [where, nn.index])
+		if not happy.visible or before.visible:
+			_fail("%s %d: ひかって いる のに うれしい 顔で ない（MouthHappy %s、FaceBefore %s）" % [where, nn.index, happy.visible, before.visible])
+		for other in lvl.neurons:
+			if other != nn and other.lit_look():
+				_fail("%s %d: ほかの しんけい %d まで ひかって 見える" % [where, nn.index, other.index])
+		await _sim_wait(1.3, lvl.player)
+		if nn.lit_look() or happy.visible or not before.visible:
+			_fail("%s %d: ひかり おわっても もとに もどらない" % [where, nn.index])
+		else:
+			n_ok += 1
+	_info("%s: ひかって 色と 顔が かわり、もどった しんけい %d / %d" % [where, n_ok, lvl.neurons.size()])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## しんけいの 見本（俯瞰）：船が どの 向きを 向いて いても、しんけいが 画面の 文字の わく（ハート・場所の 名前・
+## ミッション・そうじゅうの しかた・ピコの ふきだし）に かくれない（level.overview_yaw が 俯瞰の 向きを えらぶ）。
+## 体の 点の うち わくの 中に 入る わりあいが どの しんけいも 10 % まで、頭の まんなかは 画面の 中で わくの 外。
+## はかるのは しんけいが ひかる とき（見本の はじめから SEQ_LEAD 秒）。その とき ピコの ふきだしは 出て いない
+## （「よく みてね！」は ひかる 前に きえる）。しんけいの 画面の 高さは NEURON_SHOW_PX いじょう（顔と 枝が 見える 大きさ）
+const NEURON_SHOW_PX := 70.0
+
+
+func _check_neuron_overview_hud() -> void:
+	# さいしょの 見本（はじめの せつめいの ふきだしが きえて から はじまる。level._sequence_tick）
+	Game.start_stage("brain")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	lvl.player.invulnerable = 9999.0
+	var where1 := "neuron first show"
+	var guard := 0
+	while not lvl._seq_showing and guard < 3000:
+		await get_tree().physics_frame
+		guard += 1
+	if not lvl._seq_showing:
+		_fail("%s: さいしょの 見本が はじまらない" % where1)
+	else:
+		var said: String = Game.hud._msg_label.text.replace(char(0x2060), "") if Game.hud_busy() else ""   # T.nobreak の しるしを ぬく
+		_info("%s: はじまった のは %.1f 秒（はじめの せつめいの あと）。その とき ふきだし「%s」" % [where1, lvl.elapsed, said])
+		if said != "" and not said.begins_with("よく"):
+			_fail("%s: 見本が はじまった とき、ほかの ふきだし（%s）が まだ 出て いる" % [where1, said])
+		await _sim_wait(lvl.SEQ_LEAD + 0.1, lvl.player)
+		_neuron_hud_measure(lvl, where1, 0.0)
+	Game.unload_level()
+	await get_tree().process_frame
+	lvl = await _brain_ready()
+	var where := "neuron overview hud"
+	var p = lvl.player
+	var worst := 0.0
+	var worst_at := ""
+	var min_px := INF
+	var shots := 0
+	for k in 8:
+		guard = 0
+		while (lvl._seq_showing or lvl._seq.is_empty()) and guard < 1200:
+			await get_tree().physics_frame
+			guard += 1
+		var yaw := k * TAU / 8.0 + 0.2
+		p.heading = Vector3(-sin(yaw), 0.0, -cos(yaw))
+		lvl.camera.yaw = yaw
+		lvl.camera.snap_to_target()
+		await _sim_wait(0.3, p)
+		lvl._show_sequence()
+		await _sim_wait(lvl.SEQ_LEAD + 0.1, p)
+		shots += 1
+		var r: Dictionary = _neuron_hud_measure(lvl, where, yaw)
+		min_px = minf(min_px, r["min_px"])
+		if r["worst"] > worst:
+			worst = r["worst"]
+			worst_at = "%.0f° %s" % [rad_to_deg(yaw), r["worst_at"]]
+		var g2 := 0
+		while lvl._seq_showing and g2 < 1200:
+			await get_tree().physics_frame
+			g2 += 1
+	_info("%s: 船の 向き %d とおり、しんけいが わくに かくれる わりあい いちばん %.0f %%（%s）、しんけいの 高さ いちばん 小さくて %.0f px" % [where, shots, worst * 100.0, worst_at, min_px])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 見本の いまの 画面で：どの しんけいも 文字の わくに かくれない・ピコの ふきだしが 出て いない・NEURON_SHOW_PX より 大きい
+func _neuron_hud_measure(lvl, where: String, yaw: float) -> Dictionary:
+	var cam := get_viewport().get_camera_3d()
+	var rects: Dictionary = Game.hud.hud_rects()
+	var view := get_viewport().get_visible_rect()
+	var out := {"worst": 0.0, "worst_at": "", "min_px": INF}
+	if rects.has("pico"):
+		_fail("%s: 船が %.0f° を 向いた ときの 見本で、しんけいが ひかる ときに ピコの ふきだし（%s）が 出て いる" % [where, rad_to_deg(yaw), Game.hud._msg_label.text])
+	for nn in lvl.neurons:
+		var mi: MeshInstance3D = nn._body_mesh
+		if mi == null:
+			continue
+		var verts: PackedVector3Array = mi.mesh.surface_get_arrays(nn._body_surface)[Mesh.ARRAY_VERTEX]
+		var n_in := 0
+		var n_all := 0
+		var y0 := INF
+		var y1 := -INF
+		for i in range(0, verts.size(), 11):
+			var g: Vector3 = mi.global_transform * verts[i]
+			if cam.is_position_behind(g):
+				n_in += 1
+				n_all += 1
+				continue
+			var sp := cam.unproject_position(g)
+			y0 = minf(y0, sp.y)
+			y1 = maxf(y1, sp.y)
+			n_all += 1
+			if not view.has_point(sp):
+				n_in += 1
+				continue
+			for r in rects.values():
+				if (r as Rect2).has_point(sp):
+					n_in += 1
+					break
+		var px := (y1 - y0) * 720.0 / view.size.y
+		out["min_px"] = minf(out["min_px"], px)
+		if px < NEURON_SHOW_PX:
+			_fail("%s: 船が %.0f° を 向いた ときの 見本で、しんけい %d が 小さい（高さ %.0f px。%.0f px いじょう）" % [where, rad_to_deg(yaw), nn.index, px, NEURON_SHOW_PX])
+		var share := float(n_in) / maxf(n_all, 1.0)
+		var head: Vector3 = nn.stand.global_transform * Vector3(0, 1.47, 0)
+		var hs := cam.unproject_position(head)
+		var head_hidden: bool = cam.is_position_behind(head) or not view.has_point(hs)
+		var by := ""
+		for key in rects.keys():
+			if (rects[key] as Rect2).has_point(hs):
+				head_hidden = true
+				by += " " + String(key)
+		if share > out["worst"]:
+			out["worst"] = share
+			out["worst_at"] = "しんけい %d" % nn.index
+		if share > 0.10 or head_hidden:
+			_fail("%s: 船が %.0f° を 向いた ときの 見本で、しんけい %d が 文字の わくに かくれる（体の %.0f %%、頭 %s %s%s）" % [
+				where, rad_to_deg(yaw), nn.index, share * 100.0, "かくれる" if head_hidden else "見える", hs, by])
+	return out
+
+
+var _neuron_touches := 0
+var _neuron_touch_gap := 0.0
+
+
+func _on_test_neuron_touched(n) -> void:
+	_neuron_touches += 1
+	if Game.level != null and Game.level.player != null:
+		var d: Vector3 = Game.level.player.global_position - n.global_position
+		_neuron_touch_gap = Vector2(d.x, d.z).length()
+
+
+## しんけいに さわる：船が どの しんけいにも 4 方向（まんなかから 見て 外・右・内・左）から 自動操縦で 近づくと、
+## 毎回 1 回 さわった ことに なる（当たり 半径 1.6 m。モデルが 高く 細く なっても かわらない）。さわった ことに なるのは
+## 船が 足もとの 輪（内がわ 1.6 m）に とどいた ころ：その ときの 船と しんけいの よこの きょりが 1.6 m いじょう
+## （まんなかまで 入らないと さわれない ように なって いない）
+func _check_neuron_touch() -> void:
+	var lvl = await _brain_ready()
+	var where := "neuron touch"
+	var p = lvl.player
+	var center := Vector3.ZERO
+	for nn in lvl.neurons:
+		center += nn.global_position
+	center /= lvl.neurons.size()
+	var tries := 0
+	var hits := 0
+	var times: Array[String] = []
+	var gaps: Array[String] = []
+	var min_gap := 99.0
+	for nn in lvl.neurons:
+		if nn.touched.is_connected(lvl._on_neuron_touched):
+			nn.touched.disconnect(lvl._on_neuron_touched)
+		nn.touched.connect(_on_test_neuron_touched)
+	for nn in lvl.neurons:
+		var out_dir: Vector3 = nn.global_position - center
+		out_dir.y = 0.0
+		out_dir = out_dir.normalized()
+		for k in 4:
+			var d := out_dir.rotated(Vector3.UP, k * PI / 2.0)
+			var start: Vector3 = nn.global_position + d * 6.0
+			var fl: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(start + Vector3.UP * 4.0, start + Vector3.DOWN * 8.0, 1))
+			if fl.is_empty():
+				continue
+			await _glide_put(p, lvl, (fl["position"] as Vector3) + Vector3.UP * 1.1, -d)
+			await _sim_wait(0.5, p)
+			_neuron_touches = 0
+			tries += 1
+			var t := 0.0
+			while t < 5.0 and _neuron_touches == 0:
+				p.autopilot_target = nn.global_position
+				await get_tree().physics_frame
+				t += get_physics_process_delta_time()
+			p.autopilot_target = Vector3.INF
+			if _neuron_touches > 0:
+				hits += 1
+				times.append("%.1f" % t)
+				gaps.append("%.1f" % _neuron_touch_gap)
+				min_gap = minf(min_gap, _neuron_touch_gap)
+			else:
+				_fail("%s: しんけい %d に %.0f° から 近づいても さわれない" % [where, nn.index, k * 90.0])
+	_info("%s: 4 方向から %d / %d 回 さわれた（かかった 秒 %s。その ときの よこの きょり m %s）" % [where, hits, tries, ", ".join(times), ", ".join(gaps)])
+	if hits > 0 and min_gap < 1.6:
+		_fail("%s: しんけいの まんなか ちかく（%.1f m）まで 入らないと さわれない（足もとの 輪 1.6 m で さわれる はず）" % [where, min_gap])
+	if tries < 16:
+		_fail("%s: しらべた 向きが %d（16 いじょう ほしい）" % [where, tries])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## しんけいの 中の 当たり（neuron.gd の NeuronSolid）：↑ を 押しつづけて しんけいへ まっすぐ つっこんでも、船は 体の 中に
+## もぐらない（よこの きょり 1.4 m より 近づかない）。船は カメラから 見て しんけいより 手前に いる（体の うしろに かくれない）。
+## 当たりは 船だけ（層 128・グループ friend_solid）で、かべとの あいだは 船が 通れる（FRIEND_GAP）
+## かべを さがす 線の 長さ。のうは ゆかが おわんの 形に せり上がる ひろい へやで、船の 高さの 線は どれも
+## ゆか（かたむきの ゆるい 面）に 当たる：「inf」は はさまる かべが 無い ということ
+const WALL_LOOK := 60.0
+
+
+func _check_neuron_solid() -> void:
+	var lvl = await _brain_ready()
+	var where := "neuron solid"
+	var p = lvl.player
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var center := Vector3.ZERO
+	for nn in lvl.neurons:
+		center += nn.global_position
+	center /= lvl.neurons.size()
+	var tries := 0
+	var min_gap := 99.0
+	var worst_behind := 0
+	var worst_wall := INF
+	for nn in lvl.neurons:
+		var solid := nn.find_child("NeuronSolid", false, false) as StaticBody3D
+		if solid == null:
+			_fail("%s: しんけい %d に 中の 当たりが ない" % [where, nn.index])
+			continue
+		if solid.collision_layer != Friend.SOLID_LAYER or not solid.is_in_group("friend_solid"):
+			_fail("%s: しんけい %d の 当たりが 船だけの 層（%d）で ない（%d）" % [where, nn.index, Friend.SOLID_LAYER, solid.collision_layer])
+		var fy := _floor_under(space, nn.global_position)
+		if not is_nan(fy):
+			var from := Vector3(nn.global_position.x, fy + 1.1, nn.global_position.z)
+			for k in 36:
+				var d := Vector3(cos(TAU * k / 36.0), 0.0, sin(TAU * k / 36.0))
+				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + d * WALL_LOOK, 1))
+				if hit.is_empty() or (hit["normal"] as Vector3).y > 0.5:
+					continue
+				worst_wall = minf(worst_wall, from.distance_to(hit["position"]) - nn.SOLID_R)
+		var out_dir: Vector3 = nn.global_position - center
+		out_dir.y = 0.0
+		out_dir = out_dir.normalized()
+		for k in 4:
+			var d := out_dir.rotated(Vector3.UP, k * PI / 2.0)
+			var start: Vector3 = nn.global_position + d * 6.0
+			var fl: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(start + Vector3.UP * 4.0, start + Vector3.DOWN * 8.0, 1))
+			if fl.is_empty():
+				continue
+			await _glide_put(p, lvl, (fl["position"] as Vector3) + Vector3.UP * 1.1, -d)
+			lvl.camera.yaw = atan2(d.x, d.z)
+			lvl.camera.snap_to_target()
+			await _sim_wait(0.3, p)
+			tries += 1
+			var t := 0.0
+			var gap := 99.0
+			var behind := 0   # しんけいの 体の うしろに いた いちばん 長い つづき（コマ）
+			var run := 0
+			while t < 3.0:
+				Input.action_press("move_up")
+				await get_tree().physics_frame
+				t += get_physics_process_delta_time()
+				var v: Vector3 = p.global_position - nn.global_position
+				gap = minf(gap, Vector2(v.x, v.z).length())
+				var cam := get_viewport().get_camera_3d()
+				var to_ship: float = cam.global_position.distance_to(p.global_position)
+				var to_cell: float = cam.global_position.distance_to(nn.global_position + Vector3.UP * 1.1)
+				if to_ship > to_cell and _neuron_screen_box(nn, cam).has_point(cam.unproject_position(p.global_position)):
+					run += 1
+					behind = maxi(behind, run)
+				else:
+					run = 0
+			Input.action_release("move_up")
+			min_gap = minf(min_gap, gap)
+			if gap < 1.4:
+				_fail("%s: ↑ で しんけい %d に %.0f° から つっこむと 船が 体の 中に もぐる（よこの きょり %.2f m。1.4 m いじょう）" % [where, nn.index, k * 90.0, gap])
+			worst_behind = maxi(worst_behind, behind)
+			if behind > 15:
+				_fail("%s: ↑ で しんけい %d に %.0f° から つっこむと 船が カメラから 見て しんけいの うしろに かくれる（%d コマ つづけて。よこを とおる 0.25 秒まで）" % [where, nn.index, k * 90.0, behind])
+	_info("%s: ↑ で 4 方向から %d 回 つっこんで、船と しんけいの よこの きょり いちばん %.2f m、体の うしろに いた つづき いちばん %d コマ、当たりと かべの あいだ いちばん %.2f m" % [where, tries, min_gap, worst_behind, worst_wall])
+	if worst_wall < FRIEND_GAP:
+		_fail("%s: しんけいの 当たりと かべの あいだが %.2f m（%.1f m いじょうの はず。船が はさまる）" % [where, worst_wall, FRIEND_GAP])
+	if tries < 16:
+		_fail("%s: しらべた 向きが %d（16 いじょう ほしい）" % [where, tries])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## しんけいの 体（NeuronBody）が 画面に うつる 四角
+func _neuron_screen_box(nn, cam: Camera3D) -> Rect2:
+	var mi: MeshInstance3D = nn._body_mesh
+	if mi == null:
+		return Rect2()
+	var verts: PackedVector3Array = mi.mesh.surface_get_arrays(nn._body_surface)[Mesh.ARRAY_VERTEX]
+	var box := Rect2()
+	var first := true
+	for i in range(0, verts.size(), 23):
+		var g: Vector3 = mi.global_transform * verts[i]
+		if cam.is_position_behind(g):
+			continue
+		var sp := cam.unproject_position(g)
+		if first:
+			box = Rect2(sp, Vector2.ZERO)
+			first = false
+		else:
+			box = box.expand(sp)
+	return box
 
 
 ## よこの 16 本の 線で はかった、いちばん 近い かべまでの きょり（ゆかの ような 面は 見ない。船が かべと 見る 面と 同じ きまり）

@@ -1162,7 +1162,8 @@ func _physics_process(delta: float) -> void:
 		_steered += delta
 	if _hints.size() > 0 and _steered >= STEERED_ENOUGH and String(_hints[0].get("unless", "")) == "steered":
 		_hints.remove_at(0)
-	if _hints.size() > 0 and elapsed >= float(_hints[0]["at"]) and not Game.hud_busy():
+	_sequence_tick()
+	if _hints.size() > 0 and elapsed >= float(_hints[0]["at"]) and not Game.hud_busy() and not _seq_showing:
 		var h: Dictionary = _hints[0]
 		_hints.remove_at(0)
 		var on_touch: bool = Game.touch_controls != null and is_instance_valid(Game.touch_controls) and Game.touch_controls.visible
@@ -1175,15 +1176,6 @@ func _physics_process(delta: float) -> void:
 		_card_check = 0.3
 		_check_cards()
 	_show_queued_card()
-	# しんけいパズル
-	var sm := _mission("sequence")
-	if sm != null and not sm.done and _seq.is_empty() and not _seq_showing and not _seq_pending and not neurons.is_empty():
-		var c := Vector3.ZERO
-		for nn in neurons:
-			c += nn.global_position
-		c /= neurons.size()
-		if elapsed > 8.0 or player.global_position.distance_to(c) < 16.0:
-			_start_sequence_round()
 
 
 ## ものしりカードの 点に ちかづいた（9 m）：カードを みつける（Game.find_card：音と HUD の 小さい しらせ）。
@@ -1236,6 +1228,24 @@ func _flush_cards() -> void:
 
 
 # ---------------------------------------------------------------- しんけいパズル
+## さいしょの 見本は、ピコの ふきだし（はじめの せつめい）が きえて から 見せる（ふきだしの 下に 下の しんけいが
+## かくれ、せつめいを 読んで いる あいだに 見本が おわって しまう）。ふきだしが ずっと きえない ときも 20 秒で はじめる。
+## ヒントより 先に 見る（同じ コマで ヒントが ふきだしを とらない ように）
+const SEQ_FIRST_WAIT_MAX := 20.0
+
+
+func _sequence_tick() -> void:
+	var sm := _mission("sequence")
+	if sm != null and not sm.done and _seq.is_empty() and not _seq_showing and not _seq_pending and not neurons.is_empty():
+		var c := Vector3.ZERO
+		for nn in neurons:
+			c += nn.global_position
+		c /= neurons.size()
+		var near := elapsed > 8.0 or player.global_position.distance_to(c) < 16.0
+		if near and (not Game.hud_busy() or elapsed > SEQ_FIRST_WAIT_MAX):
+			_start_sequence_round()
+
+
 func _start_sequence_round() -> void:
 	if neurons.is_empty():
 		return
@@ -1252,6 +1262,10 @@ func _start_sequence_round() -> void:
 	_show_sequence()
 
 
+const SEQ_SAY_SEC := 1.4
+const SEQ_LEAD := 1.6
+
+
 func _show_sequence() -> void:
 	_seq_showing = true
 	for nn in neurons:
@@ -1263,10 +1277,11 @@ func _show_sequence() -> void:
 	for nn in neurons:
 		c += nn.global_position
 	c /= neurons.size()
-	camera.set_overview(c)
-	Game.say("よく みてね！", 2.0)
+	camera.set_overview(c, overview_yaw(c))
+	# ふきだしは しんけいが ひかる 前に きえる（SEQ_SAY_SEC ＜ SEQ_LEAD。ひかる あいだ 画面の 下を ふさがない）
+	Game.say("よく みてね！", SEQ_SAY_SEC)
 	var t := create_tween()
-	t.tween_interval(1.6)
+	t.tween_interval(SEQ_LEAD)
 	for idx in _seq:
 		var n := neurons[idx]
 		t.tween_callback(func(): n.light_up(0.6))
@@ -1282,6 +1297,24 @@ func _show_sequence() -> void:
 			player.control_enabled = true
 		Game.say("きみの ばん！ おなじ じゅんばんに さわろう。", 3.0)
 	)
+
+
+## 俯瞰の 向き：まんなかから どれかの しんけいを まっすぐ 見る 向きの うち、いまの カメラに いちばん 近い もの。
+## しんけいは まんなかを かこむ 正五角形なので、どの 向きでも ならびかたが はじめの 画面と 同じに なり、
+## 上の 文字の わく（ミッション・そうじゅうの しかた）や 下の ふきだしに しんけいが かくれない（まわるのは 36° まで）
+func overview_yaw(center: Vector3) -> float:
+	var best := INF
+	var best_d := INF
+	for nn in neurons:
+		var d := nn.global_position - center
+		if Vector2(d.x, d.z).length() < 0.5:
+			continue
+		var y := atan2(-d.x, -d.z)
+		var diff := absf(angle_difference(camera.yaw, y))
+		if diff < best_d:
+			best_d = diff
+			best = y
+	return best
 
 
 func _on_neuron_touched(n: Neuron) -> void:
