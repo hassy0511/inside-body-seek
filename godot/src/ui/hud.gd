@@ -267,6 +267,12 @@ func say(text: String, seconds := 4.0, hold := 0.0) -> bool:
 	return true
 
 
+## いま 出て いる ひとことが text なら、のこりを seconds 秒までに みじかく する（もう いらなく なった ヒント。Level が よぶ）
+func cut_say(text: String, seconds: float) -> void:
+	if is_busy() and _msg_label.text == T.nobreak(text):
+		_msg_timer = minf(_msg_timer, seconds)
+
+
 ## 場面の クリアの おいわい（Level.finish() が よぶ。とおりみちは よばない）：
 ## 「やったね！」の 札（ふつうは 船の 上の まんなか。入らなければ 右上）と、船の 左右へ とぶ ほし。
 ## ミッションの わくは ぜんぶ おわったので うすく 消す（札と 重ならない ように）。ポップアップでは ない：Level は 下で 動いた まま。

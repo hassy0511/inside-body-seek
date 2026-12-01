@@ -25,7 +25,8 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   hop:ep02:0        みちの ちず：場面 0 を おえた あと（つぎの 場面へ）。hop:ep02:-1 は「とおりみちを とばす」を
 ##                     えらんだ とき（入口 → さいしょの ふつうの 場面）。+t0／+t50／+t100 で ミクロごうの 動き。
 ##                     +as_kenta などで ほかの 患者の 地図に して 見る。+tier1〜3 で おえた 場面の けっか（スタンプ）を セーブに 入れて から
-##   guide:mouth       はじめての そうじゅうの てびき（場所だけ。+touch で タッチの 絵）
+##   guide:mouth       はじめての そうじゅうの てびき（場所だけ。+touch で タッチの 絵）。くだの 場所（guide:vessel・guide:esophagus・
+##                     guide:intestine）は くだの てびき。+slide で「よこへ うごく」を もう やった 子（「はやく すすむ」の 行だけ）
 ##   bodymaps          4 人の からだの地図を ならべる（絵が 無い 人は コードで 描く 仮の 地図）
 ##   after:ep03:0      場面 0 の あとの はなし
 ##   karte:ep03[:n]    カルテ画面の 段 0（n ＝ 1 紙／2 クイズ／3 ほし）
@@ -40,6 +41,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +cleared その 話を クリアずみに する（遊びなおし）
 ##   +wrong  クイズで はずれを えらぶ            +hurt   ハートが へった 場面が ある（とおりみちで ない 2 つめ。1 つしか ない 話は 1 つめ）
 ##   +touch  タッチそうさ（--touch と 同じ）
+##   +tubeguide  くだの てびきを まだ 見て いない（ふだんの 撮影は 見た ことに する）。+slide と いっしょなら「よこ」だけ おえた
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
 ##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
@@ -106,6 +108,7 @@ func _reset(touch: bool) -> void:
 	SaveData.set_setting("touch", "on" if touch else "off")
 	SaveData.data["opening_seen"] = true
 	SaveData.data["steer_guide_seen"] = true   # てびきは guide: の とき だけ 出す
+	SaveData.data["tube_skills"] = SaveData.TUBE_SKILLS.duplicate()   # くだの てびきも
 
 
 ## +hover／+hold：フォーカスの ある ボタンの 上に マウスを 置く（+hold は 押した まま。ボタンの 見た目を 見る）
@@ -176,6 +179,9 @@ func _hit_place(ep_id: String) -> String:
 ## stage の 画面を 出す。出せたら true
 func _setup(stage: String, flags: PackedStringArray) -> bool:
 	_clear_model()
+	if flags.has("tubeguide"):
+		# くだの てびきを まだ 見て いない 子（+slide で「よこ」は おえた 子）。ep02:1+tubeguide など
+		SaveData.data["tube_skills"] = ["slide"] if flags.has("slide") else []
 	# 「mode:epNN:番号」（consult:ep03、after:ep03:0）か「epNN:場面の 番号」（ep03:1）
 	var parts := stage.split(":")
 	var mode := parts[0]
@@ -253,6 +259,8 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 			Game.screen().freeze_at(progress / 100.0)
 	elif mode == "guide":
 		SaveData.data["steer_guide_seen"] = false
+		# くだの てびき：+slide で「よこへ うごく」は もう やった 子（しょくどうの あとの しょうちょう など）
+		SaveData.data["tube_skills"] = ["slide"] if flags.has("slide") else []
 		Game.start_stage(parts[1] if parts.size() > 1 else "mouth")
 		var w := 0
 		while (Game.level == null or not Game.level.started) and w < 600:

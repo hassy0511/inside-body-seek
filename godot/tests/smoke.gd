@@ -126,6 +126,7 @@ func _ready() -> void:
 		_ep_done = true
 		_phases_at_end = _phases.duplicate())
 	Game.stage_started.connect(func(_sid): _said.clear())
+	Game.stage_started.connect(_check_episode_guide)
 	Game.card_found.connect(func(_sid, key): _found_now.append(key))
 	Game.phase_changed.connect(_check_cards_phase)
 	Game.phase_changed.connect(_check_phase_music)
@@ -200,7 +201,12 @@ func _ready() -> void:
 				await _check_card_pictures()
 			if _only_place == "" or _only_place == "vessel":
 				await _check_vessel_cells()
+				_check_hint_unless()
+				await _check_tube_guide()
+				await _check_vessel_catch_hint()
+				await _check_tube_end()
 			if _only_place == "" or _only_place == "lungs":
+				await _check_intro_lines("lungs")
 				_check_glb_faces()
 				await _check_attack_facing()
 			if _only_place == "" or _only_place == "brain":
@@ -208,6 +214,7 @@ func _ready() -> void:
 				await _check_neuron_stand()
 				await _check_neuron_lit()
 				await _check_neuron_touch()
+				await _check_intro_lines("brain")
 				await _check_neuron_solid()
 				await _check_neuron_overview_hud()
 				if _only_place == "brain":
@@ -3782,7 +3789,7 @@ func _check_tube_heading(id: String) -> void:
 ## そうじゅうの てびき：出て いる・文の きまり・ピコの ふきだしにも ミクロごうにも かからない
 func _check_guide(guide, touch: bool, where: String) -> void:
 	if guide == null or not guide.is_visible_in_tree():
-		_fail("%s: はじめての ひろい 場所で そうじゅうの てびきが 出ない" % where)
+		_fail("%s: そうじゅうの てびきが 出ない" % where)
 		return
 	if guide.touch != touch:
 		_fail("%s: てびきの 絵が %s で ない" % [where, "タッチ" if touch else "キーボード"])
@@ -6567,3 +6574,402 @@ func _check_tube_rescue(lvl) -> void:
 	_info("%s: うしろに かべ、↓ 7 びょうで まえへ もどし %d 回、うしろへ %d 回" % [where, forward, backward])
 	if forward == 0 or backward > 0:
 		_fail("%s: うしろへ おして はさまった とき まえへ もどさない（まえ %d 回、うしろ %d 回）" % [where, forward, backward])
+
+
+
+# ---------------------------------------------------------------- くだの そうじゅうの てびき（steer_guide.gd の mode "tube"）
+## ヒントの "unless" は level.gd の hint_dropped が 知って いる ものだけ（書きまちがいは だまって いつも 出る）
+const HINT_UNLESS := ["steered", "cheered"]
+func _check_hint_unless() -> void:
+	var lists: Array = []
+	for sid in StageDB.stage_ids():
+		lists.append(["場所 " + sid, StageDB.get_stage(sid).get("hints", [])])
+	for e in EpisodeDB.EPISODES:
+		for i in e["scenes"].size():
+			lists.append(["%s scene %d" % [e["id"], i], e["scenes"][i].get("hints", [])])
+	for l in lists:
+		for h in l[1]:
+			if h.has("unless") and not HINT_UNLESS.has(String(h["unless"])):
+				_fail("%s: ヒントの unless「%s」を level.gd が 知らない（%s）" % [l[0], h["unless"], HINT_UNLESS])
+
+
+## くだの てびきが ほかの HUD の 部品（よみだし・ミッション・ピコ・ふだ・タッチの ボタン）に 重ならない
+func _check_guide_rects(where: String) -> void:
+	var rects: Dictionary = Game.hud.hud_rects()
+	if not rects.has("guide"):
+		_fail("%s: hud_rects に てびきが ない" % where)
+		return
+	var g: Rect2 = rects["guide"]
+	for k in rects:
+		if k != "guide" and g.intersects(rects[k]):
+			_fail("%s: てびき %s が %s %s に 重なる" % [where, g, k, rects[k]])
+
+
+func _start_place_wait(id: String, frames := 20) -> void:
+	Game.start_stage(id)
+	while not Game.level.started:
+		await get_tree().physics_frame
+	for i in frames:
+		await get_tree().physics_frame
+
+
+## くだの てびき：
+##  1. 出る かどうか・行（場所で できる ことだけ。まだ やって いない ことだけ）。ひろい 場所の「見た」とは べつ
+##  2. けっかん（ひろい 場所を おえた 子）：出る・文の きまり・重ならない・ふだも 重ならない。← で よこが みどり・セーブ、
+##     ↑ で はやくが みどり・消える。セーブを 読みなおしても のこる。つぎは 出ない
+##  3. しょくどう：「よこ」だけ（↑ は きかない ので 行なし。↑ を おしても 消えない）。よみだしの 下。
+##     てびきが「よこ」を 言って いる あいだは "unless": "steered" の ヒントを 出さない（同じ ことを 2 か所で 言わない）。
+##     もう よこを やった 子には ヒントが 出る
+##  4. しょうちょう（しょくどうの あと）：「はやく」だけ。タッチの 文と 絵
+##  5. 前の セーブ（tube_skills が 無い・型ちがい）を 読める
+func _check_tube_guide() -> void:
+	var where := "tube guide"
+	var before = SaveData.setting("touch", "auto")
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	# 1.
+	SaveData.data["steer_guide_seen"] = true
+	var want := {"esophagus": ["slide"], "intestine": ["slide", "speed"], "vessel": ["slide", "speed"], "nose": ["slide", "speed"]}
+	for sid in StageDB.stage_ids():
+		var st := StageDB.get_stage(sid)
+		var tube := SteerGuide.is_tube(st)
+		if tube != want.has(sid):
+			_fail("%s: %s が くだ %s（%s の はず）" % [where, sid, tube, want.has(sid)])
+		if tube and JSON.stringify(SteerGuide.tube_rows(st)) != JSON.stringify(want[sid]):
+			_fail("%s: %s の 行が %s（%s の はず）" % [where, sid, SteerGuide.tube_rows(st), want[sid]])
+		if SteerGuide.wanted(st) != tube:
+			_fail("%s: ひろい 場所を おえた 子に %s で てびきが %s" % [where, sid, "出る" if SteerGuide.wanted(st) else "出ない"])
+	SaveData.data["steer_guide_seen"] = false
+	SaveData.data["tube_skills"] = ["slide", "speed"]
+	if not SteerGuide.wanted(StageDB.get_stage("mouth")) or SteerGuide.wanted(StageDB.get_stage("vessel")):
+		_fail("%s: くだを おえて ひろい 場所が まだの 子：ひろい 場所は 出る・くだは 出ない はず" % where)
+	SaveData.data["tube_skills"] = ["slide"]
+	if SteerGuide.wanted(StageDB.get_stage("esophagus")) or JSON.stringify(SteerGuide.new_tube_rows(StageDB.get_stage("intestine"))) != JSON.stringify(["speed"]):
+		_fail("%s: よこを おえた 子：しょくどうは 出ない・しょうちょうは「はやく」だけの はず" % where)
+	# 2. けっかん
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	SaveData.data["steer_guide_seen"] = true
+	await _start_place_wait("vessel", 30)
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	_check_guide(g, false, where + " vessel")
+	if g == null:
+		return
+	if g.mode != "tube" or JSON.stringify(g.rows) != JSON.stringify(["slide", "speed"]):
+		_fail("%s vessel: mode %s 行 %s（tube・よこ・はやく の はず）" % [where, g.mode, g.rows])
+	if g.title() != "ながれに のって すすむよ" or g.wave:
+		_fail("%s vessel: 題が「%s」" % [where, g.title()])
+	for t in [g.title()] + Array(g.texts()):
+		for pr in EpisodeDB.text_problems(t):
+			_fail("%s vessel: 文「%s」: %s" % [where, t, pr])
+	_check_guide_rects(where + " vessel")
+	Game.find_card("vessel", "rbc")
+	for i in 10:
+		await get_tree().process_frame
+	var chip: Control = Game.hud.card_chip()
+	if chip == null:
+		_fail("%s vessel: カードの しらせが 出ない" % where)
+	else:
+		_check_chip(chip, where + " vessel")
+	await _hold(["move_left"], 0.3)
+	await _hold([], 0.1)
+	if not g.ticked.has("slide") or not SaveData.tube_skill_done("slide"):
+		_fail("%s vessel: ← で「よこへ うごく」が みどりに ならない・セーブに ない" % where)
+	if g.ticked.has("speed") or SaveData.tube_skill_done("speed") or g.is_closing():
+		_fail("%s vessel: ← だけで「はやく」まで おわった" % where)
+	await _hold(["move_up"], 0.3)
+	if not SaveData.tube_skill_done("speed") or (is_instance_valid(g) and not g.is_closing()):
+		_fail("%s vessel: ← と ↑ を やっても 消えない" % where)
+	for i in 40:
+		await get_tree().process_frame
+	if is_instance_valid(g) and g.is_inside_tree():
+		_fail("%s vessel: うすく なって 消えない" % where)
+	SaveData.load_data()
+	if not SaveData.tube_skill_done("slide") or not SaveData.tube_skill_done("speed"):
+		_fail("%s: セーブを 読みなおすと くだの てびきの「見た」が ない（%s）" % [where, SaveData.data.get("tube_skills")])
+	Game.unload_level()
+	await get_tree().process_frame
+	await _start_place_wait("vessel", 10)
+	if Game.hud.get_node_or_null("SteerGuide") != null:
+		_fail("%s vessel: おえた のに また 出た" % where)
+	Game.unload_level()
+	await get_tree().process_frame
+	# 3. しょくどう（はじめての くだ）：よこ だけ・ヒントは 出さない
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	SaveData.data["steer_guide_seen"] = true
+	await _start_place_wait("esophagus", 30)
+	g = Game.hud.get_node_or_null("SteerGuide")
+	_check_guide(g, false, where + " esophagus")
+	if g != null:
+		if JSON.stringify(g.rows) != JSON.stringify(["slide"]) or not g.wave or g.title() != "なみが はこんで くれるよ":
+			_fail("%s esophagus: 行 %s・題「%s」（よこ だけ・なみ の はず）" % [where, g.rows, g.title()])
+		if Game.hud.ride_readout() == null:
+			_fail("%s esophagus: よみだしが ない（重なりを 見られない）" % where)
+		_check_guide_rects(where + " esophagus")
+		await _hold(["move_up"], 0.3)
+		if g.is_closing() or not g.ticked.is_empty():
+			_fail("%s esophagus: ↑（きかない）で てびきが すすんだ" % where)
+	var hint := _steered_hint("esophagus")
+	await _wait_sim(float(_hint_at("esophagus")) + 5.0)
+	if _said_has(hint):
+		_fail("%s esophagus: てびきが「よこ」を 言って いる あいだに ヒント「%s」も 出た" % [where, hint])
+	if g != null and is_instance_valid(g) and not g.teaching("slide"):
+		_fail("%s esophagus: 何も おさないのに てびきの「よこ」が おわった" % where)
+	Game.unload_level()
+	await get_tree().process_frame
+	SaveData.data["tube_skills"] = ["slide"]
+	await _start_place_wait("esophagus", 5)
+	if Game.hud.get_node_or_null("SteerGuide") != null:
+		_fail("%s esophagus: よこを おえた 子に また 出た" % where)
+	await _wait_sim(float(_hint_at("esophagus")) + 5.0)
+	if not _said_has(hint):
+		_fail("%s esophagus: てびきの ない 子に ヒント「%s」が 出ない" % [where, hint])
+	Game.unload_level()
+	await get_tree().process_frame
+	# 4. しょうちょう（よこを おえた 子・タッチ）
+	SaveData.set_setting("touch", "on")
+	SaveData.data["tube_skills"] = ["slide"]
+	await _start_place_wait("intestine", 20)
+	g = Game.hud.get_node_or_null("SteerGuide")
+	_check_guide(g, true, where + " intestine touch")
+	if g != null:
+		if JSON.stringify(g.rows) != JSON.stringify(["speed"]) or JSON.stringify(g.texts()) != JSON.stringify(["うえに ひく：はやく すすむ"]):
+			_fail("%s intestine: 行 %s・文 %s（はやく だけ・タッチの 文 の はず）" % [where, g.rows, g.texts()])
+		_check_guide_rects(where + " intestine touch")
+		await _hold(["move_right"], 0.3)
+		if g.is_closing():
+			_fail("%s intestine: もう やった よこで 消えた" % where)
+		await _hold(["move_up"], 0.3)
+		if not g.is_closing() or not SaveData.tube_skill_done("speed"):
+			_fail("%s intestine: うえで 消えない" % where)
+	Game.unload_level()
+	await get_tree().process_frame
+	SaveData.set_setting("touch", before)
+	# 5. 前の セーブ
+	_write('{"version":3,"steer_guide_seen":true,"settings":{"volume":0.0,"touch":"off","unlock_all":false}}')
+	SaveData.load_data()
+	if not SaveData.steer_guide_seen() or SaveData.tube_skill_done("slide") or not SteerGuide.wanted(StageDB.get_stage("vessel")) or SteerGuide.wanted(StageDB.get_stage("mouth")):
+		_fail("%s: tube_skills の ない セーブ：%s" % [where, SaveData.data])
+	for t in ['{"version":3,"tube_skills":"slide"}', '{"version":3,"tube_skills":["slide",5,null,"turn","slide"]}', '{"version":3,"tube_skills":{"slide":true}}']:
+		_write(t)
+		SaveData.load_data()
+		var ts = SaveData.data.get("tube_skills")
+		if not (ts is Array) or ts.size() > 1 or (ts.size() == 1 and ts[0] != "slide"):
+			_fail("%s: 型ちがいの tube_skills を 読みまちがえた：%s -> %s" % [where, t, ts])
+		SaveData.mark_tube_skill("speed")
+		if not SaveData.tube_skill_done("speed"):
+			_fail("%s: 型ちがいの セーブの あとで 書けない：%s" % [where, t])
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	_info("tube guide: 行・セーブ・重なり・ヒントの ゆずりあい・前の セーブ を 見た")
+
+
+func _steered_hint(sid: String) -> String:
+	for h in StageDB.get_stage(sid).get("hints", []):
+		if h.get("unless", "") == "steered":
+			return String(h["text"])
+	_fail("tube guide: %s に \"unless\": \"steered\" の ヒントが ない（しらべられない）" % sid)
+	return "?"
+
+
+func _hint_at(sid: String) -> float:
+	for h in StageDB.get_stage(sid).get("hints", []):
+		if h.has("unless"):
+			return float(h["at"])
+	return 0.0
+
+
+func _said_has(t: String) -> bool:
+	for s in _said:
+		if s[1] == t:
+			return true
+	return false
+
+
+## Level の 時間で sec 秒 まつ
+func _wait_sim(sec: float) -> void:
+	var lvl = Game.level
+	while is_instance_valid(lvl) and lvl.elapsed < sec and not lvl.finished:
+		await get_tree().physics_frame
+
+
+## けっかん：だれも おうえん して いない 子にだけ「↑ で おいつこう」の ヒント（"unless": "cheered"）。キーと タッチの 文
+func _check_vessel_catch_hint() -> void:
+	var where := "vessel catch hint"
+	var hk := ""
+	var ht := ""
+	var at := 0.0
+	for h in StageDB.get_stage("vessel").get("hints", []):
+		if h.get("unless", "") == "cheered":
+			hk = String(h["text"])
+			ht = String(h.get("text_touch", ""))
+			at = float(h["at"])
+	if hk == "" or ht == "":
+		_fail("%s: けっかんに \"unless\": \"cheered\" の ヒント（キーと タッチ）が ない" % where)
+		return
+	for t in [hk, ht]:
+		for pr in EpisodeDB.text_problems(t):
+			_fail("%s: 「%s」: %s" % [where, t, pr])
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	SaveData.data["steer_guide_seen"] = true
+	SaveData.data["tube_skills"] = SaveData.TUBE_SKILLS.duplicate()
+	# だれも おうえん しない（何も おさない）：出る
+	await _start_place_wait("vessel", 1)
+	await _wait_sim(at + 3.0)
+	var cheer = Game.level._mission("cheer")
+	if cheer == null or cheer.current != 0:
+		_fail("%s: 何も おさないのに おうえんが %s（この しらべが 何も 見て いない）" % [where, cheer.current if cheer != null else "?"])
+	if not _said_has(hk):
+		_fail("%s: だれも おうえん して いない 子に「%s」が 出ない（%s）" % [where, hk, _said])
+	Game.unload_level()
+	await get_tree().process_frame
+	# もう ひとり おうえん した：出ない
+	await _start_place_wait("vessel", 1)
+	Game.level._mission("cheer").add(1)
+	await _wait_sim(at + 3.0)
+	if _said_has(hk):
+		_fail("%s: おうえん した 子にも「%s」が 出た" % [where, hk])
+	Game.unload_level()
+	await get_tree().process_frame
+	# もう ↑ を おした（はじめの 1 びょうだけ）：出ない（おいつく ことは もう 知って いる）
+	await _start_place_wait("vessel", 1)
+	Input.action_press("move_up")
+	await _wait_sim(0.6)
+	Input.action_release("move_up")
+	var up_cheer: int = Game.level._mission("cheer").current
+	var h_catch := {}
+	for h in StageDB.get_stage("vessel").get("hints", []):
+		if h.get("unless", "") == "cheered":
+			h_catch = h
+	if up_cheer == 0 and not Game.level.hint_dropped(h_catch):
+		_fail("%s: ↑ を 0.6 びょう おした（おうえん 0）のに「%s」を まだ 出す つもり（hint_dropped）" % [where, hk])
+	await _wait_sim(at + 3.0)
+	if _said_has(hk):
+		_fail("%s: もう ↑ を おした 子にも「%s」が 出た" % [where, hk])
+	Game.unload_level()
+	await get_tree().process_frame
+	# 出て いる あいだに おうえん した：すぐ（1 びょうで）消える
+	await _start_place_wait("vessel", 1)
+	await _wait_sim(at + 0.5)
+	if not Game.hud.is_busy() or String(Game.hud._msg_label.text).replace("\u2060", "") != hk:
+		_fail("%s: %.1f びょうに「%s」が 出て いない（消える しらべが できない）" % [where, at + 0.5, hk])
+	Game.level._mission("cheer").add(1)
+	await _wait_sim(at + 2.0)
+	if Game.hud._msg_panel.visible and String(Game.hud._msg_label.text).replace("\u2060", "") == hk:
+		_fail("%s: おうえん した のに「%s」が 1.5 びょう たっても 出た まま" % [where, hk])
+	Game.unload_level()
+	await get_tree().process_frame
+	# タッチ：タッチの 文
+	SaveData.set_setting("touch", "on")
+	await _start_place_wait("vessel", 1)
+	await _wait_sim(at + 3.0)
+	if not _said_has(ht):
+		_fail("%s: タッチの とき「%s」が 出ない" % [where, ht])
+	Game.unload_level()
+	await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+	_info("vessel catch hint: だれも おうえん しない ときだけ 出る（%.0f 秒）" % at)
+
+
+## くだの おく：まだ やる ことが のこって いるのに 道の おわりに 来た 子（けっかんで せっけっきゅうを おいこした・何も おさない）。
+## 「↓ で もどれるよ」を くりかえし（2 回 いじょう）、それでも おくに いたら 道の はじめへ はこぶ。
+##  1. 何も おさない：くりかえしと はこびが ある（前は「まだ やることが あるよ」1 回の あと 何も おきなかった）
+##  2. ↑ だけ（てびきと ヒントが 教える こと）：おわれる か、くりかえしと はこびが ある
+##  3. タッチの 文。文の きまり
+const TUBE_END_SIM := 140.0
+func _check_tube_end() -> void:
+	var where := "tube end"
+	var lv := preload("res://src/level/level.gd")
+	for t in [lv.TUBE_END_TEXT, lv.TUBE_END_TEXT_TOUCH, lv.TUBE_END_BACK_TEXT]:
+		for pr in EpisodeDB.text_problems(t):
+			_fail("%s: 「%s」: %s" % [where, t, pr])
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.data["steer_guide_seen"] = true
+	SaveData.data["tube_skills"] = SaveData.TUBE_SKILLS.duplicate()
+	for plan in ["none", "up", "touch"]:
+		SaveData.set_setting("touch", "on" if plan == "touch" else "off")
+		_said.clear()
+		await _start_place_wait("vessel", 1)
+		var lvl = Game.level
+		var line: String = (lv.TUBE_END_TEXT_TOUCH if plan == "touch" else lv.TUBE_END_TEXT) + lvl.remaining_text() + "！"
+		if plan == "up":
+			Input.action_press("move_up")
+		var says := 0
+		while is_instance_valid(lvl) and lvl.elapsed < TUBE_END_SIM and not lvl.finished:
+			await get_tree().physics_frame
+			says = 0
+			for s2 in _said:
+				if s2[1] == line:
+					says += 1
+			if plan != "up" and says >= 2 and lvl.tube_end_backs >= 1:
+				break
+		Input.action_release("move_up")
+		var fin: bool = lvl.finished
+		var cheer = lvl._mission("cheer")
+		var got := "%s: %s %.0f 秒：おわった %s、おうえん %d、「%s」%d 回、はじめへ %d 回" % [where, plan, lvl.elapsed, fin, cheer.current if cheer else -1, line, says, lvl.tube_end_backs]
+		if fin and plan == "none":
+			_fail("%s（何も おさないで おわった：この しらべが おくを 見て いない）" % got)
+		elif not fin and (says < 2 or lvl.tube_end_backs < 1):
+			_fail("%s（おわれない まま おくで だまって いる）" % got)
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+
+
+## はい（肺）の はじめの ひとこと：ピコの ふきだしで 2 行まで（いま 何を するか だけ。前は 5 行で ミクロごうを かくした）
+func _check_intro_lines(place: String) -> void:
+	var intro := String(StageDB.get_stage(place)["intro"])
+	for touch_on in [false, true]:
+		SaveData.set_setting("touch", "on" if touch_on else "off")
+		await _start_place_wait(place, 1)
+		var n := -1
+		for i in 120:
+			await get_tree().process_frame
+			if Game.hud._msg_panel.visible and String(Game.hud._msg_label.text).replace("\u2060", "") == intro:
+				n = Game.hud._msg_label.get_line_count()
+				break
+		if n < 0:
+			_fail("%s intro: はじめの ひとことが 出ない" % place)
+		elif n > 2:
+			_fail("%s intro（touch=%s）: ふきだしで %d 行（2 行まで）：%s" % [place, touch_on, n, intro])
+		else:
+			_info("%s intro（touch=%s）: %d 行" % [place, touch_on, n])
+		Game.unload_level()
+		await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+
+
+
+## カルテの 場面の くだ（しょくどう・しょうちょう）：くだの てびきが 出る ときは 出て、よみだし・ふだ・ミッション・ピコに
+## 重ならない（はじまって 0.5 びょう と 3 びょう。よみだしは あとから できる）
+func _check_episode_guide(sid: String) -> void:
+	if Game.episode.is_empty() or not SteerGuide.is_tube(StageDB.get_stage(sid)):
+		return
+	var lvl = Game.level
+	var where := "%s scene %d %s てびき" % [Game.episode["id"], Game.scene_index, sid]
+	var want: Array = SteerGuide.new_tube_rows(Game.level.stage)
+	var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null else null
+	if want.is_empty() != (g == null):
+		_fail("%s: 出る はず %s・出て いる %s" % [where, not want.is_empty(), g != null])
+		return
+	if g == null:
+		_info("%s: 出ない（もう おえた）" % where)
+		return
+	if JSON.stringify(g.rows) != JSON.stringify(want):
+		_fail("%s: 行 %s（%s の はず）" % [where, g.rows, want])
+	for sec in [0.5, 3.0]:
+		while is_instance_valid(lvl) and lvl == Game.level and lvl.elapsed < sec:
+			await get_tree().physics_frame
+		if not is_instance_valid(lvl) or lvl != Game.level or not is_instance_valid(g) or not g.is_inside_tree() or g.is_closing():
+			return
+		_check_guide_rects("%s %.1fs" % [where, sec])
+	_info("%s: 行 %s・%s" % [where, g.rows, "よみだし あり" if Game.hud.ride_readout() != null else "よみだし なし"])

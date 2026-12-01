@@ -86,6 +86,26 @@ var gates: Array[ValveGate] = []
 var _hints: Array = []
 var _steered := 0.0                   # ひだり・みぎを おして いた 秒（よこに うごかす ヒントを 出すか）
 const STEERED_ENOUGH := 0.4
+var _sped := 0.0                      # うえを おして いた 秒（「↑ で おいつこう」の ヒント（"unless": "cheered"）を 出すか）
+var _hint_shown: Dictionary = {}      # さいごに 出した "unless" の ある ヒント（もう いらなく なったら はやく 消す）
+## くだの おく（道の おわり TUBE_END_ZONE m）で、まだ やる ことが のこって いる とき（けっかんで せっけっきゅうを おいこした など）：
+## おくに いた 時間で TUBE_END_FIRST 秒に「↓ で もどれるよ」、それから TUBE_END_EVERY 秒ごとに。TUBE_END_SAYS 回 言っても
+## 何も できないで おくの ほうに いたら 道の はじめへ はこぶ（ながれる なかまは おわりまで 行くと はじめに もどるので、もう いちど おいつける）
+const TUBE_END_ZONE := 6.0
+const TUBE_END_FIRST := 5.0
+const TUBE_END_EVERY := 9.0
+const TUBE_END_SAYS := 2
+const TUBE_END_RESET := 60.0          # ここより うしろへ もどったら 数えなおす（m）
+const TUBE_END_TEXT := "↓ キーで もどれるよ。"
+const TUBE_END_TEXT_TOUCH := "まるを したに ひくと もどれるよ。"
+const TUBE_END_BACK_TEXT := "ながれの はじめへ もどるよ。もう いちど さがそう！"
+var _end_wait := 0.0
+var _end_next := TUBE_END_FIRST
+var _end_says := 0
+var _end_got := -1                    # おわった 数（おうえん など。ふえたら 数えなおす）
+var _to_path_start := false           # つぎの respawn_position() は 道の はじめ（一度だけ）
+var _carried_back := false            # くだの おくから はじめへ はこんだ（もどった ときの ひとこと）
+var tube_end_backs := 0               # くだの おくから はじめへ はこんだ 回数（テストが 見る）
 var _card_cd := 0.0
 var _card_queue: Array[String] = []   # みつけたが まだ しらせて いない カード（しらせの 3 秒の あいだに みつけた もの）
 var _card_check := 0.0
@@ -709,7 +729,10 @@ func _spawn_player() -> void:
 	player.hurt_happened.connect(func(): damage_taken = true)
 	_spawn_heading = player.heading
 	player.respawned.connect(func():
-		if player.inventory.size() > 0:
+		if _carried_back:
+			_carried_back = false
+			Game.say(TUBE_END_BACK_TEXT, 3.0)
+		elif player.inventory.size() > 0:
 			Game.say("ちょっと きゅうけい。ポケットの えいようは そのままだよ！", 3.0)
 		else:
 			Game.say("ちょっと きゅうけい。もういっかい いこう！", 3.0))
@@ -899,6 +922,9 @@ func is_last_scene() -> bool:
 
 
 func respawn_position() -> Vector3:
+	if _to_path_start and path.is_valid():
+		_to_path_start = false
+		return path.start() + Vector3.UP * 1.0
 	return respawn_point + Vector3.UP * 1.0
 
 
@@ -1160,15 +1186,23 @@ func _physics_process(delta: float) -> void:
 	# よこに うごかす ヒント（"unless": "steered"）は、もう よこに うごかして いる 子には 出さない（ふきだしが 道を ふさぐ だけ）
 	if absf(Input.get_axis("move_left", "move_right")) > 0.3:
 		_steered += delta
-	if _hints.size() > 0 and _steered >= STEERED_ENOUGH and String(_hints[0].get("unless", "")) == "steered":
+	if Input.get_action_strength("move_up") > 0.3:
+		_sped += delta
+	if _hints.size() > 0 and hint_dropped(_hints[0]):
 		_hints.remove_at(0)
+	# 出て いる「↑ で おいつこう」は、おいついた（おうえんした）・↑ を おした ら すぐ 消す（しめた あとも 1 びょう のこす）
+	if not _hint_shown.is_empty() and String(_hint_shown.get("unless", "")) == "cheered" and hint_dropped(_hint_shown):
+		if Game.hud != null and is_instance_valid(Game.hud) and Game.hud.has_method("cut_say"):
+			Game.hud.cut_say(_hint_text(_hint_shown), 1.0)
+		_hint_shown = {}
 	_sequence_tick()
 	if _hints.size() > 0 and elapsed >= float(_hints[0]["at"]) and not Game.hud_busy() and not _seq_showing:
 		var h: Dictionary = _hints[0]
 		_hints.remove_at(0)
-		var on_touch: bool = Game.touch_controls != null and is_instance_valid(Game.touch_controls) and Game.touch_controls.visible
-		var ht := String(h.get("text_touch", h["text"])) if on_touch else String(h["text"])
+		var ht := _hint_text(h)
 		Game.say(ht, read_time(ht, 5.0))
+		_hint_shown = h if h.has("unless") else {}
+	_check_tube_end(delta)
 	# カード
 	_card_cd = maxf(_card_cd - delta, 0.0)
 	_card_check -= delta
@@ -1176,6 +1210,72 @@ func _physics_process(delta: float) -> void:
 		_card_check = 0.3
 		_check_cards()
 	_show_queued_card()
+
+
+## ヒントの "unless"：もう いらない ヒントは 出さずに すてる
+##   "steered"：よこに うごかした 子には 出さない。くだの てびき（steer_guide.gd）が「ひだり・みぎ：よこへ うごく」を
+##              出して いる あいだも 出さない（同じ ことを 2 か所で 言わない。てびきは 道を ふさがず、ふきだしは 画面の
+##              下の まんなか（かたまりが くる ところ）を ふさぐので、てびきが 言う）
+##   "cheered"：だれか ひとりでも おうえんした 子・もう ↑ を おした 子には 出さない（けっかんで ↑ を おさないと
+##              せっけっきゅうに おいつけない）。出て いる あいだに そう なったら すぐ 消す
+func hint_dropped(h: Dictionary) -> bool:
+	match String(h.get("unless", "")):
+		"steered":
+			if _steered >= STEERED_ENOUGH:
+				return true
+			var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
+			return g != null and g.has_method("teaching") and g.teaching("slide")
+		"cheered":
+			if _sped >= STEERED_ENOUGH:
+				return true
+			for m in missions:
+				if m.type == "cheer" and m.current > 0:
+					return true
+	return false
+
+
+## ヒントの 文（タッチの ときは "text_touch"）
+func _hint_text(h: Dictionary) -> String:
+	return String(h.get("text_touch", h["text"])) if _touch_on() else String(h["text"])
+
+
+func _touch_on() -> bool:
+	return Game.touch_controls != null and is_instance_valid(Game.touch_controls) and Game.touch_controls.visible
+
+
+## くだの おくで やる ことが のこって いる（TUBE_END_ZONE の 説明）。なみが はこぶ しょくどう・とおりみちは 見ない
+## （しょくどうは ↓ が きかない。とおりみちには ミッションが ない）
+func _check_tube_end(delta: float) -> void:
+	if stage.get("kind", "arena") != "tube" or peristalsis != null or not path.is_valid() or player == null:
+		return
+	var got := 0
+	for m in missions:
+		if not m.is_reach():
+			got += m.current
+	var at := path.progress_at(player.global_position)
+	# 何か できた・ずっと うしろへ もどった：数えなおす。おくの 少し 手前（↓ で ちょっと もどった）では 時間を とめる だけ
+	# （前は おくを はなれる たびに 数えなおしたので、↓ と ↑ を くりかえす 子は いつまでも はこばれなかった）
+	if missions.size() <= 1 or _non_reach_done() or got != _end_got or at < path.total - TUBE_END_RESET:
+		_end_got = got
+		_end_wait = 0.0
+		_end_next = TUBE_END_FIRST
+		_end_says = 0
+		return
+	if at < path.total - TUBE_END_ZONE:
+		return
+	_end_wait += delta
+	if _end_wait < _end_next or Game.hud_busy() or bool(player.get("_respawning")):
+		return
+	_end_next = _end_wait + TUBE_END_EVERY
+	if _end_says >= TUBE_END_SAYS:
+		_to_path_start = true
+		_carried_back = true
+		tube_end_backs += 1
+		player._respawn()
+		return
+	_end_says += 1
+	var t := (TUBE_END_TEXT_TOUCH if _touch_on() else TUBE_END_TEXT) + remaining_text() + "！"
+	Game.say(t, read_time(t, 5.0))
 
 
 ## ものしりカードの 点に ちかづいた（9 m）：カードを みつける（Game.find_card：音と HUD の 小さい しらせ）。

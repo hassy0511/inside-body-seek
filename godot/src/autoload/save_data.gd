@@ -9,6 +9,9 @@ const VERSION := 3
 ## v2 の ときの 各話の 場面の 場所（v2 の nd と つづきの 番号を 場所に 読みかえる。かえない こと）
 const V2_PLACES := {"ep01": ["mouth"], "ep02": ["esophagus", "stomach"], "ep03": ["stomach", "intestine"]}
 
+## くだの 場所の てびき（steer_guide.gd）で おぼえる こと
+const TUBE_SKILLS: Array[String] = ["slide", "speed"]
+
 var path := "user://save.json"
 var data: Dictionary = {}
 
@@ -26,7 +29,8 @@ func _defaults() -> Dictionary:
 		"cards_seen": [],      # "場所id/key" と "epNN/karte"（みつけた カード。ずかんで 読める）
 		"cards_new": [],       # みつけたが まだ 開いて いない カード（cards_seen の 一部。ずかんに しるし）。無い セーブは みんな 読んだ ことに する
 		"opening_seen": false,
-		"steer_guide_seen": false,   # はじめての そうじゅうの てびき（steer_guide.gd）を おえた
+		"steer_guide_seen": false,   # はじめての そうじゅうの てびき（steer_guide.gd）を おえた（ひろい 場所）
+		"tube_skills": [],     # くだの 場所の てびきで やった こと（"slide" よこへ うごく／"speed" はやく すすむ。TUBE_SKILLS）。無い セーブは まだ 何も
 		"pass_best": {},       # とおる 遊びの いちばん よい けっか：ep_id -> {場面の キー: {"kind": 文字, "tier": 1〜3, "value": 数}}（よく なった ときだけ かわる）
 		"pass_ease": {},       # 場所 -> 0〜2。つづけて うまく いかなかった 場所を その だん だけ やさしく する（EpisodeDB.place_ease。口には 出さない）
 		"pass_last": {},       # 場所 -> さいごの 2 かいの tier（ease を きめる）
@@ -76,6 +80,10 @@ func load_data() -> void:
 		data["opening_seen"] = parsed["opening_seen"]
 	if parsed.get("steer_guide_seen") is bool:
 		data["steer_guide_seen"] = parsed["steer_guide_seen"]
+	if parsed.get("tube_skills") is Array:
+		for k in parsed["tube_skills"]:
+			if k is String and TUBE_SKILLS.has(k) and not data["tube_skills"].has(k):
+				data["tube_skills"].append(k)
 	_read_pass(parsed)
 	if parsed.get("episodes") is Dictionary:
 		for id in parsed["episodes"].keys():
@@ -333,6 +341,21 @@ func mark_steer_guide_seen() -> void:
 	if not steer_guide_seen():
 		data["steer_guide_seen"] = true
 		save()
+
+
+## くだの 場所の てびき：その ことを もう やったか（"slide"／"speed"）
+func tube_skill_done(skill: String) -> bool:
+	var a = data.get("tube_skills")
+	return a is Array and a.has(skill)
+
+
+func mark_tube_skill(skill: String) -> void:
+	if not TUBE_SKILLS.has(skill) or tube_skill_done(skill):
+		return
+	if not (data.get("tube_skills") is Array):
+		data["tube_skills"] = []
+	data["tube_skills"].append(skill)
+	save()
 
 
 func is_unlocked(ep_id: String) -> bool:

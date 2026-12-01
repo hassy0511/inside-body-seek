@@ -445,9 +445,10 @@ func _start_level(stage: Dictionary) -> void:
 	hud.bind_level(level)
 	_ensure_touch_controls()
 	if SteerGuide.wanted(stage):
-		# はじめての ひろい 場所：そうじゅうの てびき（やったら 消えて、もう 出ない）
+		# はじめての ひろい 場所：そうじゅうの てびき（やったら 消えて、もう 出ない）。
+		# くだの 場所は くだの てびき（よこへ うごく・はやく すすむ の うち まだ やって いない ことだけ）
 		var g := SteerGuide.new()
-		g.setup(touch_controls.visible)
+		g.setup(touch_controls.visible, stage)
 		hud.add_child(g)
 	Sfx.play_bgm(Sfx.stage_music(stage))   # 場所の "bgm"。ボスの いる 場面は bgm_boss
 	stage_started.emit(current_stage_id)
