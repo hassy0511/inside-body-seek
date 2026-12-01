@@ -36,8 +36,11 @@ func _physics_process(delta: float) -> void:
 		_pop()
 
 
+## てきの さわる 球（enemy_touch）か、おくすり だけの 球（enemy_hit。enemy.gd の hit_r）に 当たったら 1 回だけ
 func _on_area(area: Area3D) -> void:
-	if area.is_in_group("enemy_touch"):
+	if not is_physics_processing():
+		return
+	if area.is_in_group("enemy_touch") or area.is_in_group("enemy_hit"):
 		var e := area.get_parent()
 		if e and e.has_method("take_hit") and e.get("alive"):
 			e.take_hit(1, global_position)

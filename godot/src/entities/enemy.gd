@@ -12,7 +12,11 @@ const CONFIG := {
 	"mushiba": {"hp": 1, "speed": 3.0, "radius": 0.7, "behavior": "wander", "touch_r": 0.9, "roam": [0.8, 2.6], "face_player": 12.0},
 	"pylori": {"hp": 1, "speed": 3.4, "radius": 0.7, "behavior": "orbit", "touch_r": 0.9},
 	"akudama": {"hp": 2, "speed": 2.8, "radius": 0.8, "behavior": "chase", "touch_r": 0.6},
-	"virus": {"hp": 1, "speed": 4.2, "radius": 0.6, "behavior": "jitter", "touch_r": 0.8},
+	# hit_r：おくすりが 当たる 球の 半径（なければ touch_r と 同じ）。touch_r（ハートが へる）と べつに したい てきだけ 書く。
+	# virus：絵から 作った モデル（トゲこみ 1.26 m、体の 球 半径 0.41、トゲは 顔の 面の 輪）。顔を 船へ 向ける（前は くるくる
+	#   回って 顔が 見えなかった）。ハートは 体が 船に ふれて 見える ところ（touch_r 0.8 → 0.45）、おくすりは 前と 同じ 当たり（hit_r 0.8）。
+	#   記録 W2_01_virus_3D化の結果.md 4 章
+	"virus": {"hp": 1, "speed": 4.2, "radius": 0.6, "behavior": "jitter", "touch_r": 0.45, "hit_r": 0.8, "face_player": 10.0},
 }
 
 var kind := "mushiba"
@@ -27,6 +31,7 @@ var level: Node = null
 var home := Vector3.ZERO
 var model: Node3D
 var touch: Area3D
+var hit_area: Area3D          # おくすり だけが 当たる 球（CONFIG の hit_r が ある てきだけ。グループ enemy_hit）
 var _wander_target := Vector3.ZERO
 var _wander_t := 0.0
 var _jitter_dir := Vector3.FORWARD
@@ -80,10 +85,29 @@ func _ready() -> void:
 	touch.add_child(ts)
 	touch.add_to_group("enemy_touch")
 	add_child(touch)
+	if c.has("hit_r"):
+		set_hit_radius(c["hit_r"])
 	add_to_group("enemy")
 	home = global_position
 	_bob = randf() * TAU
 	_pick_wander()
+
+
+## おくすり だけが 当たる 球（半径 r m）を つける・大きさを かえる（ハートの へる 球 touch とは べつ。ボスも 使う）
+func set_hit_radius(r: float) -> void:
+	if hit_area == null:
+		hit_area = Area3D.new()
+		hit_area.name = "Hit"
+		hit_area.collision_layer = 64    # おくすりが 見る（船の ハートは グループ enemy_touch だけを 見る）
+		hit_area.collision_mask = 0
+		hit_area.monitoring = false
+		hit_area.monitorable = true
+		var hs := CollisionShape3D.new()
+		hs.shape = SphereShape3D.new()
+		hit_area.add_child(hs)
+		hit_area.add_to_group("enemy_hit")
+		add_child(hit_area)
+	((hit_area.get_child(0) as CollisionShape3D).shape as SphereShape3D).radius = r
 
 
 func _pick_wander() -> void:
@@ -154,7 +178,7 @@ func _physics_process(delta: float) -> void:
 	elif move.length() > 0.2:
 		var yaw := HoverBody.yaw_for(move.normalized())
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, minf(1.0, 6.0 * delta))
-	if behavior == "jitter":
+	if behavior == "jitter" and face_player <= 0.0:
 		model.rotate_y(delta * 2.0)
 	if _flash > 0.0:
 		_flash -= delta
@@ -258,6 +282,9 @@ func _die() -> void:
 	collision_mask = 0
 	touch.set_deferred("monitorable", false)
 	touch.remove_from_group("enemy_touch")
+	if hit_area:
+		hit_area.set_deferred("monitorable", false)
+		hit_area.remove_from_group("enemy_hit")
 	remove_from_group("enemy")
 	Sfx.play("defeat", randf_range(0.95, 1.1))
 	died.emit(self)
@@ -283,7 +310,7 @@ func _spawn_defeat_fx() -> void:
 		return
 	var base: Color = ModelLib.PLACEHOLDER_COLORS.get(kind, Color(0.9, 0.85, 1.0))
 	var tint := Color.from_hsv(base.h, maxf(base.s, 0.4), maxf(base.v, 0.82))   # ほしの 色：てきの 色あいの まま あかるく（くらい てきでも 見える）
-	var center := global_position + Vector3.UP * (0.3 + radius * 0.5)
+	var center := fx_center()
 	var fx := Node3D.new()
 	fx.name = "DefeatFx"
 	parent.add_child(fx)
@@ -292,10 +319,11 @@ func _spawn_defeat_fx() -> void:
 	var to_cam := Vector3.BACK
 	if cam != null and cam.global_position.distance_to(center) > 0.1:
 		to_cam = (cam.global_position - center).normalized()
-	var ring_r := DEFEAT_RING
+	var k := fx_size()
+	var ring_r := DEFEAT_RING * k
 	var player := _player()
 	if player != null:
-		ring_r = clampf(player.global_position.distance_to(center) - 1.2, 1.0, DEFEAT_RING)
+		ring_r = clampf(player.global_position.distance_to(center) - 1.2, 1.0, DEFEAT_RING * k)
 	# けむりの 玉（うすい てきの 色 → きえる）
 	var puff := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -351,11 +379,46 @@ func _spawn_defeat_fx() -> void:
 		for m in [o, c]:
 			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		st.scale = Vector3.ONE * 0.2
-		var dist := rng.randf_range(2.4, 3.4) * minf(1.0, ring_r / DEFEAT_RING + 0.2)
+		var dist := rng.randf_range(2.4, 3.4) * sqrt(k) * minf(1.0, ring_r / (DEFEAT_RING * k) + 0.2)
 		tw.tween_property(st, "position", dir * dist, DEFEAT_FX_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		tw.tween_property(st, "scale", Vector3.ONE * rng.randf_range(0.9, 1.2), 0.12).set_ease(Tween.EASE_OUT)
+		tw.tween_property(st, "scale", Vector3.ONE * rng.randf_range(0.9, 1.2) * sqrt(k), 0.12).set_ease(Tween.EASE_OUT)
 		tw.tween_property(st, "scale", Vector3.ONE * 0.05, DEFEAT_FX_TIME - 0.15).set_delay(0.15).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(fx.queue_free)
+
+
+## やっつけた 見た目の 大きさの 倍率：FX_AT_MODEL の てきは モデルの はこの 半分（いちばん 長い 辺）÷ 1.2 m（1 〜 2.5）。
+## ウイルス（0.63 m）は 1 の まま、だいおう（2.4 m）は 2（わと ほしが 体の 外に 出る）。ほかの てきは 1
+func fx_size() -> float:
+	if kind in FX_AT_MODEL and model != null and is_instance_valid(model):
+		var box := ModelLib._aabb(model)
+		var half := maxf(box.size.x, maxf(box.size.y, box.size.z)) * 0.5 * model.scale.x
+		return clampf(half / 1.2, 1.0, 2.5)
+	return 1.0
+
+
+## 矢印が よける 所（player.gd の _arrow_off_spot）：[線の はし a, はし b, 太さの 半分 m]。空 ＝ よけない。
+## かぜウイルスは 体と 顔（矢印は 船の 1.6 m 上に 出て、船の まえの てきに かぶさる）。ほかの てきは 前の まま
+const ARROW_CLEAR := ["virus"]
+var _arrow_r := -1.0
+func arrow_spot() -> Array:
+	if not (kind in ARROW_CLEAR) or model == null or not is_instance_valid(model):
+		return []
+	if _arrow_r < 0.0:
+		var box := ModelLib._aabb(model)
+		_arrow_r = maxf(box.size.x, box.size.y) * 0.5 * model.scale.x * 0.8
+	var c := fx_center()
+	return [c, c, _arrow_r]
+
+
+## やっつけた 見た目の まん中。FX_AT_MODEL の てき（絵から 作りなおした ウイルスと だいおう）は モデルの 形の はこの まん中
+## （ゆれ・王冠こみ）。ほかの てきは 前の まま（原点より radius × 0.5 ＋ 0.3 上）
+const FX_AT_MODEL := ["virus", "boss_virus"]
+func fx_center() -> Vector3:
+	if kind in FX_AT_MODEL and model != null and is_instance_valid(model):
+		var box := ModelLib._aabb(model)
+		if box.size.length() > 0.01:
+			return model.global_transform * box.get_center()
+	return global_position + Vector3.UP * (0.3 + radius * 0.5)
 
 
 static func _fx_material(color: Color, alpha: float, billboard := false) -> StandardMaterial3D:

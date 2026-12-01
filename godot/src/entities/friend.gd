@@ -164,8 +164,16 @@ func find_happy_mouth() -> void:
 ##   FaceBefore  おうえん までの 顔ぜんたい（はっけっきゅうの ふだんの 目と 口）
 ##   FaceTired   おうえん までの こまった 顔（せっけっきゅう）。ゲームの なかま（in_play）だけが 出す
 ##   MouthRest   ふだんの 口。FaceTired か MouthHappy が 出て いる あいだは かくす
+##   FaceRest    てきの ふだんの 顔（ウイルスだいおうの いたずら顔）。hurt の あいだは かくす
+##   FaceHurt    てきの びっくり 顔（だいおうの ふたが ひらいて いる あいだ・やられた とき。boss.gd が hurt で よぶ）
 ## GLB を 見せる だけの 道具は show_face(m, false)：ふだんの 顔（ModelLib.rest_face）。うれしい 顔を 見せる ときは show_face(m, true)
-static func show_face(m: Node, cheered: bool, in_play := false) -> void:
+static func show_face(m: Node, cheered: bool, in_play := false, hurt := false) -> void:
+	var face_rest := m.find_child("FaceRest", true, false) as Node3D
+	var face_hurt := m.find_child("FaceHurt", true, false) as Node3D
+	if face_hurt:
+		face_hurt.visible = hurt
+	if face_rest:
+		face_rest.visible = not (hurt and face_hurt != null)
 	var happy := m.find_child("MouthHappy", true, false) as Node3D
 	var before := m.find_child("FaceBefore", true, false) as Node3D
 	var tired := m.find_child("FaceTired", true, false) as Node3D
@@ -314,6 +322,8 @@ func _physics_process(delta: float) -> void:
 		"wander":
 			if attack_mode:
 				move = _attack_step(delta)
+			elif kind == "wbc" and _boss_wants_help(delta):
+				move = _help_step()
 			else:
 				_wander_t -= delta
 				var to := _wander_target - global_position
@@ -478,6 +488,34 @@ func _place_wander_shadow() -> void:
 	HoverBody.place_shadow(_shadow, hit["position"], hit["normal"], clampf(1.0 - h * 0.6, 0.35, 1.0), FLOW_SHADOW_LIFT if move_kind == "flow" else 0.03)
 
 
+## たすけ（boss.gd の wants_help）：たたかいが ながく なっても おうえん されて いない はっけっきゅうは、船の そばへ やって くる
+## （さわると おうえん）。だいおうは 0.5 秒ごとに さがす
+const HELP_SPEED := 4.0
+var _help_boss: Node = null
+var _help_look := 0.0
+func _boss_wants_help(delta: float) -> bool:
+	_help_look -= delta
+	if _help_look <= 0.0:
+		_help_look = 0.5
+		_help_boss = null
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.has_method("wants_help") and e.get("alive"):
+				_help_boss = e
+				break
+	return _help_boss != null and is_instance_valid(_help_boss) and _help_boss.wants_help()
+
+
+func _help_step() -> Vector3:
+	var p := _player()
+	if p == null:
+		return Vector3.ZERO
+	var to := p.global_position - global_position
+	to.y = 0.0
+	if to.length() < 0.8:
+		return Vector3.ZERO
+	return to.normalized() * HELP_SPEED
+
+
 func _attack_step(delta: float) -> Vector3:
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
 	attack_look = Vector3.ZERO
@@ -497,15 +535,42 @@ func _attack_step(delta: float) -> Vector3:
 	attack_look = to
 	var reach: float = 1.6 + float(best.get("radius"))
 	if to.length() < reach:
+		if _attack_cd > 0.0 and best.has_method("take_ram"):
+			return _ram_aside(best)
 		if _attack_cd <= 0.0:
-			# ボスには ちょっとだけ。たおすのは プレイヤーの やくめ
+			# ボスへの たいあたりは boss.gd の take_ram（とじて いても きく。数は RAM_DMG）
 			var is_boss: bool = best.get("kind") == "boss_virus"
 			_attack_cd = 3.0 if is_boss else 2.0
-			best.take_hit(1 if is_boss else 2, global_position)
+			if best.has_method("take_ram"):
+				best.take_ram(global_position)   # だいおう：数は boss.gd の RAM_DMG
+			else:
+				best.take_hit(2, global_position)
 			Sfx.play("ally_hit", 1.0, -6.0)
 			_vel = -to.normalized() * 6.0
 		return Vector3.ZERO
 	return to.normalized() * 5.0
+
+
+## だいおうに たいあたりして つぎを まつ あいだ、船から だいおうの まんなかを 見る 線の 上に いれば、よこへ どく
+## （前は 船と だいおうの あいだに いて、ひらいた コアと ふたを ほとんど いつも かくした。記録 16 章）
+const ASIDE_HALF := 2.4
+func _ram_aside(boss: Node3D) -> Vector3:
+	var p := _player()
+	if p == null:
+		return Vector3.ZERO
+	var line := boss.global_position - p.global_position
+	line.y = 0.0
+	var me := global_position - p.global_position
+	me.y = 0.0
+	if line.length() < 0.1:
+		return Vector3.ZERO
+	var dir := line.normalized()
+	var along := me.dot(dir)
+	var side := me - dir * along
+	if along < 0.0 or along > line.length() or side.length() > ASIDE_HALF:
+		return Vector3.ZERO
+	var out := side.normalized() if side.length() > 0.05 else dir.cross(Vector3.UP)
+	return out * 4.0
 
 
 func on_player_touch(_player: Node) -> void:

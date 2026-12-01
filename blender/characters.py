@@ -23,6 +23,8 @@ try:
     from . import pylori as PYLORI
     from . import rbc as RBC
     from . import villus as VILLUS
+    from . import virus as VIRUS
+    from . import boss_virus as BOSS_VIRUS
     from . import wallcell as WALLCELL
     from . import wbc as WBC
     from . import zendama as ZENDAMA
@@ -38,6 +40,8 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import pylori as PYLORI
     from blender import rbc as RBC
     from blender import villus as VILLUS
+    from blender import virus as VIRUS
+    from blender import boss_virus as BOSS_VIRUS
     from blender import wallcell as WALLCELL
     from blender import wbc as WBC
     from blender import zendama as ZENDAMA
@@ -118,35 +122,14 @@ def build_akudama():
     return AKUDAMA.build_akudama()
 
 
-def build_virus(name="virus", radius=0.45, boss=False):
-    green = C.material("VirusGreen", (0.35, 0.8, 0.45), 0.7)
-    dark = C.material("VirusDark", (0.15, 0.5, 0.3), 0.7)
-    body = C.add_ico(f"{name}_body", radius, (0, 0, 0), 2, green)
-    parts = [body]
-    # トゲ：正二十面体の頂点方向に
-    dirs = []
-    phi = (1 + 5 ** 0.5) / 2
-    for a in (-1, 1):
-        for b in (-1, 1):
-            dirs += [(0, a, b * phi), (a, b * phi, 0), (b * phi, 0, a)]
-    for i, d in enumerate(dirs):
-        v = Vector(d).normalized()
-        loc = v * (radius * 1.05)
-        rot = v.to_track_quat("Z", "Y").to_euler()
-        parts.append(C.add_cone(f"{name}_spike{i}", radius * 0.18, radius * 0.06, radius * 0.5, loc + v * radius * 0.2, rot, 8, dark))
-        parts.append(C.add_sphere(f"{name}_knob{i}", radius * 0.12, loc + v * radius * 0.48, 8, 6, dark))
-    parts += C.eyes(name, radius * 0.8, radius * 0.25, spacing=radius * 0.4, r=radius * 0.2, pupil=radius * 0.1)
-    parts.append(C.smile(name, radius * 0.9, -radius * 0.15, radius * 0.25, thickness=radius * 0.05))
-    if boss:
-        gold = C.material("Gold", (1.0, 0.85, 0.3), 0.4, metallic=0.5)
-        crown = C.add_cylinder(f"{name}_crown", radius * 0.45, radius * 0.3, (0, 0, radius * 1.05), (0, 0, 0), 8, gold)
-        parts.append(crown)
-        for i in range(8):
-            a = i * math.pi / 4
-            parts.append(C.add_cone(f"{name}_crownspike{i}", radius * 0.08, 0.0, radius * 0.3, (math.cos(a) * radius * 0.42, math.sin(a) * radius * 0.42, radius * 1.3), (0, 0, 0), 6, gold))
-    o = C.join(parts, name)
-    C.shade_smooth(o, 50)
-    return o
+def build_virus():
+    """かぜウイルス。絵から 3D 化した 本番の 形は blender/virus.py に ある。"""
+    return VIRUS.build_virus()
+
+
+def build_boss_virus():
+    """かぜウイルスだいおう。絵から 3D 化した 本番の 形は blender/boss_virus.py に ある（体・トゲ・顔は virus.py と 共通）。"""
+    return BOSS_VIRUS.build_boss_virus()
 
 
 def build_cholesterol():
@@ -288,8 +271,8 @@ BUILDERS = {
     "mushiba": build_mushiba,
     "pylori": build_pylori,
     "akudama": build_akudama,
-    "virus": lambda: build_virus("virus", 0.45),
-    "boss_virus": lambda: build_virus("boss_virus", 0.9, boss=True),
+    "virus": build_virus,
+    "boss_virus": build_boss_virus,
     "cholesterol": build_cholesterol,
     "food": build_food,
     "dust": build_dust,

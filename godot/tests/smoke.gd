@@ -209,6 +209,12 @@ func _ready() -> void:
 				await _check_intro_lines("lungs")
 				_check_glb_faces()
 				await _check_attack_facing()
+				_check_virus_sizes()
+				await _check_virus_play()
+				await _check_boss_lid()
+				await _check_boss_arrow()
+				await _check_boss_arrow_clear()
+				await _check_boss_fight()
 			if _only_place == "" or _only_place == "brain":
 				await _check_overview_back()
 				await _check_neuron_stand()
@@ -5904,7 +5910,19 @@ func _check_glb_faces() -> void:
 		var happy := m.find_child("MouthHappy", true, false) as Node3D
 		var tired := m.find_child("FaceTired", true, false) as Node3D
 		var rest := m.find_child("MouthRest", true, false) as Node3D
-		if before != null or tired != null or rest != null:
+		var face_rest := m.find_child("FaceRest", true, false) as Node3D
+		var face_hurt := m.find_child("FaceHurt", true, false) as Node3D
+		if face_rest != null or face_hurt != null:
+			# てきの 顔（ウイルスだいおう）：見せる だけでは いたずら顔 だけ、hurt で びっくり 顔 だけ
+			multi += 1
+			if face_rest == null or face_hurt == null or not face_rest.visible or face_hurt.visible:
+				_fail("glb faces: %s を 見せる だけで 顔が ちがう：FaceRest %s、FaceHurt %s（いたずら顔 だけの はず）" % [
+					kind, face_rest.visible if face_rest else "-", face_hurt.visible if face_hurt else "-"])
+			else:
+				Friend.show_face(m, false, true, true)
+				if face_rest.visible or not face_hurt.visible:
+					_fail("glb faces: %s を びっくり 顔に しても 顔が かさなる（FaceRest %s、FaceHurt %s）" % [kind, face_rest.visible, face_hurt.visible])
+		elif before != null or tired != null or rest != null:
 			multi += 1
 			if (happy != null and happy.visible) or (tired != null and tired.visible) or (before != null and not before.visible) or (rest != null and not rest.visible):
 				_fail("glb faces: %s を 見せる だけで 顔が ちがう：FaceBefore %s、MouthRest %s、FaceTired %s、MouthHappy %s（ふだんの 顔 だけの はず）" % [
@@ -5916,8 +5934,8 @@ func _check_glb_faces() -> void:
 		elif happy != null and not happy.visible:
 			_fail("glb faces: %s の MouthHappy が かくれた（ほかの 顔の 無い GLB は そのまま 見せる）" % kind)
 		m.free()
-	if multi < 2:
-		_fail("glb faces: 顔を 切りかえる GLB が 2 こ ない（はっけっきゅう・せっけっきゅう。あったのは %d こ）" % multi)
+	if multi < 3:
+		_fail("glb faces: 顔を 切りかえる GLB が 3 こ ない（はっけっきゅう・せっけっきゅう・ウイルスだいおう。あったのは %d こ）" % multi)
 	else:
 		_info("glb faces: 顔を 切りかえる GLB %d こ、ふだんの 顔だけ" % multi)
 
@@ -5982,6 +6000,788 @@ func _check_attack_facing() -> void:
 		_fail("%s: たたいた あと てきに うしろを 見せる（120° より 外を %.2f 秒）" % [where, worst])
 	else:
 		_info("%s: たたいた %d 回、てきから 120° より 外を むいた いちばん 長い 時間 %.2f 秒" % [where, hits, worst])
+
+
+## ウイルスと だいおうの 大きさ：絵から 作った GLB の 大きさ（ウイルスは トゲこみ はば VIRUS_ACROSS m）と、ゲームの 当たり
+## （ウイルスの CONFIG、だいおうの fit と 当たりの 球）が 記録の 数と 合う（モデルや 数を かえたら 両方 見なおす）
+const VIRUS_ACROSS := 1.26     # 高さ（上下の トゲこみ）。はばは よこの トゲが 少し みじかいので 1.19
+const VIRUS_WIDE := 1.19
+const VIRUS_BODY_R := 0.41     # 体の 球の 半径（0.293 × 1.4）
+const BOSS_TALL := 4.0
+const BOSS_BODY_R_ART := 1.28  # だいおうの 体の 球の 半径（絵の 大きさ。GLB の m）
+const BOSS_TOUCH_OVER := 0.35  # ハートが へる 球は 体の 球より この m まで 大きくて よい（前の わくと ふたが 出る ぶん）
+const BOSS_HIT_MIN := 2.6      # おくすりが 当たる 球（前と 同じ。小さく すると ひらいた だいおうに 当てにくく なる）
+func _check_virus_sizes() -> void:
+	var where := "virus sizes"
+	var v := ModelLib.character("virus", 0.45)
+	var vb := ModelLib._aabb(v)
+	v.free()
+	var cfg: Dictionary = Enemy.CONFIG["virus"]
+	if absf(vb.size.x - VIRUS_WIDE) > 0.03 or absf(vb.size.y - VIRUS_ACROSS) > 0.03:
+		_fail("%s: ウイルスの GLB の はば %.2f・高さ %.2f m（%.2f・%.2f の はず）" % [where, vb.size.x, vb.size.y, VIRUS_WIDE, VIRUS_ACROSS])
+	elif float(cfg["touch_r"]) > VIRUS_BODY_R + 0.15:
+		# 船の 当たり（0.7）は 船の 形と ほぼ 同じ。touch_r が 体の 球より 0.15 m いじょう 大きいと、ハートが へる とき 体と 船の あいだが あいて 見える
+		_fail("%s: ウイルスの touch_r %.2f が 大きすぎる（体の 球 %.2f m。ハートが へる とき 体が 船に ふれて 見えない）" % [where, cfg["touch_r"], VIRUS_BODY_R])
+	elif float(cfg.get("hit_r", cfg["touch_r"])) < 0.8:
+		_fail("%s: ウイルスに おくすりが 当たる 球 %.2f m が 前（0.8）より 小さい" % [where, cfg.get("hit_r", cfg["touch_r"])])
+	else:
+		_info("%s: ウイルス はば %.2f m、radius %.2f、touch_r %.2f、hit_r %.2f" % [where, vb.size.x, cfg["radius"], cfg["touch_r"], cfg.get("hit_r", -1.0)])
+	var b := ModelLib.character("boss_virus", 2.4)
+	ModelLib.fit(b, Boss.FIT_R)
+	var bb := ModelLib._aabb(b)
+	var tall := maxf(bb.size.y, bb.size.x) * b.scale.x
+	var body_r := BOSS_BODY_R_ART * b.scale.x
+	b.free()
+	if absf(tall - BOSS_TALL) > 0.05:
+		_fail("%s: だいおうの いちばん 長い 辺 %.2f m（%.2f の はず）" % [where, tall, BOSS_TALL])
+	elif Boss.TOUCH_R > body_r + BOSS_TOUCH_OVER:
+		_fail("%s: だいおうの ハートが へる 球 %.2f m が 体の 球 %.2f m より %.2f m いじょう 大きい（ハートが へる とき 体が 船に ふれて 見えない）" % [where, Boss.TOUCH_R, body_r, BOSS_TOUCH_OVER])
+	elif Boss.HIT_R < BOSS_HIT_MIN:
+		_fail("%s: だいおうに おくすりが 当たる 球 %.2f m が 前（%.2f）より 小さい" % [where, Boss.HIT_R, BOSS_HIT_MIN])
+	else:
+		_info("%s: だいおう いちばん 長い 辺 %.2f m、体の 球 %.2f、ハートの 球 %.2f、おくすりの 球 %.2f" % [where, tall, body_r, Boss.TOUCH_R, Boss.HIT_R])
+
+
+## ウイルスの 遊び：(1) おくすりは 前と 同じ 当たり（ねらいが よこに 1.0 m ずれても 当たる。hit_r 0.8 ＋ たま 0.35。
+## ハートの 球 touch_r だけ では 当たらない ずれ）。(2) 船が 10 m より 近いと 顔を 船へ 向ける（face_player。前は くるくる 回った）
+func _check_virus_play() -> void:
+	var where := "virus play"
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss:
+			e.process_mode = Node.PROCESS_MODE_DISABLED
+		elif e.get("kind") == "virus":
+			e.take_hit(99)
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	await get_tree().physics_frame
+	# (1) 宙に とめた ウイルスを よこに ずらして うつ
+	var c: Vector3 = p.global_position + Vector3(0, 6.0, -30.0)
+	var hits := 0
+	for k in 4:
+		var v = lvl.spawn_enemy_at("virus", c)
+		await get_tree().physics_frame
+		v.set_physics_process(false)
+		v.global_position = c
+		var a: float = TAU * k / 4.0
+		var dir: Vector3 = Vector3(cos(a), 0, sin(a))
+		var pr = preload("res://src/player/projectile.gd").new()
+		pr.direction = dir
+		lvl.add_child(pr)
+		pr.global_position = c - dir * 5.0 + dir.cross(Vector3.UP).normalized() * 1.0
+		for i in 40:
+			await get_tree().physics_frame
+		if not is_instance_valid(v) or not v.alive:
+			hits += 1
+		elif is_instance_valid(v):
+			v.take_hit(99)
+		if is_instance_valid(pr):
+			pr.queue_free()
+		await get_tree().physics_frame
+	# (2) うごく ウイルスと 6 m はなれた 船：ウイルスが 7 m より 近い あいだ、顔が 船から 60° より 外の 時間（はじめの 1 秒は ふりむく 時間）
+	var inward := Vector3(0, 0, -1)
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss:
+			inward = e.global_position - p.global_position
+	inward.y = 0.0
+	inward = inward.normalized()
+	var v2 = lvl.spawn_enemy_at("virus", p.global_position + inward * 6.0)
+	var off := 0.0
+	var near := 0.0
+	var t := 0.0
+	while t < 6.0:
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		# 船は ウイルスから 5 m に ついて いく（ウイルスは はいの ゆかの 坂を うろうろ する）
+		var aw: Vector3 = p.global_position - v2.global_position
+		aw.y = 0.0
+		if aw.length() > 0.1:
+			var np: Vector3 = v2.global_position + aw.normalized() * 5.0
+			p.global_position = Vector3(np.x, p.global_position.y, np.z)
+		var to: Vector3 = p.global_position - v2.global_position
+		to.y = 0.0
+		var fwd: Vector3 = -v2.model.global_transform.basis.z
+		fwd.y = 0.0
+		if t > 1.0 and to.length() < 7.0:
+			near += dt
+			if rad_to_deg(fwd.angle_to(to)) > 60.0:
+				off += dt
+	if hits < 4:
+		_fail("%s: よこに 1.0 m ずれた おくすりが %d / 4 しか 当たらない（前の 当たり 0.8 m）" % [where, hits])
+	elif near < 1.0:
+		_fail("%s: ウイルスが 船の 7 m より 近くに いた 時間が %.2f 秒（たしかめられない）" % [where, near])
+	elif off > 0.3:
+		_fail("%s: 7 m より 近い ウイルスの 顔が 船から 60° より 外を むいた 時間 %.2f 秒（%.2f 秒の うち。顔を 船へ 向けて いない）" % [where, off, near])
+	else:
+		_info("%s: よこ 1.0 m の おくすり %d / 4、7 m より 近い %.2f 秒の うち 顔が 船から それた 時間 %.2f 秒" % [where, hits, near, off])
+
+
+## だいおうの ふた（boss.gd）：GLB の Lid と Core が あり、ひらく ときは Lid が 手前下へ LID_OPEN_DEG まわって Core と びっくり 顔が 見え、
+## とじると もどって Core が かくれ、いたずら顔に もどる。ひらいて いる あいだ（ふたが 9 わり いじょう）は、船が まわりを
+## まわって も 体の 前を 船へ 向ける（前と 船への 向きの 角が OPEN_FACE_MAX 度 より 小さい）。ひらいた ふたは ゆかに もぐらない（LID_FLOOR_MIN）
+const OPEN_FACE_MAX := 30.0
+const LID_MIN_DEG := 90.0      # ふたは すくなくとも この 角 ひらく（それより 少ないと 前から コアが かくれる）
+const CORE_HIDDEN_MAX := 0.2   # ひらいた とき、体の 前から 見て ふたが コアの はこを かくして よい わり
+func _check_boss_lid() -> void:
+	var where := "boss lid"
+	if Boss.LID_OPEN_DEG < LID_MIN_DEG:
+		_fail("%s: ふたの ひらく 角 %.0f° が %.0f° より 小さい" % [where, Boss.LID_OPEN_DEG, LID_MIN_DEG])
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null:
+		_fail("%s: だいおうが いない" % where)
+		return
+	if boss.lid == null or boss.core == null or not boss.model.is_ancestor_of(boss.core):
+		_fail("%s: GLB に Lid か Core が ない（前の まんなかの 球の まま）" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	var face_rest := boss.model.find_child("FaceRest", true, false) as Node3D
+	var face_hurt := boss.model.find_child("FaceHurt", true, false) as Node3D
+	var ang := 0.0
+	var t := 0.0
+	var opened := 0
+	var closed_ok := 0
+	var worst := 0.0
+	var open_frames := 0
+	var bad := ""
+	var was_weak := boss.weak
+	var since := 0.0
+	var core_hidden := -1.0
+	var lid_gap := 99.0
+	while t < 30.0 and opened < 2 and bad == "":
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		since += dt
+		# 船は だいおうの まわり 10 m を ゆっくり まわる（23°/秒）。ちいさい ウイルスは けす
+		ang += 0.4 * dt
+		var bc: Vector3 = boss.global_position
+		p.global_position = Vector3(bc.x + cos(ang) * 10.0, p.global_position.y, bc.z + sin(ang) * 10.0)
+		p.velocity = Vector3.ZERO
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e != boss and e.get("alive"):
+				e.take_hit(99)
+		if boss.weak != was_weak:
+			was_weak = boss.weak
+			since = 0.0
+			if not boss.weak:
+				opened += 1
+		var settled := since > Boss.LID_TIME + 0.1
+		if settled and boss.weak:
+			var rx := rad_to_deg(boss.lid.rotation.x)
+			if absf(rx + Boss.LID_OPEN_DEG) > 3.0 or not boss.core.is_visible_in_tree() or (face_hurt and not face_hurt.visible) or (face_rest and face_rest.visible):
+				bad = "ひらいた のに ふた %.0f°、Core %s、FaceHurt %s、FaceRest %s" % [rx, boss.core.is_visible_in_tree(), face_hurt.visible if face_hurt else "-", face_rest.visible if face_rest else "-"]
+		elif settled and not boss.weak:
+			var rx := rad_to_deg(boss.lid.rotation.x)
+			if absf(rx) > 1.0 or boss.core.is_visible_in_tree() or (face_rest and not face_rest.visible) or (face_hurt and face_hurt.visible):
+				bad = "とじた のに ふた %.0f°、Core %s、FaceRest %s、FaceHurt %s" % [rx, boss.core.is_visible_in_tree(), face_rest.visible if face_rest else "-", face_hurt.visible if face_hurt else "-"]
+			else:
+				closed_ok += 1
+		if boss.lid_amount() > 0.02:
+			lid_gap = minf(lid_gap, _lid_floor_gap(boss, lvl))
+		if boss.weak and boss.lid_amount() > 0.9:
+			open_frames += 1
+			worst = maxf(worst, boss.front_angle_to(p.global_position))
+			if boss.lid_amount() >= 1.0:
+				core_hidden = maxf(core_hidden, _core_hidden_by_lid(boss))
+	# おわんの ふち（ゆかが 坂で 上がる 所）：だいおうを LID_EDGE_AT に 置き、船は 坂の 上 LID_EDGE_SHIP m で だいおうを 向く。
+	# ひらく 前から とじる まで ふたと ゆかの すきまを はかる（毎回 同じ 置きかた。前は 走りごとに 0.13〜0.61 m と ばらついた）
+	var edge_gaps: Array[String] = []
+	var edge_min := 99.0
+	if bad == "":
+		for at: Vector3 in LID_EDGE_AT:
+			var g := await _lid_edge_gap(boss, lvl, p, at)
+			edge_gaps.append("(%.0f, %.0f) %.2f m" % [at.x, at.z, g])
+			edge_min = minf(edge_min, g)
+		if edge_min < LID_FLOOR_MIN:
+			bad = "おわんの ふちで ひらいた ふたの いちばん 下が ゆかから %.2f m（%.2f m より 上の はず。boss.gd の _lid_lift_need。%s）" % [edge_min, LID_FLOOR_MIN, "、".join(edge_gaps)]
+	# やっつけた 見た目（enemy.gd の fx_center・fx_size）は モデルの はこの まん中で、体より 大きい
+	var mb := ModelLib._aabb(boss.model)
+	var mc: Vector3 = boss.model.global_transform * mb.get_center()
+	var fx_off: float = boss.fx_center().distance_to(mc)
+	if bad == "" and fx_off > 0.3:
+		bad = "やっつけた 見た目の まん中が モデルの まん中から %.2f m ずれる" % fx_off
+	elif bad == "" and boss.fx_size() < 1.3:
+		bad = "やっつけた 見た目の 大きさ %.2f 倍（だいおうの 体の 中に おさまる）" % boss.fx_size()
+	elif bad == "" and lid_gap < LID_FLOOR_MIN:
+		bad = "ひらいた ふたの いちばん 下が ゆかに %.2f m もぐる（ゆかより %.2f m 上の はず。boss.gd の LID_LIFT）" % [-lid_gap, LID_FLOOR_MIN]
+	elif bad == "" and core_hidden > CORE_HIDDEN_MAX:
+		bad = "ひらいた ふたが 体の 前から 見て コアの はこの %.0f%% を かくす（%.0f%% まで）" % [core_hidden * 100.0, CORE_HIDDEN_MAX * 100.0]
+	if bad != "":
+		_fail("%s: %s" % [where, bad])
+	elif opened < 2 or open_frames < 60 or closed_ok < 60:
+		_fail("%s: %.0f 秒で ひらいて とじたのが %d 回（ひらいた フレーム %d、とじた フレーム %d）" % [where, t, opened, open_frames, closed_ok])
+	elif worst > OPEN_FACE_MAX:
+		_fail("%s: ひらいて いる あいだに 体の 前が 船から %.0f° それた（%.0f° まで）" % [where, worst, OPEN_FACE_MAX])
+	else:
+		_info("%s: ひらいて とじた %d 回、ひらいた あいだの 前と 船の 角 いちばん 大きくて %.1f°、ひらいた ふたが かくす コア %.0f%%、ふたと ゆかの すきま いちばん 小さくて %.2f m（おわんの ふち %s）、やっつけた 見た目 まん中の ずれ %.2f m・大きさ %.1f 倍" % [where, opened, worst, core_hidden * 100.0, lid_gap, "、".join(edge_gaps), fx_off, boss.fx_size()])
+
+
+## おわんの ふちの 置き場所（だいおうの 足もと。船は おわんの まん中から 外へ LID_EDGE_SHIP m）
+const LID_EDGE_AT := [Vector3(0, 0, 25.0), Vector3(0, 0, 27.3), Vector3(-18.0, 0, 18.0)]
+const LID_EDGE_SHIP := 6.0
+func _lid_edge_gap(boss: Boss, lvl: Node, p: Node3D, at: Vector3) -> float:
+	var out := Vector3(at.x, 0.0, at.z).normalized()
+	var sp := at + out * LID_EDGE_SHIP
+	var by := _floor_y_at(lvl, at)
+	var py := _floor_y_at(lvl, sp)
+	boss.speed = 0.0
+	boss.weak = false
+	boss._cycle = 99.0
+	boss.global_position = Vector3(at.x, by + Boss.HOVER, at.z)
+	boss.velocity = Vector3.ZERO
+	var g := 99.0
+	var t := -1.5
+	var seen_open := false
+	while t < 6.0:
+		# はじめの 1.5 秒は ふたを とじて 置き場所に なじませる（ひらいた まま 動かすと、うく 高さが おいつく 前に はかって しまう）
+		if t >= 0.0 and boss._cycle > 50.0:
+			boss._cycle = Boss.LIFT_EARLY + 0.4
+		p.global_position = Vector3(sp.x, py + 1.2, sp.z)
+		p.velocity = Vector3.ZERO
+		p.heading = -out
+		boss.global_position.x = at.x
+		boss.global_position.z = at.z
+		boss.velocity.x = 0.0
+		boss.velocity.z = 0.0
+		_kill_small_viruses(boss)
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if t >= 0.0 and boss.lid_amount() > 0.02:
+			g = minf(g, _lid_floor_gap(boss, lvl))
+		if boss.lid_amount() >= 1.0:
+			seen_open = true
+		if seen_open and boss.lid_amount() <= 0.0:
+			break
+	return g if seen_open else -99.0
+
+
+func _floor_y_at(lvl: Node, at: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(at.x, 40.0, at.z), Vector3(at.x, -60.0, at.z), 1)
+	q.hit_back_faces = false   # へやの 天井（外から 見ると うら）を とおりぬけて ゆかへ
+	q.exclude = [lvl.player.get_rid()]
+	for e in get_tree().get_nodes_in_group("enemy"):
+		q.exclude.append(e.get_rid())
+	var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+	return 0.0 if hit.is_empty() else float(hit["position"].y)
+
+
+## ひらいた ふたの いちばん 下の 点と、その 真下の ゆか（レイヤー 1）の あいだ（m。マイナスは もぐって いる）
+const LID_FLOOR_MIN := 0.05
+var _lid_pts: Array = []
+func _lid_floor_gap(boss: Boss, lvl: Node) -> float:
+	if _lid_pts.is_empty():
+		for mi: MeshInstance3D in boss.lid.find_children("*", "MeshInstance3D", true, false) + ([boss.lid] if boss.lid is MeshInstance3D else []):
+			var pts := PackedVector3Array()
+			for si in mi.mesh.get_surface_count():
+				pts.append_array(mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+			_lid_pts.append([mi, pts])
+	var low := Vector3(0, 1e9, 0)
+	for pair in _lid_pts:
+		if not is_instance_valid(pair[0]):
+			continue
+		var xf: Transform3D = pair[0].global_transform
+		for v in pair[1]:
+			var w: Vector3 = xf * v
+			if w.y < low.y:
+				low = w
+	if low.y > 1e8:
+		return 99.0
+	var q := PhysicsRayQueryParameters3D.create(low + Vector3.UP * 6.0, low + Vector3.DOWN * 20.0, 1)
+	q.exclude = [boss.get_rid(), lvl.player.get_rid()]
+	var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+	return 99.0 if hit.is_empty() else low.y - float(hit["position"].y)
+
+
+## 体の 前（モデルの −Z）から まっすぐ 見た とき、Lid の はこが Core の はこを かくす わり（0〜1）
+func _core_hidden_by_lid(boss: Boss) -> float:
+	var fw: Vector3 = -boss.model.global_transform.basis.z.normalized()
+	var right := fw.cross(Vector3.UP).normalized()
+	var up := right.cross(fw).normalized()
+	var rc := _front_rect(boss.core, right, up)
+	var rl := _front_rect(boss.lid, right, up)
+	if rc.get_area() <= 0.0:
+		return 1.0
+	return rc.intersection(rl).get_area() / rc.get_area()
+
+
+func _front_rect(n: Node3D, right: Vector3, up: Vector3) -> Rect2:
+	var r := Rect2()
+	var first := true
+	for mi in n.find_children("*", "MeshInstance3D", true, false) + ([n] if n is MeshInstance3D else []):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		var b := m.get_aabb()
+		for i in 8:
+			var c: Vector3 = m.global_transform * (b.position + b.size * Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1))
+			var q := Vector2(c.dot(right), c.dot(up))
+			if first:
+				r = Rect2(q, Vector2.ZERO)
+				first = false
+			else:
+				r = r.expand(q)
+	return r
+
+
+## 船の 矢印（player.gd）は 子どもが 見る 所に かぶさらない：
+## (1) 行き先が はっけっきゅうで、船の ARROW_TEST_D m まえで だいおうが ひらいて いる → 矢印は ふたと コアから よこへ どく（出て いる）
+## (2) 行き先が だいおうの とき（はっけっきゅうを おうえんした あと）→ 矢印は 出ない（boss.gd の holds_arrow）
+## (3) 船の ARROW_TEST_D m まえに とまった かぜウイルス → 矢印は 体と 顔から よこへ どく
+const ARROW_TEST_D := 8.0
+const KNOCK_MAX := 1.0
+func _check_boss_arrow() -> void:
+	var where := "boss arrow"
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null or boss.core == null:
+		_fail("%s: だいおうか コアが いない" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	boss.speed = 0.0
+	boss._spawn_t = 9999.0
+	var dir: Vector3 = p.global_position - boss.global_position
+	dir.y = 0.0
+	dir = dir.normalized()
+	var res := []
+	for k in 2:
+		if k == 1:
+			for m in lvl.missions:
+				if m.type == "cheer":
+					m.done = true
+		var spot: Vector3 = boss.global_position + dir * ARROW_TEST_D
+		var n := 0
+		var shown := 0
+		var on := 0
+		boss._cycle = minf(boss._cycle, 0.05) if not boss.weak else boss._cycle
+		var t := 0.0
+		while t < 6.0 and n < 90:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			_kill_small_viruses(boss)
+			p.global_position = Vector3(spot.x, p.global_position.y, spot.z)
+			p.velocity = Vector3.ZERO
+			p.heading = -dir
+			if t < 0.2:
+				lvl.camera.snap_to_target()
+			await get_tree().process_frame
+			if not boss.weak or boss.lid_amount() < 0.9:
+				continue
+			n += 1
+			if p.arrow.is_visible_in_tree():
+				shown += 1
+				on += _arrow_over(p, boss.core.global_position, 0.44 * boss.model.scale.x)
+		res.append([n, shown, on])
+	# (3) かぜウイルス：船の よこ むき（だいおうが 画面に 入らない 向き）の まえに とめる
+	var side: Vector3 = dir.cross(Vector3.UP).normalized()
+	var ship: Vector3 = p.global_position
+	var v = lvl.spawn_enemy_at("virus", ship + side * ARROW_TEST_D)
+	for m in lvl.missions:
+		if m.type == "cheer":
+			m.done = false
+	var vn := 0
+	var vshown := 0
+	var von := 0
+	for i in 120:
+		await get_tree().physics_frame
+		if i == 30:
+			v.set_physics_process(false)
+		p.global_position = Vector3(ship.x, p.global_position.y, ship.z)
+		p.velocity = Vector3.ZERO
+		p.heading = side
+		if i == 30:
+			lvl.camera.snap_to_target()
+		await get_tree().process_frame
+		if i < 40 or not is_instance_valid(v):
+			continue
+		vn += 1
+		if p.arrow.is_visible_in_tree():
+			vshown += 1
+			von += _arrow_over(p, v.fx_center(), 0.45)
+	if is_instance_valid(v):
+		v.take_hit(99)
+	# (4) おくすりの はねかえり（boss.gd の KNOCK）：ひらいた だいおうに 1 発 当てて 1 秒。下がる きょりが KNOCK_MAX m まで
+	#     （前は 1 発 約 3 m 下がり、はいの 坂を 上って 画面の 上から 出た）
+	if not boss.weak:
+		boss._cycle = 0.01
+	for i in 30:
+		if boss.weak and boss._cycle > 1.5:
+			break
+		await get_tree().physics_frame
+	var bx: Vector3 = boss.global_position
+	boss.take_hit(1, bx + dir * 6.0)
+	for i in 60:
+		await get_tree().physics_frame
+	var pushed: Vector3 = boss.global_position - bx
+	pushed.y = 0.0
+	var a: Array = res[0]
+	var b: Array = res[1]
+	if a[0] < 30 or b[0] < 30 or vn < 30:
+		_fail("%s: しらべた コマが たりない（ひらいた だいおう %d・%d、ウイルス %d）" % [where, a[0], b[0], vn])
+	elif a[2] > 0:
+		_fail("%s: 行き先が はっけっきゅうの とき、矢印が ひらいた だいおうの コアに かぶさる（%d / %d コマ）" % [where, a[2], a[0]])
+	elif a[1] < a[0] / 2:
+		_fail("%s: 行き先が はっけっきゅうの とき、矢印が ほとんど 出ない（%d / %d コマ。かくすのでは なく よこへ どける）" % [where, a[1], a[0]])
+	elif b[1] > 0:
+		_fail("%s: 行き先が だいおうで、%.0f m まえに 見えて いるのに 矢印が 出る（%d / %d コマ。ふたと コアに かぶさる）" % [where, ARROW_TEST_D, b[1], b[0]])
+	elif von > 0:
+		_fail("%s: 矢印が %.0f m まえの かぜウイルスに かぶさる（%d / %d コマ）" % [where, ARROW_TEST_D, von, vn])
+	elif pushed.length() > KNOCK_MAX:
+		_fail("%s: おくすり 1 発で だいおうが %.2f m 下がる（%.2f m まで）" % [where, pushed.length(), KNOCK_MAX])
+	elif vshown < vn / 2:
+		_fail("%s: まえに かぜウイルスが いると 矢印が ほとんど 出ない（%d / %d コマ）" % [where, vshown, vn])
+	else:
+		_info("%s: ひらいた だいおう（行き先 はっけっきゅう）矢印 %d / %d コマ・コアに かぶさる 0、行き先 だいおう 矢印 0 / %d、かぜウイルス 矢印 %d / %d・かぶさる 0、おくすり 1 発で 下がる %.2f m" % [where, a[1], a[0], b[0], vshown, vn, pushed.length()])
+
+
+## 矢印と だいおう ぜんぶ（体・トゲ・王冠・ふた）：行き先が はっけっきゅうの とき、船の まえ ARROW_CLEAR_D m（正面と 60° よこ）、
+## ふたが ひらいた ときと とじた とき、だいおうが 画面に いる コマで、だいおうの メッシュの 点が 画面に うつる 所が 矢じるしの 円
+## （ARROW_HALF）に 1 つも 入らない。矢印は となりの コマから ARROW_JUMP_MAX px より 大きく とばない（左右に いったり きたり しない）。
+## よけた 矢印は HUD の 札（ミッション・ピコの ふきだし）の 下に もぐらない（札は はんとうめいで、下の 矢印が 見えない）
+## 前の しらべは コアだけ 見て いて、矢印が よこの トゲや 王冠の 上に のって いた
+const ARROW_CLEAR_D := [6.0, 8.0, 14.0]
+const ARROW_JUMP_MAX := 24.0
+func _check_boss_arrow_clear() -> void:
+	var where := "boss arrow clear"
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null:
+		_fail("%s: だいおうが いない" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	boss.speed = 0.0
+	boss._spawn_t = 9999.0
+	# メッシュの 点（モデルの 中の 位置）を 1 回 あつめる
+	var meshes: Array = []
+	for mi: MeshInstance3D in boss.model.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		var pts := PackedVector3Array()
+		for si in mi.mesh.get_surface_count():
+			pts.append_array(mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+		meshes.append([mi, pts])
+	var base: Vector3 = p.global_position - boss.global_position
+	base.y = 0.0
+	base = base.normalized()
+	var frames := 0
+	var shown := 0
+	var over := 0
+	var worst_jump := 0.0
+	var under_hud := 0
+	var dodged := 0
+	var jump_at := ""
+	var hud_at := ""
+	var bad := ""
+	# ポーズ：[ひらいた, 角, きょり, 船の 向きの ずれ（度。＋で だいおうが 画面の 右へ）, だいおうの 置き場所（null は もとの 所）]
+	var home: Vector3 = boss.global_position
+	var poses: Array = []
+	for weak in [true, false]:
+		for ang in [0.0, 60.0]:
+			for d in ARROW_CLEAR_D:
+				poses.append([weak, ang, d, 0.0, null])
+	# だいおうが 画面の 右（ミッションの 札の 下）に うつる：いちばん 近い よけ先が 札に かかる
+	for weak in [true, false]:
+		for d in [6.0, 8.0]:
+			poses.append([weak, 0.0, d, ARROW_RIGHT_YAW, null])
+	# おわんの ふち（だいおうが 坂の 上で ゆれる。前は ここで 矢印が 169 px とんだ）
+	for weak in [true, false]:
+		for ang in [0.0, 60.0]:
+			poses.append([weak, ang, 8.0, 0.0, ARROW_EDGE_AT])
+	var right_x := 0.0
+	for pose in poses:
+		var weak: bool = pose[0]
+		var ang: float = pose[1]
+		var d: float = pose[2]
+		var at: Vector3 = home if pose[4] == null else pose[4]
+		if pose[4] != null:
+			at.y = _floor_y_at(lvl, at) + Boss.HOVER
+		boss.global_position = at
+		boss.velocity = Vector3.ZERO
+		boss.weak = weak
+		boss._cycle = 99.0
+		# おわんの ふちでは 船は おわんの まん中がわ（坂の 下）から 見上げる
+		var dir: Vector3 = (base if pose[4] == null else -base).rotated(Vector3.UP, deg_to_rad(ang))
+		var spot: Vector3 = at + dir * d
+		var py: float = p.global_position.y if pose[4] == null else _floor_y_at(lvl, spot) + 1.2
+		var last := Vector2.INF
+		for i in 50:
+			await get_tree().physics_frame
+			_kill_small_viruses(boss)
+			p.global_position = Vector3(spot.x, py if i < 2 else p.global_position.y, spot.z)
+			p.velocity = Vector3.ZERO
+			p.heading = (-dir).rotated(Vector3.UP, deg_to_rad(pose[3]))
+			boss.global_position.x = at.x
+			boss.global_position.z = at.z
+			if i == 2:
+				lvl.camera.snap_to_target()
+			await get_tree().process_frame
+			if i < 20:
+				continue
+			var cam := get_viewport().get_camera_3d()
+			var vs := get_viewport().get_visible_rect().size
+			if cam == null or cam.is_position_behind(boss.global_position):
+				continue
+			if not get_viewport().get_visible_rect().has_point(cam.unproject_position(boss.global_position)):
+				continue
+			frames += 1
+			if pose[3] != 0.0:
+				right_x = maxf(right_x, cam.unproject_position(boss.global_position).x)
+			if not p.arrow.is_visible_in_tree():
+				last = Vector2.INF
+				continue
+			shown += 1
+			var ac := cam.unproject_position(p.arrow.global_position)
+			if last != Vector2.INF:
+				if ac.distance_to(last) > worst_jump:
+					worst_jump = ac.distance_to(last)
+					jump_at = "%s・%.0f m・%.0f°%s" % ["ひらいた" if weak else "とじた", d, ang, "・ふち" if pose[4] != null else ("・右" if pose[3] != 0.0 else "")]
+			last = ac
+			var rr: float = p.ARROW_HALF * vs.y
+			# よけた 矢印が 札の 下（札の 四角に 矢じるしの 円が かかる）。よけて いない コマ（ピコの ふきだしが 船の 上の
+			# ふだんの 矢印に かかる など）は この しらべの 外
+			if p.arrow_dodged:
+				dodged += 1
+				for key in ["missions", "pico", "guide", "pocket"]:
+					var hr: Rect2 = Game.hud.hud_rects().get(key, Rect2())
+					if hr.size.x > 0.0 and hr.grow(rr * 0.5).has_point(ac):
+						under_hud += 1
+						if hud_at == "":
+							hud_at = "%s・%.0f m・%.0f°・%s" % ["ひらいた" if weak else "とじた", d, ang, key]
+						break
+			var hit := false
+			for pair in meshes:
+				var mi: MeshInstance3D = pair[0]
+				if not mi.is_visible_in_tree():
+					continue
+				var xf: Transform3D = mi.global_transform
+				var pts: PackedVector3Array = pair[1]
+				for k in range(0, pts.size(), 2):
+					if cam.unproject_position(xf * pts[k]).distance_to(ac) < rr:
+						hit = true
+						break
+				if hit:
+					break
+			if hit:
+				over += 1
+				if bad == "":
+					bad = "%s・%.0f m・%.0f°" % ["ひらいた" if weak else "とじた", d, ang]
+	if frames < 200:
+		_fail("%s: しらべた コマが たりない（%d）" % [where, frames])
+	elif over > 0:
+		_fail("%s: 行き先が はっけっきゅうの とき、矢印が だいおう（体・トゲ・王冠・ふた）に かさなる（%d / %d コマ。はじめは %s）" % [where, over, shown, bad])
+	elif shown < frames / 2:
+		_fail("%s: 矢印が ほとんど 出ない（%d / %d コマ。かくすのでは なく よこへ どける）" % [where, shown, frames])
+	elif worst_jump > ARROW_JUMP_MAX:
+		_fail("%s: 矢印が となりの コマから %.0f px とぶ（%.0f px まで。左右に いったり きたり する。%s）" % [where, worst_jump, ARROW_JUMP_MAX, jump_at])
+	elif under_hud > 0:
+		_fail("%s: よけた 矢印が HUD の 札（ミッション・ピコ）の 下に もぐる（%d / %d コマ。はじめは %s）" % [where, under_hud, dodged, hud_at])
+	elif right_x < ARROW_RIGHT_MIN_X:
+		_fail("%s: 右に よせた ポーズで だいおうが 画面の x %.0f px（%.0f px より 右の はず。ARROW_RIGHT_YAW）" % [where, right_x, ARROW_RIGHT_MIN_X])
+	elif dodged < shown / 2:
+		_fail("%s: よけた コマが すくない（%d / %d。しらべが きいて いない）" % [where, dodged, shown])
+	else:
+		_info("%s: だいおうが 画面に いる %d コマ（%s m、正面と 60°、ひらいた・とじた ＋ 画面の 右 %.0f px・おわんの ふち）で 矢印 %d コマ（よけた %d）、だいおうに かさなる 0、HUD の 札の 下 0、となりの コマからの とび いちばん 大きくて %.0f px（%s）" % [where, frames, ARROW_CLEAR_D, right_x, shown, dodged, worst_jump, jump_at])
+
+
+## 画面の 右に だいおうを うつす 船の 向きの ずれ（度）と、そのとき だいおうの まん中が 来る はずの x（1280 px の 画面）
+const ARROW_RIGHT_YAW := 36.0
+const ARROW_RIGHT_MIN_X := 820.0
+const ARROW_EDGE_AT := Vector3(0, 0, 27.3)
+
+
+## だいおう戦の 数（boss.gd の HP・SHOT_DMG・RAM_DMG。決めかたは 記録 W2_01_boss_virus 15 章の 表）：
+## (1) おくすり だけで たおすには BOSS_SHOTS_MIN〜BOSS_SHOTS_MAX 発（少ないと おうえん しなくても すぐ たおせて、はっけっきゅうと
+##     たたかう 学びに ならない。多いと おうえん しない 子が いつまでも たおせない）
+## (2) はっけっきゅうの たいあたり 1 回は おくすり BOSS_RAM_MIN 発 いじょう。ふたが とじて いても きく
+## (3) おくすりは とじた ふたには きかない
+## (4) おくすりの たま 1 つは、だいおうの 2 つの 球（ハートの 球と おくすりの 球）に 同じ コマで 入っても 1 発 だけ（projectile.gd の 守り）
+## (5) ひらいた コアの 材質：だいだい（色相 BOSS_CORE_HUE）、光は よわめ、きりを うけない（はいの きりで うすい はだ色に ならない）
+const BOSS_SHOTS_MIN := 70
+const BOSS_SHOTS_MAX := 84
+const BOSS_RAM_MIN := 2
+const BOSS_HELP_MAX := 45.0    # たすけが 来る までの たたかいの 時間は これ まで（秒）
+const BOSS_HELP_MOVE := 4.0    # たすけの はっけっきゅうが 2 秒で 船へ 近づく きょり（m）
+const BOSS_CORE_HUE := Vector2(10.0, 35.0)
+func _check_boss_fight() -> void:
+	var where := "boss fight"
+	var shots := ceili(float(Boss.HP) / float(Boss.SHOT_DMG))
+	var ram_worth := float(Boss.RAM_DMG) / float(Boss.SHOT_DMG)
+	if shots < BOSS_SHOTS_MIN or shots > BOSS_SHOTS_MAX:
+		_fail("%s: おくすり だけで たおすのに %d 発（%d〜%d 発の はず。HP %d、1 発 %d）" % [where, shots, BOSS_SHOTS_MIN, BOSS_SHOTS_MAX, Boss.HP, Boss.SHOT_DMG])
+		return
+	if ram_worth < BOSS_RAM_MIN:
+		_fail("%s: はっけっきゅうの たいあたり 1 回が おくすり %.1f 発 ぶん（%d 発 いじょうの はず）" % [where, ram_worth, BOSS_RAM_MIN])
+		return
+	Game.start_stage("lungs")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var boss: Boss = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Boss and lvl.is_ancestor_of(e):
+			boss = e
+	if boss == null or boss.core == null:
+		_fail("%s: だいおうか コアが いない" % where)
+		return
+	for f in get_tree().get_nodes_in_group("friend"):
+		f.process_mode = Node.PROCESS_MODE_DISABLED
+	boss.speed = 0.0
+	boss._spawn_t = 9999.0
+	_kill_small_viruses(boss)
+	# (2)(3) とじた だいおう
+	boss.weak = false
+	boss._cycle = 99.0
+	await get_tree().physics_frame
+	var hp0 := boss.hp
+	boss.take_hit(1, boss.global_position + Vector3(0, 0, 5))
+	var after_shot := boss.hp
+	boss.take_ram(boss.global_position + Vector3(0, 0, 3))
+	var after_ram := boss.hp
+	# (4) ひらいた だいおうの まん中へ たまを 1 つ（2 つの 球の 中で 生まれる）
+	boss.weak = true
+	boss.targetable = true
+	await get_tree().physics_frame
+	var hp1 := boss.hp
+	var pr = preload("res://src/player/projectile.gd").new()
+	pr.direction = Vector3.FORWARD
+	lvl.add_child(pr)
+	pr.global_position = boss.global_position + Vector3(0, 0, 0.5)
+	for i in 10:
+		await get_tree().physics_frame
+	var by_shot := hp1 - boss.hp
+	# (5) コアの 材質
+	var mat: StandardMaterial3D = null
+	for mi: MeshInstance3D in boss.core.find_children("*", "MeshInstance3D", true, false) + ([boss.core] if boss.core is MeshInstance3D else []):
+		if mi.mesh != null:
+			mat = mi.get_active_material(0) as StandardMaterial3D
+	var hue := mat.albedo_color.h * 360.0 if mat else -1.0
+	# (6) 本物の だいおうの たいりょく（_ready が 入れた 数）と、本物の はっけっきゅう 1 つの たいあたり（friend.gd の _attack_step →
+	#     boss.gd の take_ram）。前の しらべは 定数と take_ram() だけ 見て いて、friend.gd が take_ram を よばなく なっても 通った
+	var live_shots := ceili(float(boss.max_hp) / float(maxi(boss.shot_dmg, 1)))
+	var wbcs: Array = []
+	for f in get_tree().get_nodes_in_group("friend"):
+		if f.get("kind") == "wbc" and lvl.is_ancestor_of(f):
+			wbcs.append(f)
+	var by_wbc := -1
+	var ram_seen := 0
+	if wbcs.size() >= 2:
+		_kill_small_viruses(boss)
+		boss.weak = false
+		boss.targetable = false
+		boss._cycle = 99.0
+		var w0: Node3D = wbcs[0]
+		w0.process_mode = Node.PROCESS_MODE_INHERIT
+		w0.cheer()
+		var hp2 := boss.hp
+		var ram0: int = boss.took["ram"]
+		for i in 40:
+			w0.global_position = boss.global_position + Vector3(2.6, -1.0, 0.0)
+			await get_tree().physics_frame
+			if boss.hp != hp2:
+				break
+		by_wbc = hp2 - boss.hp
+		ram_seen = boss.took["ram"] - ram0
+		w0.process_mode = Node.PROCESS_MODE_DISABLED
+	# (7) たすけ：たたかいが BOSS_HELP_MAX 秒 すぎて おうえんが たりない とき、まだの はっけっきゅうは 船へ 来る（boss.gd の wants_help・friend.gd の _help_step）
+	var help_moved := -1.0
+	if wbcs.size() >= 2:
+		var w1: Node3D = wbcs[1]
+		var ship := boss.global_position + Vector3(0, 0, 12.0)
+		p.global_position = Vector3(ship.x, p.global_position.y, ship.z)
+		w1.global_position = Vector3(ship.x + 14.0, w1.global_position.y, ship.z)
+		w1.process_mode = Node.PROCESS_MODE_INHERIT
+		boss.fight_t = BOSS_HELP_MAX
+		boss._help_check = 0.0
+		var d0 := Vector2(w1.global_position.x - p.global_position.x, w1.global_position.z - p.global_position.z).length()
+		for i in 120:
+			p.global_position = Vector3(ship.x, p.global_position.y, ship.z)
+			await get_tree().physics_frame
+		help_moved = d0 - Vector2(w1.global_position.x - p.global_position.x, w1.global_position.z - p.global_position.z).length()
+		w1.process_mode = Node.PROCESS_MODE_DISABLED
+	# (8) よわって いく ようす：たいりょくが 4 ぶんの 3 を 下まわると 体が SHRINK_STEP ちいさく なり、ハートの 球も 合わせる
+	var sc0: float = boss.model.scale.x
+	boss._flash = 0.0
+	while boss.alive and float(boss.hp) >= float(boss.max_hp) * 0.75:
+		boss.take_ram(boss.global_position + Vector3(0, 0, 3))
+	boss._flash = 0.0
+	await get_tree().physics_frame
+	var shrink := 1.0 - boss.model.scale.x / sc0
+	if live_shots < BOSS_SHOTS_MIN or live_shots > BOSS_SHOTS_MAX:
+		_fail("%s: 本物の だいおうの たいりょく %d（おくすり だけで %d 発。%d〜%d 発の はず）" % [where, boss.max_hp, live_shots, BOSS_SHOTS_MIN, BOSS_SHOTS_MAX])
+	elif by_wbc != Boss.RAM_DMG or ram_seen <= 0:
+		_fail("%s: おうえんした はっけっきゅうが とじた だいおうに たいあたりして へった 数 %d（%d の はず）、take_ram の 数 %d" % [where, by_wbc, Boss.RAM_DMG, ram_seen])
+	elif Boss.HELP_AFTER > BOSS_HELP_MAX or help_moved < BOSS_HELP_MOVE:
+		_fail("%s: たすけ（%.0f 秒 すぎ）：まだの はっけっきゅうが 2 秒で 船へ %.1f m（%.0f m いじょう 来る はず。HELP_AFTER %.0f 秒、%.0f 秒 まで）" % [where, BOSS_HELP_MAX, help_moved, BOSS_HELP_MOVE, Boss.HELP_AFTER, BOSS_HELP_MAX])
+	elif absf(shrink - Boss.SHRINK_STEP) > 0.01 or Boss.SHRINK_STEP < 0.05:
+		_fail("%s: たいりょくが 4 ぶんの 3 を 下まわって 体が %.0f%% ちいさく なった（%.0f%% の はず。5%% いじょう）" % [where, shrink * 100.0, Boss.SHRINK_STEP * 100.0])
+	elif after_shot != hp0:
+		_fail("%s: とじた だいおうに おくすりが きいた（%d → %d）" % [where, hp0, after_shot])
+	elif after_shot - after_ram != Boss.RAM_DMG:
+		_fail("%s: とじた だいおうへの たいあたりで へった 数 %d（%d の はず。たいあたりは とじて いても きく）" % [where, after_shot - after_ram, Boss.RAM_DMG])
+	elif by_shot != Boss.SHOT_DMG:
+		_fail("%s: たま 1 つで へった 数 %d（%d の はず。2 つの 球に 入っても 1 発）" % [where, by_shot, Boss.SHOT_DMG])
+	elif mat == null or not mat.disable_fog or hue < BOSS_CORE_HUE.x or hue > BOSS_CORE_HUE.y or mat.emission_energy_multiplier > 0.5:
+		_fail("%s: コアの 材質（色相 %.0f°、光 %.2f、きりを うけない %s）。色相 %.0f〜%.0f°、光 0.5 まで、きりを うけない はず" % [where, hue, mat.emission_energy_multiplier if mat else -1.0, mat.disable_fog if mat else "-", BOSS_CORE_HUE.x, BOSS_CORE_HUE.y])
+	else:
+		_info("%s: おくすり だけで %d 発（本物の だいおう %d）、たいあたり 1 回 ＝ おくすり %.0f 発（とじて いても きく。本物の はっけっきゅうで %d へる）、とじた ふたに おくすり 0、たま 1 つで %d、たすけの はっけっきゅう 2 秒で %.1f m 船へ、4 ぶんの 1 へって %.0f%% ちいさく、コア 色相 %.0f°・光 %.2f・きり なし" % [where, shots, live_shots, ram_worth, by_wbc, by_shot, help_moved, shrink * 100.0, hue, mat.emission_energy_multiplier])
+
+
+func _kill_small_viruses(boss: Node) -> void:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e != boss and e.get("alive"):
+			e.take_hit(99)
+
+
+## 船の 矢印（画面の 上の 矢じるし）が 世界の 点 c（半径 r m）が うつる 円に かさなれば 1
+func _arrow_over(p: Node, c: Vector3, r: float) -> int:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.is_position_behind(c) or cam.is_position_behind(p.arrow.global_position):
+		return 0
+	var vs := get_viewport().get_visible_rect().size
+	var cs := cam.unproject_position(c)
+	var rs := cam.unproject_position(c + cam.global_transform.basis.x * r).distance_to(cs)
+	var ar := cam.unproject_position(p.arrow.global_position)
+	return 1 if ar.distance_to(cs) < rs + p.ARROW_HALF * vs.y else 0
 
 
 ## ものしりカードの 3D の 絵（card.gd）：キャラクターの GLB ぜんぶ、カード・「みつけた ものしりカード」の タイル・HUD の ふだ の

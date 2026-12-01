@@ -26,11 +26,12 @@ static func instance(name: String) -> Node3D:
 	return null
 
 
-## 顔を 切りかえる GLB（FaceBefore・MouthRest・FaceTired の どれかが ある。はっけっきゅう・せっけっきゅう）は ふだんの 顔に する
+## 顔を 切りかえる GLB（FaceBefore・MouthRest・FaceTired・FaceRest・FaceHurt の どれかが ある。はっけっきゅう・せっけっきゅう・
+## ウイルスだいおう）は ふだんの 顔に する
 ## （GLB を 見せる だけの 道具：カード・ずかん・撮影で 顔が かさならない ように。なかまは Friend.show_face() で 切りかえる）。
 ## MouthHappy だけの GLB（かべの さいぼう・ぜんだまきん）は そのまま
 static func rest_face(n: Node) -> void:
-	for face in ["FaceBefore", "MouthRest", "FaceTired"]:
+	for face in ["FaceBefore", "MouthRest", "FaceTired", "FaceRest", "FaceHurt"]:
 		if n.find_child(face, true, false) != null:
 			Friend.show_face(n, false)
 			return

@@ -820,35 +820,120 @@ func _face_restart() -> void:
 		camera.snap_to_target()
 
 
-## 矢印が とどけ先（じゅうもう）の 顔と からだに かさなる ときは、画面の よこへ ずらす（子どもが さがして いる 顔を かくさない）。
-## とどけ先の からだは 画面の 上では ほぼ たての 線（足もとの 1.2 m 上 〜 3.4 m）と はば DELIVER_FACE_R m の まるみ
+## 矢印が 子どもの 見たい ものに かさなる ときは、画面の よこへ ずらす（さがして いる 顔・ねらう 所を かくさない）。
+## ・とどけ先（じゅうもう）の 顔と からだ：画面の 上では ほぼ たての 線（足もとの 1.2 m 上 〜 3.4 m）と はば DELIVER_FACE_R m の まるみ
+## ・てきの arrow_spot()（かぜウイルスの 体と 顔。enemy.gd）と arrow_box()（だいおうの モデル ぜんぶ。boss.gd）：船の まえに いる てきは
+##   画面で 矢印と 同じ 所に うつる（矢印は 船の 1.6 m 上。まえの ものは 画面で その 上に 来る）
 const DELIVER_FACE_R := 1.3
+const ARROW_SPOT_FAR := 24.0   # この m より 遠い てきは 見ない（画面で 小さい）
 func _arrow_off_deliver(cam: Camera3D, p: Vector2, vs: Vector2, m: float) -> Vector2:
-	var ah := ARROW_HALF * vs.y
 	for z in get_tree().get_nodes_in_group("deliver"):
 		var zn := z as Node3D
 		if zn == null or zn.global_position.distance_to(global_position) > 20.0:
 			continue
-		var a := zn.global_position + Vector3.UP * 1.2
-		var b := zn.global_position + Vector3.UP * 3.4
-		if cam.is_position_behind(a) or cam.is_position_behind(b):
+		p = _arrow_off_spot(cam, p, vs, m, zn.global_position + Vector3.UP * 1.2, zn.global_position + Vector3.UP * 3.4, DELIVER_FACE_R)
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.has_method("arrow_spot") or not e.get("alive") or (e as Node3D).global_position.distance_to(global_position) > ARROW_SPOT_FAR:
 			continue
-		var sa := cam.unproject_position(a)
-		var sb := cam.unproject_position(b)
-		var mid := (a + b) * 0.5
-		var r := cam.unproject_position(mid + cam.global_transform.basis.x * DELIVER_FACE_R).distance_to(cam.unproject_position(mid))
-		var near := Geometry2D.get_closest_point_to_segment(p, sa, sb)
-		var need := r + ah + 8.0
-		if p.distance_to(near) >= need:
+		var sp: Array = e.arrow_spot()
+		if sp.size() == 3:
+			p = _arrow_off_spot(cam, p, vs, m, sp[0], sp[1], sp[2])
+	return p
+
+
+## てきの arrow_box()（だいおう：モデル ぜんぶの はこの 8 つの かど）が 画面に うつる 四角（矢じるしの 大きさ ぶん ひろげる）から、
+## 矢印を どける。どける 先は 四角の 左・右・下の 3 つ。画面の 中で、HUD の 札（ミッション・ピコの ふきだし など）に かからない 所を
+## えらぶ（札の 下に もぐると 見えない）。えらんだ 先は てきごとに おぼえて、つぎの コマも 同じ 先（だいおうが ゆれても とばない）。
+## どこも 画面から はみ出す ときは NAN（矢印を 出さない）。
+## おぼえた 先が 画面から はみ出す・札に かかる ように なって ほかの 先へ うつる ときは、矢印を BOX_SWITCH_HIDE 秒 かくしてから
+## 新しい 先に 出す（前は 1 コマで 169 px とんだ。おわんの ふちの だいおう。すべらせると だいおうの 上を よこぎる）
+const BOX_SWITCH_HIDE := 0.25
+var _box_side := {}
+var _box_tick := {}
+var _arrow_tick := 0
+var _box_hide := 0.0
+## いまの コマで 矢印が だいおうの はこから どけられたか（テストが 見る）
+var arrow_dodged := false
+func _arrow_off_boxes(cam: Camera3D, p: Vector2, vs: Vector2, m: float) -> Vector2:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.has_method("arrow_box") or not e.get("alive") or (e as Node3D).global_position.distance_to(global_position) > ARROW_SPOT_FAR:
 			continue
-		# 近い ほうの よこへ。画面から はみ出す ときは はんたいの よこへ
-		var side := signf(p.x - near.x) if absf(p.x - near.x) > 1.0 else signf(vs.x * 0.5 - near.x)
-		if side == 0.0:
-			side = 1.0
-		var x := near.x + side * need
-		if x < m or x > vs.x - m:
-			x = near.x - side * need
-		p.x = clampf(x, m, vs.x - m)
+		var pts: PackedVector3Array = e.arrow_box()
+		if pts.is_empty():
+			continue
+		var r := Rect2()
+		var behind := false
+		for i in pts.size():
+			if cam.is_position_behind(pts[i]):
+				behind = true
+				break
+			var q := cam.unproject_position(pts[i])
+			r = Rect2(q, Vector2.ZERO) if i == 0 else r.expand(q)
+		if behind:
+			continue
+		var ah := ARROW_HALF * vs.y
+		r = r.grow(ah + 8.0)
+		if not r.has_point(p):
+			continue
+		# 前の コマも よけて いたか（よけつづけて いる）
+		var id := e.get_instance_id()
+		var cont: bool = int(_box_tick.get(id, -10)) >= _arrow_tick - 1
+		var cands: Array[Vector2] = [Vector2(r.position.x - 1.0, p.y), Vector2(r.end.x + 1.0, p.y), Vector2(p.x, r.end.y + 1.0)]
+		var order: Array = [0, 1, 2]
+		order.sort_custom(func(i, j): return cands[i].distance_to(p) < cands[j].distance_to(p))
+		# おぼえた 先は よけつづけて いる あいだ だけ。あたらしく よける ときは いちばん 近い 先（前は むかしの 先へ とんだ）
+		if cont and _box_side.has(id):
+			order.erase(_box_side[id])
+			order.push_front(_box_side[id])
+		var huds: Array = []
+		if Game.hud != null and is_instance_valid(Game.hud) and Game.hud.has_method("hud_rects"):
+			huds = Game.hud.hud_rects().values()
+		# 札の 下しか 無い ときは 出さない（札は はんとうめいで、下に もぐった 矢印は 見えない。前は 札の 下に 出して いた）
+		var pick := -1
+		for i in order:
+			var c: Vector2 = cands[i]
+			if c.x < m or c.x > vs.x - m or c.y > vs.y - m:
+				continue
+			var free := true
+			for hr: Rect2 in huds:
+				if hr.grow(ah).has_point(c):
+					free = false
+					break
+			if free:
+				pick = i
+				break
+		if pick < 0:
+			return Vector2(NAN, NAN)
+		if cont and _box_side.has(id) and _box_side[id] != pick:
+			_box_hide = BOX_SWITCH_HIDE
+		_box_side[id] = pick
+		_box_tick[id] = _arrow_tick
+		p = cands[pick]
+		arrow_dodged = true
+	return p
+
+
+## 矢印の まん中 p を、世界の 線 a–b（太さの 半分 r m）が 画面に うつる 所から よこへ どける
+func _arrow_off_spot(cam: Camera3D, p: Vector2, vs: Vector2, m: float, a: Vector3, b: Vector3, r_world: float) -> Vector2:
+	if cam.is_position_behind(a) or cam.is_position_behind(b):
+		return p
+	var ah := ARROW_HALF * vs.y
+	var sa := cam.unproject_position(a)
+	var sb := cam.unproject_position(b)
+	var mid := (a + b) * 0.5
+	var r := cam.unproject_position(mid + cam.global_transform.basis.x * r_world).distance_to(cam.unproject_position(mid))
+	var near := Geometry2D.get_closest_point_to_segment(p, sa, sb)
+	var need := r + ah + 8.0
+	if p.distance_to(near) >= need:
+		return p
+	# 近い ほうの よこへ。画面から はみ出す ときは はんたいの よこへ
+	var side := signf(p.x - near.x) if absf(p.x - near.x) > 1.0 else signf(vs.x * 0.5 - near.x)
+	if side == 0.0:
+		side = 1.0
+	var x := near.x + side * need
+	if x < m or x > vs.x - m:
+		x = near.x - side * need
+	p.x = clampf(x, m, vs.x - m)
 	return p
 
 
@@ -873,6 +958,11 @@ func _update_arrow(delta: float) -> void:
 	# おうえんした なかまが うれしい 顔を 見せて いる あいだは 出さない（矢印は 船の 少し 先の 画面に 出て、顔に かぶさる。friend.gd）
 	for f in get_tree().get_nodes_in_group("friend"):
 		if f.has_method("holds_arrow") and f.holds_arrow():
+			arrow.visible = false
+			return
+	# 行き先の だいおうが 近くで 画面に 見えて いる あいだも 出さない（boss.gd の holds_arrow。矢印が ふたと コアに かぶさる）
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.has_method("holds_arrow") and e.holds_arrow():
 			arrow.visible = false
 			return
 	# 指す 向きは いけを よける 道（level.arrow_waypoint）。かくす きまり（近い・見えて いる）は 本当の 行き先で きめる
@@ -913,6 +1003,18 @@ func _update_arrow(delta: float) -> void:
 				top = maxf(m, bar.end.y + ARROW_HALF * vs.y + 8.0)
 		var inside := Vector2(clampf(sp.x, m, vs.x - m), clampf(sp.y, top, vs.y - m))
 		inside = _arrow_off_deliver(cam, inside, vs, m)
+		arrow_dodged = false
+		_arrow_tick += 1
+		inside = _arrow_off_boxes(cam, inside, vs, m)
+		if is_nan(inside.x):
+			# よける 所が 画面に ない（てきが 画面いっぱい）：出さない
+			arrow.visible = false
+			return
+		if _box_hide > 0.0:
+			# よける 先を かえた ところ：しばらく かくす（1 コマで とばさない）
+			_box_hide -= delta
+			arrow.visible = false
+			return
 		if inside != sp:
 			at = cam.project_position(inside, depth)
 	arrow.global_transform = Transform3D(cb.scaled(sc), at)
