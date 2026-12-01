@@ -1,6 +1,6 @@
 # W4-01 UI（画面の部品）
 
-納品した順：1
+納品した順：1、2
 
 ## 納品物
 
@@ -11,6 +11,11 @@
 - `button_9.png`、`button_pressed_9.png`、`button_disabled_9.png`、`button_yellow_9.png`、`button_green_9.png`、`button_sky_9.png`：共通形のボタン。各128×128、透過。
 - `consult_bg_r2.png`：ハートを加え、丸窓を4:3でも切れない位置に収めた背景。1920×1080、不透明。
 - `panel_9_r2.png`、`bubble_9_r2.png`、`bubble_talk_{pico,hana,kenta,papa,jiji}_9_r2.png`、`card_9_r2.png`、`karte_paper_9_r2.png`、`chip_9_r2.png`、`button_9_r2.png`、`button_pressed_9_r2.png`、`button_disabled_9_r2.png`、`button_yellow_9_r2.png`、`button_green_9_r2.png`、`button_sky_9_r2.png`：角丸・ふちを修正した16枚。元画像は残した。
+- `heart_full.png`、`heart_empty.png`、`star_full.png`、`star_empty.png`：元気と評価の2状態。形と位置を共用し、色だけを切り替える。
+- `mission_dot_todo.png`、`mission_dot_done.png`、`icon_pause.png`：HUDの輪、完了チェック、ポーズ記号。
+- `ribbon_card.png`、`icon_lock.png`、`icon_karte.png`：見出しリボン、未開放の錠、カルテのしるし。
+- `guess_marker_{pink,mint,yellow,done}.png`：からだの地図に置く4色の丸いしるし。
+- `karte_clip.png`、`stamp_pattern_{a,b,c,d,e,f}.png`、`stamp_kansei.png`、`result_banner.png`：カルテの金具、原因の6種類のはんこ、はなまる、上部の飾り。
 
 ## デザインの説明
 
@@ -53,7 +58,32 @@ A-model の UI 見本に合わせ、黒い輪郭線、細かな模様、厚い�
 
 ## 残りの順
 
-2：優先Aの後半。3：優先Bの12枚。4：優先Cの13枚。
+3：優先Bの12枚。4：優先Cの13枚。
+
+## 順2：色・寸法・材質
+
+順2の23枚はすべて透過PNG。絵は画像生成機能で描き、単色への色合わせ・切り抜き・指定サイズへの縮小・外縁1 pxのアンチエイリアスで仕上げた。面はつやなしの平塗り、外の余白は透明。ハートとほしはそれぞれ同じ生成形状を再利用し、2状態の形・位置・アルファを一致させた。よそうのしるし4枚も同じ生成形状を使った。
+
+| ファイル | 実測寸法と色（hex） | 材質・仕上げ |
+|---|---|---|
+| `heart_full.png`、`heart_empty.png` | 96×96、外形84×77 px、ふち約6 px。中：#EF6B6B／#D8D0D4、ふち：#FFF9F1 | 平塗り、同形色違い |
+| `star_full.png`、`star_empty.png` | 128×128、外形116×111 px、ふち約6 px。中：#FFDB59／#EDE8EB、ふち：#D9991A／#CFC6CC | 平塗り、同形色違い |
+| `mission_dot_todo.png`、`mission_dot_done.png` | 48×48、外形約40 px。todo：#8C7F85、輪約4 px。done：#59B380、チェック#FFFFFF | 平塗り |
+| `icon_pause.png` | 96×96、#452938、外形69×80 px | 平塗り、丸い棒2本 |
+| `ribbon_card.png` | 400×80、外形392×72 px。中：#FFE9A6、ふち：#F2C744 | 平塗りの左右対称リボン、文字なし |
+| `icon_lock.png` | 96×96、外形70×84 px。体：#FFFFFF、つる・かぎあな：#A89DAB | 平塗り |
+| `icon_karte.png` | 96×96、外形65×84 px。板：#E8B04A、紙：#FFFAF2、金具：#A89DAB、ハート：#EF6B6B | 平塗り |
+| `guess_marker_pink.png`、`guess_marker_mint.png`、`guess_marker_yellow.png`、`guess_marker_done.png` | 152×152、外径約144 px、外輪約6 px・白輪約4 px。中／外輪：#FFB8CC／#ED8CAD、#99E6BF／#59B380、#FFDB59／#D9991A、#E6E0E3／#BFB8BD。白輪#FFFFFF | 平塗り、同形色違い、文字なし |
+| `karte_clip.png` | 320×120、外形304×62 px。金具：#B8BEC8、ハイライト：#FFFFFF | 平塗り、下辺は水平 |
+| `stamp_pattern_a.png`〜`stamp_pattern_f.png` | 各128×128、外径約114〜116 px、輪約6 px。インク：#D96B40 の1色 | 透明地に単色印影。順に、ばいきん・ばんそうこう・カレンダー・警報ベル・場所ピン・ハートの診療所 |
+| `stamp_kansei.png` | 256×256、外形234×240 px。#E65980 の1色 | 透明地のうずまきと花びら5枚 |
+| `result_banner.png` | 1200×200。紙ふぶきと花：#FFB8CC、#FFDB59、#9EDBFF、#99E6BF | 平塗り。中央 x300〜900 の下2/3は透明 |
+
+`ribbon_card.png` の左右の切れこみは生成形状を残したため、発注書の左右各60 pxより内側が短い。`mission_dot_todo.png` の輪、`guess_marker_*` の二重輪、`stamp_pattern_*` の外輪も、発注書の指定値より約2 px細い（許容差の下限）。9分割16枚と `consult_bg_r2.png` は、2.5章の決定どおり変更していない。
+
+## 順2：類似チェック
+
+実在のアプリの固有アイコン、赤い十字、ブランドのマーク、文字に見える印を入れていない。はんこのAは短い突起と点の目を持つ汎用のばいきんの記号とし、納品済みの敵や著名キャラクターの固有形を写していない。Fの建物にはハートを置き、十字と「H」は描いていない。
 
 ## 修正履歴
 

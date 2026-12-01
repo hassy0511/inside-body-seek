@@ -130,7 +130,7 @@ Codex に下のプロンプトをそのまま貼り付けて使う。リポジ�
    git fetch origin main
    git worktree add ../inside-body-seek-main origin/main
    下の【必ず読む文書】の 1・2・3・6 は、../inside-body-seek-main/ の中のものを読む（作業ブランチの中の同じ名前のファイルは読まない）。
-   発注書に「1 回目の 確認で 決まった こと」の表があれば、その表を守る（前の順の絵と食い違うときは、表が正しい）。
+   発注書に「1 回目の 確認で 決まった こと」「2 回目の 確認で 決まった こと」…の表があれば、どの表も守る（前の順の絵と食い違うときは、表が正しい）。
 3. アートバイブルを別のフォルダに取り出す（参照用）：
    git fetch origin art/w0
    git worktree add ../inside-body-seek-w0 origin/art/w0
@@ -200,7 +200,7 @@ Codex に下のプロンプトをそのまま貼り付けて使う。リポジ�
 - 守るルール：docs/art_orders/00_共通ルール.md（3D 用の絵は 01_3D変換用の絵の条件.md も）
 - 発注書とルールは、main の最新を読む（作業ブランチの中の写しは、ブランチを作ったときの古いもの）：
   git fetch origin main のあと git worktree add ../inside-body-seek-main origin/main で取り出し、その中の docs/art_orders/ を読む。
-  発注書に「1 回目の 確認で 決まった こと」の表があれば、その表も守る。終わったら git worktree remove ../inside-body-seek-main で片付ける。
+  発注書に「1 回目の 確認で 決まった こと」「2 回目の 確認で 決まった こと」…の表があれば、どの表も守る。終わったら git worktree remove ../inside-body-seek-main で片付ける。
 
 【修正指示】
 1. <ファイル名>：<何をどう直すか>
