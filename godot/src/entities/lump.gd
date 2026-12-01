@@ -2,9 +2,13 @@ class_name FoodLump
 extends Area3D
 ## のみこんだ ばかりの たべものの かたまり（しょくどう。カルテ 2 の「はやぐい」）。peristalsis.gd が 出して 動かす。
 ## やわらかい：ミクロごうが ぶつかると ぷるんと ゆれて、ミクロごうは はねかえって なみから おちる（ハートは へらない）。
-## 色は 雰囲気画の かたまり（もも色 #F8BF97）。
+## 見た目は characters/food.glb（blender/food.py。納品の 3D 用の 絵の 茶色の かたまりに 白・にんじん・やさいの 具）。
+## 大きさは 前の 球の かたまりと 同じ（幅 2 × radius）。当たり・ゆれ・うすれ・すける ようすは 前と 同じ。
+## GLB が 無い ときは 前の もも色（#F8BF97。雰囲気画の かたまり）の 球 3 つ。
 
 const PEACH := Color("#F8BF97")
+## GLB の かたまりの 幅の 半分（m。blender/food.py の 絵の 大きさ 1.6 m）。radius に 合わせて のばす
+const GLB_HALF_WIDTH := 0.8
 
 var peri: Node = null
 var radius := 1.4
@@ -19,6 +23,10 @@ var _wobble := 0.0       # ゆれの 大きさ（ぶつかると 1）
 var _t := 0.0
 var _body: Node3D
 var _mat: StandardMaterial3D
+## こさを かえる マテリアル（GLB なら 部品ごとの 写し 4 つ、前の 球なら _mat 1 つ）
+var _mats: Array[StandardMaterial3D] = []
+## GLB（food.glb）の かたまりを 使って いる（テストが 見る）
+var uses_glb := false
 var alpha := 1.0         # いまの こさ（テストが 見る）
 ## 船の うしろの かたまりは カメラの 近くで うすく する（うしろから 来て カメラと 船の あいだを ぬける かたまりが 画面を ふさがない）。
 ## カメラから まんなかまでが FADE_FAR m より 遠ければ そのまま、HIDE_NEAR m より 近ければ 見えない、あいだは なめらかに
@@ -48,6 +56,27 @@ func _ready() -> void:
 	add_child(cs)
 	_body = Node3D.new()
 	add_child(_body)
+	var model := ModelLib.instance("characters/food")
+	if model != null:
+		uses_glb = true
+		# 絵の 前の 面（具の ある がわ）を うしろの カメラへ 向ける（このノードの −Z は 道の すすむ 向き）
+		model.rotation.y = PI
+		model.scale = Vector3.ONE * (radius / GLB_HALF_WIDTH)
+		_body.add_child(model)
+		for mi in model.find_children("*", "MeshInstance3D", true, false):
+			var m := mi as MeshInstance3D
+			if m.mesh == null:
+				continue
+			for i in m.mesh.get_surface_count():
+				var src := m.mesh.surface_get_material(i) as StandardMaterial3D
+				if src == null:
+					continue
+				var dup := src.duplicate() as StandardMaterial3D
+				m.set_surface_override_material(i, dup)
+				_mats.append(dup)
+		_mat = _mats[0] if not _mats.is_empty() else null
+		add_to_group("lump")
+		return
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = PEACH
 	mat.roughness = 0.45
@@ -58,6 +87,7 @@ func _ready() -> void:
 	mat.emission = PEACH
 	mat.emission_energy_multiplier = 0.25   # 0.5 だと 平らな 切りぬきに 見えた：上は 光で 明るく、下は かげで こく
 	_mat = mat
+	_mats.append(mat)
 	# ふぞろいな まるい かたまり（大きな 玉 1 つ ＋ 小さな こぶ 2 つ）
 	for b in [[Vector3.ZERO, Vector3(1.0, 0.78, 1.08)], [Vector3(0.45, 0.25, -0.35), Vector3(0.55, 0.5, 0.55)], [Vector3(-0.5, 0.15, 0.4), Vector3(0.5, 0.45, 0.5)]]:
 		var mi := MeshInstance3D.new()
@@ -72,6 +102,11 @@ func _ready() -> void:
 		mi.scale = (b[1] as Vector3) * radius
 		_body.add_child(mi)
 	add_to_group("lump")
+
+
+func _exit_tree() -> void:
+	_mats.clear()
+	_mat = null
 
 
 func on_player_touch(player: Node) -> void:
@@ -106,13 +141,14 @@ func _fade() -> void:
 		a = minf(a, 0.35)
 	alpha = a
 	_body.visible = a > 0.01
-	if a >= 0.99:
-		_mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-		_mat.albedo_color.a = 1.0
-	else:
-		# さきに ふかさだけ かく：こぶの かさなりが すけて 見えない
-		_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-		_mat.albedo_color.a = a
+	for m in _mats:
+		if a >= 0.99:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			m.albedo_color.a = 1.0
+		else:
+			# さきに ふかさだけ かく：こぶ・具の かさなりが すけて 見えない
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			m.albedo_color.a = a
 
 
 ## 船の まえ・よこ ＝ 0、船より BEHIND_SPAN m いじょう うしろ ＝ 1（道の 向きで はかる。ふちが 船の よこに かかって いれば よこ）

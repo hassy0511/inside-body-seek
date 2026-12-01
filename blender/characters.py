@@ -19,6 +19,9 @@ try:
     from . import common as C
     from . import mushiba as MUSHIBA
     from . import neuron as NEURON
+    from . import pickups as PICKUPS
+    from . import flag as FLAG
+    from . import food as FOOD
     from . import pod as POD
     from . import pylori as PYLORI
     from . import rbc as RBC
@@ -36,6 +39,9 @@ except ImportError:  # blender -b -P で直接実行したとき
     from blender import common as C
     from blender import mushiba as MUSHIBA
     from blender import neuron as NEURON
+    from blender import pickups as PICKUPS
+    from blender import flag as FLAG
+    from blender import food as FOOD
     from blender import pod as POD
     from blender import pylori as PYLORI
     from blender import rbc as RBC
@@ -147,13 +153,8 @@ def build_cholesterol():
 
 
 def build_food():
-    brown = C.material("FoodBrown", (0.75, 0.5, 0.3), 0.9)
-    body = C.add_ico("food_body", 0.8, (0, 0, 0), 2, brown)
-    C.displace_noise(body, 0.3, 1.0, 4)
-    C.apply_modifiers(body)
-    o = C.join([body], "food")
-    C.apply_modifiers(o)
-    return o
+    """たべものの かたまり。絵から 3D 化した 形は blender/food.py（しょくどうの かたまり lump.gd も この GLB）。"""
+    return FOOD.build_food()
 
 
 def build_dust():
@@ -198,66 +199,28 @@ def build_villus():
 
 # ------------------------------------------------------------------ アイテム
 def build_nutrient_a():
-    """ビタミン：ほし"""
-    mat = C.material("VitaminYellow", (1.0, 0.85, 0.2), 0.4, emission=(0.6, 0.5, 0.1), emission_strength=0.6)
-    import bmesh
-    me = bpy.data.meshes.new("nutrient_a")
-    bm = bmesh.new()
-    outer, inner = 0.45, 0.2
-    top = bm.verts.new((0, 0.12, 0))
-    bot = bm.verts.new((0, -0.12, 0))
-    rim = []
-    for i in range(10):
-        a = math.pi / 2 + i * math.pi / 5
-        r = outer if i % 2 == 0 else inner
-        rim.append(bm.verts.new((math.cos(a) * r, 0, math.sin(a) * r)))
-    for i in range(10):
-        bm.faces.new((rim[i], rim[(i + 1) % 10], top))
-        bm.faces.new((rim[(i + 1) % 10], rim[i], bot))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(me)
-    bm.free()
-    o = bpy.data.objects.new("nutrient_a", me)
-    C.link(o)
-    o.data.materials.append(mat)
-    o.rotation_euler = (0, 0, math.radians(90))
-    C.set_active(o)
-    bpy.ops.object.transform_apply(rotation=True)
-    return o
+    """ビタミン：ほし。絵から 3D 化した 形は blender/pickups.py。"""
+    return PICKUPS.build_nutrient_a()
 
 
 def build_nutrient_b():
-    """ブドウとう：ひしがた"""
-    mat = C.material("GlucoseBlue", (0.45, 0.8, 1.0), 0.3, emission=(0.2, 0.4, 0.6), emission_strength=0.6)
-    bpy.ops.mesh.primitive_ico_sphere_add(radius=0.42, subdivisions=1)
-    o = bpy.context.active_object
-    o.name = "nutrient_b"
-    o.scale = (0.7, 0.7, 1.2)
-    o.data.materials.append(mat)
-    C.set_active(o)
-    bpy.ops.object.transform_apply(scale=True)
-    return o
+    """ブドウとう：ほうせき（8 面体）。blender/pickups.py。"""
+    return PICKUPS.build_nutrient_b()
 
 
 def build_nutrient_c():
-    """アミノさん：まめ"""
-    mat = C.material("AminoPink", (1.0, 0.55, 0.75), 0.5, emission=(0.5, 0.2, 0.35), emission_strength=0.5)
-    a = C.add_sphere("nutrient_c1", 0.28, (-0.18, 0, 0), 14, 10, mat)
-    b = C.add_sphere("nutrient_c2", 0.28, (0.18, 0, 0.08), 14, 10, mat)
-    o = C.join([a, b], "nutrient_c")
-    C.shade_smooth(o, 60)
-    return o
+    """アミノさん：まめ 2 つ。blender/pickups.py。"""
+    return PICKUPS.build_nutrient_c()
 
 
 def build_heart_item():
-    mat = C.material("HeartRed", (1.0, 0.35, 0.45), 0.4, emission=(0.6, 0.15, 0.2), emission_strength=0.6)
-    a = C.add_sphere("heart_l", 0.24, (-0.2, 0, 0.12), 14, 10, mat)
-    b = C.add_sphere("heart_r", 0.24, (0.2, 0, 0.12), 14, 10, mat)
-    c = C.add_cone("heart_tip", 0.4, 0.0, 0.5, (0, 0, -0.17), (math.radians(180), 0, 0), 4, mat)
-    c.rotation_euler = (math.radians(180), 0, math.radians(45))
-    o = C.join([a, b, c], "heart_item")
-    C.shade_smooth(o, 60)
-    return o
+    """げんきの つぶ（ハート）。blender/pickups.py。"""
+    return PICKUPS.build_heart_item()
+
+
+def build_checkpoint_flag():
+    """チェックポイントの はた（checkpoint.gd）。blender/flag.py。"""
+    return FLAG.build_checkpoint_flag()
 
 
 def build_neuron():
@@ -285,6 +248,7 @@ BUILDERS = {
     "nutrient_b": build_nutrient_b,
     "nutrient_c": build_nutrient_c,
     "heart_item": build_heart_item,
+    "checkpoint_flag": build_checkpoint_flag,
     "neuron": build_neuron,
 }
 

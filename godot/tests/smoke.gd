@@ -200,6 +200,8 @@ func _ready() -> void:
 				await _check_friend_solid()
 				await _check_orbit_spacing()
 				await _check_card_pictures()
+			if _only_place == "" or _only_place == "intestine":
+				await _check_items()
 			if _only_place == "" or _only_place == "vessel":
 				await _check_vessel_cells()
 				_check_hint_unless()
@@ -8527,3 +8529,316 @@ func _ui_art_overlaps(r: Rect2, root: Node, what: String) -> Array[String]:
 			out.append("ui art: %s が 字「%s」に かかる（絵 %s・字 %s）" % [what, lab.text.left(16), r, tr])
 	return out
 
+
+
+# ------------------------------------------------------------------ ひろうもの・はた・かたまり（納品の 絵から 作った GLB。W2_03_items_3D化の結果.md）
+## ひろうものの 画面での 大きさ（m²）：ゲームの カメラの ように 20° 見おろして、24 の 向きに まわした ときの、
+## 頂点の 画面の 外わくの 面積の へいきん。前の 仮の 形（球を つないだ もの）で 測った 値より 小さく しない
+## （子どもが 見つけられる 大きさを へらさない）。測りかたは _item_screen_area()
+const ITEM_AREA_BEFORE := {"heart_item": 0.6136, "nutrient_a": 0.4571, "nutrient_b": 0.4899, "nutrient_c": 0.5092}
+
+
+func _check_items() -> void:
+	_check_item_files()
+	_check_item_lump_roll()
+	await _check_item_pickups()
+	await _check_item_flag()
+	await _check_item_lump()
+
+
+## 1 つの 世界を もつ 小さい 画面（カメラつき）。はた・かたまりの うすれは この カメラからの きょりで きまる
+func _item_view() -> Array:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(320, 180)
+	sv.own_world_3d = true
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(sv)
+	var cam := Camera3D.new()
+	sv.add_child(cam)
+	cam.current = true
+	return [sv, cam]
+
+
+## GLB の ファイルが リポジトリに ある（取りこんだ 写し（.godot/）だけでは、新しく 取って きた 手元で 代わりの 形に なる）
+func _check_item_files() -> void:
+	for id in ["heart_item", "nutrient_a", "nutrient_b", "nutrient_c", "checkpoint_flag", "food"]:
+		var f := "res://assets/models/characters/%s.glb" % id
+		if not FileAccess.file_exists(f):
+			_fail("items: %s が ない（取りこんだ 写しだけ 読めて いる）" % f)
+
+
+## ころがる かたまり（peristalsis.gd が _body を X の まわりに まわす）は、どの 角度でも うしろ上の カメラに 具が 見える
+## （前の 面だけに 具が あると、ころがった とき 茶色の 石・切りかぶに 見えた）。ヘッドレスでは 描けないので GLB の 三角形で
+## はかる：15° ごとに、カメラへ 向いた 三角形の まん中を 32×32 の ます目に 置き、ます目ごとに いちばん 手前の 三角形が
+## 具（FoodBody いがいの マテリアル）か を 数える。前の 面だけの GLB は 0 %（120〜195°）、いまの GLB は 27 % いじょう
+const LUMP_ROLL_MIN_SHARE := 0.10
+const LUMP_ROLL_GRID := 32
+
+
+func _check_item_lump_roll() -> void:
+	var model := ModelLib.instance("characters/food")
+	if model == null:
+		_fail("items: food.glb が 読めない")
+		return
+	add_child(model)
+	var pts: PackedVector3Array = []   # 三角形 1 つに 4 つ：3 つの 角と、具なら (1,0,0)
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		var xf := model.global_transform.affine_inverse() * m.global_transform
+		for si in m.mesh.get_surface_count():
+			var mat := m.mesh.surface_get_material(si)
+			var topping := mat != null and not String(mat.resource_name).contains("Body")
+			var arr: Array = m.mesh.surface_get_arrays(si)
+			var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			for i in range(0, idx.size(), 3):
+				pts.append(xf * v[idx[i]])
+				pts.append(xf * v[idx[i + 1]])
+				pts.append(xf * v[idx[i + 2]])
+				pts.append(Vector3.RIGHT if topping else Vector3.ZERO)
+	model.queue_free()
+	# lump.gd：モデルは Y で 180° まわして 具を うしろ（+Z）の カメラへ。カメラは うしろ上（+Z、すこし 上）
+	var view := Vector3(0, 0.35, 1).normalized()
+	var right := Vector3.UP.cross(view).normalized()
+	var up := view.cross(right)
+	var worst := 1.0
+	var worst_deg := 0
+	var g := LUMP_ROLL_GRID
+	for k in 24:
+		var b := Basis(Vector3.RIGHT, TAU * k / 24.0) * Basis(Vector3.UP, PI)
+		var depth := PackedFloat32Array()
+		depth.resize(g * g)
+		depth.fill(-1.0e9)
+		var top := PackedByteArray()
+		top.resize(g * g)
+		for i in range(0, pts.size(), 4):
+			var a: Vector3 = b * pts[i]
+			var p1: Vector3 = b * pts[i + 1]
+			var p2: Vector3 = b * pts[i + 2]
+			if (p1 - a).cross(p2 - a).dot(view) <= 0.0:
+				continue
+			var c := (a + p1 + p2) / 3.0
+			var x := clampi(int((c.dot(right) / 2.2 + 0.5) * g), 0, g - 1)
+			var y := clampi(int((c.dot(up) / 2.2 + 0.5) * g), 0, g - 1)
+			var d := c.dot(view)
+			if d > depth[y * g + x]:
+				depth[y * g + x] = d
+				top[y * g + x] = 1 if pts[i + 3].x > 0.5 else 0
+		var cov := 0
+		var tops := 0
+		for j in g * g:
+			if depth[j] > -1.0e8:
+				cov += 1
+				tops += top[j]
+		var share := float(tops) / maxf(cov, 1.0)
+		if share < worst:
+			worst = share
+			worst_deg = k * 15
+	if worst < LUMP_ROLL_MIN_SHARE:
+		_fail("items: ころがった かたまり（%d°）で 見える 具が %.0f%%（%.0f%% いじょう ほしい。茶色の 石に 見える）" % [worst_deg, worst * 100.0, LUMP_ROLL_MIN_SHARE * 100.0])
+	else:
+		_info("items: lump roll toppings ok (least %.0f%% at %d°)" % [worst * 100.0, worst_deg])
+
+
+## ref の 空間で（ref が model なら model の 大きさは 入らない。Pickup を わたすと pickup.gd が model に つけた 大きさも 入る）
+static func _item_screen_area(model: Node3D, ref: Node3D = null) -> float:
+	if ref == null:
+		ref = model
+	var pts: Array[Vector3] = []
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or not m.visible:
+			continue
+		var xf := ref.global_transform.affine_inverse() * m.global_transform
+		for s in m.mesh.get_surface_count():
+			var arr: PackedVector3Array = m.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			for i in range(0, arr.size(), maxi(1, arr.size() / 3000)):
+				pts.append(xf * arr[i])
+	if pts.is_empty():
+		return 0.0
+	var total := 0.0
+	var pitch := Basis(Vector3.RIGHT, deg_to_rad(-20.0))
+	for k in 24:
+		var b := pitch * Basis(Vector3.UP, TAU * k / 24.0)
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p in pts:
+			var q := b * p
+			lo = lo.min(Vector2(q.x, q.y))
+			hi = hi.max(Vector2(q.x, q.y))
+		total += (hi.x - lo.x) * (hi.y - lo.y)
+	return total / 24.0
+
+
+## ひろうものが GLB を 使って いて（球の かわりでは なく）、画面での 大きさが 前より 小さく ない
+func _check_item_pickups() -> void:
+	var v := _item_view()
+	var sv: SubViewport = v[0]
+	for kind in ITEM_AREA_BEFORE.keys():
+		var k: String = kind
+		var p := Pickup.create("heart_item" if k == "heart_item" else "nutrient", ["nutrient_a", "nutrient_b", "nutrient_c"].find(k))
+		sv.add_child(p)
+		await get_tree().process_frame
+		if p.model == null or String(p.model.name).begins_with("Placeholder_") or p.model.find_children("*", "MeshInstance3D", true, false).is_empty():
+			_fail("items: %s が GLB（characters/%s.glb）で なく 代わりの 球に なって いる" % [k, k])
+		else:
+			p.model.rotation = Vector3.ZERO
+			var area := _item_screen_area(p.model, p)
+			var want: float = ITEM_AREA_BEFORE[k]
+			if area < want * 0.98:
+				_fail("items: %s の 画面での 大きさ %.3f m²（前の 形は %.3f。小さく なった）" % [k, area, want])
+			else:
+				_info("items: %s glb ok, screen size %.3f m² (before %.3f)" % [k, area, want])
+			if k == "heart_item" and not _item_has_material(p.model, "HeartRim"):
+				_fail("items: ハートの うすい ふち（HeartRim）が ない（赤い 口・ちの くだで ハートが 見えにくい）")
+		# うしろの ミントの 光（発注の 共通の 周囲光。intestine の「ひかる えいよう」）。黄色に しない
+		if p.halo == null or not p.halo.visible or p.halo.get_parent() != p:
+			_fail("items: %s の うしろの 光（Halo）が ない" % k)
+		else:
+			var hc: Color = (p.halo.material_override as ShaderMaterial).get_shader_parameter("tint")
+			if hc.h > 0.08 and hc.h < 0.2 and hc.s > 0.3:
+				_fail("items: %s の うしろの 光が 黄色（光る 黄色は ゴールだけ）：%s" % [k, hc.to_html(false)])
+		p.queue_free()
+	sv.queue_free()
+	await get_tree().process_frame
+
+
+static func _item_has_material(n: Node, mat_name: String) -> bool:
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var sm := m.mesh.surface_get_material(i)
+			if sm != null and sm.resource_name == mat_name:
+				return true
+	return false
+
+
+static func _item_mats(n: Node) -> Array[StandardMaterial3D]:
+	var out: Array[StandardMaterial3D] = []
+	var all: Array = n.find_children("*", "MeshInstance3D", true, false)
+	if n is MeshInstance3D:
+		all.push_front(n)
+	for mi in all:
+		var m := mi as MeshInstance3D
+		if m.material_override is StandardMaterial3D:
+			out.append(m.material_override)
+		elif m.mesh != null:
+			for i in m.mesh.get_surface_count():
+				var sm := m.get_surface_override_material(i) as StandardMaterial3D
+				if sm != null:
+					out.append(sm)
+	return out
+
+
+## はた：GLB を 使う、さわる 前と あとで ぬのの 色と 高さが ちがう、カメラが 近いと 部品が ぜんぶ 消える・あいだは ぜんぶ うすい
+func _check_item_flag() -> void:
+	var v := _item_view()
+	var sv: SubViewport = v[0]
+	var cam: Camera3D = v[1]
+	var cp := Checkpoint.new()
+	sv.add_child(cp)
+	cam.global_position = Vector3(0, 2.0, 30.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not cp.uses_glb or cp._flag == null or cp._flag.name != "FlagCloth":
+		_fail("items: はたが GLB（characters/checkpoint_flag.glb の FlagCloth）を 使って いない")
+		sv.queue_free()
+		return
+	var c0: Color = _item_mats(cp._flag)[0].albedo_color
+	var y0: float = cp._flag.position.y
+	cp.on_player_touch(null)
+	for i in 50:
+		await get_tree().process_frame
+	var c1: Color = _item_mats(cp._flag)[0].albedo_color
+	var y1: float = cp._flag.position.y
+	var dc := Vector3(c1.r - c0.r, c1.g - c0.g, c1.b - c0.b).length()
+	if dc < 0.25 or c1.g <= c1.r or c1.g <= c1.b:
+		_fail("items: はたの ぬの：さわる 前 %s → あと %s（緑に かわる はず。ちがい %.2f）" % [c0.to_html(false), c1.to_html(false), dc])
+	elif y1 < y0 + Checkpoint.CLOTH_DOWN * 0.9:
+		_fail("items: はたの ぬのが あがらない（%.2f → %.2f m）" % [y0, y1])
+	else:
+		_info("items: flag states ok (%s low %.2f m → %s high %.2f m)" % [c0.to_html(false), y0, c1.to_html(false), y1])
+	# うすれ：カメラから はたの 頭（+2 m）まで 2・5.5・12 m
+	var top := cp.global_position + Vector3.UP * 2.0
+	for d in [2.0, 5.5, 12.0]:
+		cam.global_position = top + Vector3(0, 0, d)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var want := Checkpoint.flag_alpha_at(d)
+		var bad := ""
+		if absf(cp.flag_alpha - want) > 0.02:
+			bad = "flag_alpha %.2f（%.2f の はず）" % [cp.flag_alpha, want]
+		for mi in cp.find_children("*", "MeshInstance3D", true, false):
+			var m := mi as MeshInstance3D
+			if (want <= 0.01) == m.visible and bad == "":
+				bad = "%s が %s" % [m.name, "見えて いる" if m.visible else "消えて いる"]
+		for m in _item_mats(cp):
+			if want > 0.01 and want < 0.99 and (absf(m.albedo_color.a - want) > 0.02 or m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED) and bad == "":
+				bad = "マテリアルの こさ %.2f（%.2f の はず）" % [m.albedo_color.a, want]
+		if bad != "":
+			_fail("items: はたの うすれ（カメラから %.1f m）: %s" % [d, bad])
+		else:
+			_info("items: flag fade at %.1f m ok (alpha %.2f)" % [d, want])
+	sv.queue_free()
+	await get_tree().process_frame
+
+
+## かたまり：GLB を 使う、大きさは 前と 同じ（幅 2 × radius）、alpha と マテリアルの こさが いっしょ、すける・ゆれる
+func _check_item_lump() -> void:
+	var v := _item_view()
+	var sv: SubViewport = v[0]
+	var cam: Camera3D = v[1]
+	var lp := FoodLump.new()
+	lp.radius = 1.4
+	sv.add_child(lp)
+	cam.global_position = Vector3(0, 0, 30.0)
+	await get_tree().process_frame
+	if not lp.uses_glb or lp._mats.size() < 4:
+		_fail("items: たべものの かたまりが GLB（characters/food.glb）を 使って いない（マテリアル %d）" % lp._mats.size())
+		sv.queue_free()
+		return
+	var box := ModelLib._aabb(lp._body)
+	if absf(box.size.x - 2.0 * lp.radius) > 0.1 * lp.radius:
+		_fail("items: かたまりの 幅 %.2f m（前と 同じ %.2f m の はず）" % [box.size.x, 2.0 * lp.radius])
+	for d in [12.0, 7.5, 1.5]:
+		cam.global_position = lp.global_position + Vector3(0, 0, d)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var want := smoothstep(FoodLump.HIDE_NEAR, FoodLump.FADE_FAR, d) * smoothstep(FoodLump.CLOSE_HIDE, FoodLump.CLOSE_FADE, d)
+		var bad := ""
+		if absf(lp.alpha - want) > 0.02:
+			bad = "alpha %.2f（%.2f の はず）" % [lp.alpha, want]
+		if lp._body.visible != (want > 0.01) and bad == "":
+			bad = "見えて いる か が ちがう（%s）" % lp._body.visible
+		for m in _item_mats(lp):
+			var a := m.albedo_color.a if m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED else 1.0
+			if want > 0.01 and absf(a - minf(want, 1.0)) > 0.02 and bad == "":
+				bad = "マテリアルの こさ %.2f（alpha %.2f）" % [a, lp.alpha]
+		if bad != "":
+			_fail("items: かたまりの うすれ（カメラから %.1f m）: %s" % [d, bad])
+		else:
+			_info("items: lump fade at %.1f m ok (alpha %.2f)" % [d, lp.alpha])
+	cam.global_position = lp.global_position + Vector3(0, 0, 12.0)
+	lp.ghost = true
+	await get_tree().process_frame
+	var ga := 1.0
+	for m in _item_mats(lp):
+		ga = minf(ga, m.albedo_color.a)
+	if lp.alpha > 0.36 or ga > 0.36:
+		_fail("items: すけた かたまりが こい（alpha %.2f、マテリアル %.2f）" % [lp.alpha, ga])
+	lp.ghost = false
+	lp.wobble()
+	var most := 0.0
+	for i in 10:
+		await get_tree().process_frame
+		most = maxf(most, absf(lp._body.scale.y - 1.0))
+	if most < 0.05:
+		_fail("items: ぶつかった かたまりが ゆれない（いちばん %.3f）" % most)
+	else:
+		_info("items: lump ghost %.2f, wobble %.2f ok" % [ga, most])
+	sv.queue_free()
+	await get_tree().process_frame
