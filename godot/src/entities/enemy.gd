@@ -9,7 +9,11 @@ const CONFIG := {
 	# roam：うろつく 広さ（m。すみかからの きょり）。むしばきんは は（歯）の すきまから あまり はなれない
 	# face_player：船が この m より 近いと、顔（と ドリル）を 船へ ゆっくり 向ける（うごく 向きでは なく）。0 か なしで 向けない。
 	#   前は うごく 向きだけを むき、は（歯）の かげで くらい せなかを 見せて「はいいろの 小石」に 見えた（ep01 の 見なおし）
-	"mushiba": {"hp": 1, "speed": 3.0, "radius": 0.7, "behavior": "wander", "touch_r": 0.9, "roam": [0.8, 2.6], "face_player": 12.0},
+	# big：場所の "big_enemies" に 書いた マーカーの 1 ぴき（大きい 1 ぴき）だけ 上書きする 値（make_big()）。むしばきんの 大きい
+	#   1 ぴきは むしばの あなの 中に すむ（behavior "peek"：うごかない・ほかの むしばきんが いる あいだは あなの おくで まつ・
+	#   1 回 当たると あなに もぐって また 出る。PEEK_* の 説明）
+	"mushiba": {"hp": 1, "speed": 3.0, "radius": 0.7, "behavior": "wander", "touch_r": 0.9, "roam": [0.8, 2.6], "face_player": 12.0,
+		"big": {"hp": 2, "scale": 1.5, "behavior": "peek", "touch_r": 1.25, "aim_extra": 3.0}},
 	"pylori": {"hp": 1, "speed": 3.4, "radius": 0.7, "behavior": "orbit", "touch_r": 0.9},
 	"akudama": {"hp": 2, "speed": 2.8, "radius": 0.8, "behavior": "chase", "touch_r": 0.6},
 	# hit_r：おくすりが 当たる 球の 半径（なければ touch_r と 同じ）。touch_r（ハートが へる）と べつに したい てきだけ 書く。
@@ -40,6 +44,23 @@ var _orbit_center := Vector3.INF
 var _bob := 0.0
 var _flash := 0.0
 var face_player := 0.0
+var big := false               # 大きい 1 ぴき（make_big()）
+var model_scale := 1.0         # モデルの ふだんの 大きさ（大きい 1 ぴきは CONFIG の big の scale）
+## おくすりが とどく きょりに 足す m（CONFIG の "aim_extra"。Level.aim_range_for()）。あなの 大きい むしばきんは は（歯）の 上で
+## 船より 3 m 高く、近くで うつと 頭が 画面の 上の 札に かくれる：うごかないので 遠くから うてる
+var aim_extra := 0.0
+var open_dir := Vector3.UP     # "peek"：あなの ひらく 向き（マーカーの 上。Level が 入れる）
+## "peek"：ほかの てきが まだ いる あいだ あなの おくで まつ（うてない・矢印も ささない。Level が 見る）
+var waiting := false
+var peek_hits := 0             # "peek"：当たった 回数（テストが 見る）
+## おくすりを 上へ むける いちばん 大きい 角（度。0 ＝ Player.SHOT_PITCH_MAX）。あなの 大きい むしばきんは は（歯）の 上に いて
+## 船より 4 m ほど 高い：35° までだと 6 m より 近くからの たまが は（歯）の かべに 当たった（自動操縦で 268 発 0 回）
+var shot_pitch_max := 0.0
+const PEEK_PITCH := 65.0
+var shot_aim_up := 0.0         # たまの ねらいを 上げる m（"peek" だけ。PEEK_AIM_UP）
+var _peek := "wait"            # wait（まつ）→ rise（出る）→ out（出て いる）→ duck（もぐる）→ rise …
+var _peek_t := 0.0
+var _peek_k := 1.0             # 0 ＝ 出て いる、1 ＝ あなの おく
 ## 船へ 向く ときの いちばん はやい まわりかた（rad/s。約 170°/s）。まうしろから でも 1 びょうほどで ふりむく（くるっと まわらない）
 const FACE_TURN_MAX := 3.0
 ## FACE_BLEND m の はばで、うごく 向き と 船の 向きを まぜる（face_player の 線を こえた ときに ぱっと かわらない）
@@ -52,15 +73,29 @@ static func create(k: String) -> Enemy:
 	return e
 
 
+## 大きい 1 ぴきに する（add_child の 前に よぶ）。CONFIG の その 種類の "big" の 値で 上書き
+func make_big() -> void:
+	big = true
+
+
+func _config() -> Dictionary:
+	var c: Dictionary = CONFIG.get(kind, CONFIG["mushiba"]).duplicate()
+	if big and c.has("big"):
+		c.merge(c["big"], true)
+		c["radius"] = float(c["radius"]) * float(c.get("scale", 1.0))
+	return c
+
+
 func _ready() -> void:
 	super._ready()
-	var c: Dictionary = CONFIG.get(kind, CONFIG["mushiba"])
+	var c := _config()
 	hp = c["hp"]
 	max_hp = hp
 	speed = c["speed"]
 	radius = c["radius"]
 	behavior = c["behavior"]
 	face_player = float(c.get("face_player", 0.0))
+	aim_extra = float(c.get("aim_extra", 0.0))
 	hover_height = 0.9 + radius * 0.3
 	hover_spring = 6.0
 	collision_layer = 4           # enemy(3)
@@ -72,6 +107,8 @@ func _ready() -> void:
 	add_child(cs)
 	model = ModelLib.character(kind, radius)
 	add_child(model)
+	model_scale = float(c.get("scale", 1.0)) if big else 1.0
+	model.scale = Vector3.ONE * model_scale
 	touch = Area3D.new()
 	touch.name = "Touch"
 	touch.collision_layer = 64    # enemy_touch(7)
@@ -90,7 +127,10 @@ func _ready() -> void:
 	add_to_group("enemy")
 	home = global_position
 	_bob = randf() * TAU
-	_pick_wander()
+	if behavior == "peek":
+		_peek_setup()
+	else:
+		_pick_wander()
 
 
 ## おくすり だけが 当たる 球（半径 r m）を つける・大きさを かえる（ハートの へる 球 touch とは べつ。ボスも 使う）
@@ -156,7 +196,7 @@ func touched_ship(player: Node3D, hurt_now: bool) -> void:
 
 func _pick_wander() -> void:
 	var a := randf() * TAU
-	var roam: Array = CONFIG.get(kind, {}).get("roam", [2.0, 6.0])
+	var roam: Array = _config().get("roam", [2.0, 6.0])
 	var r := randf_range(float(roam[0]), float(roam[1]))
 	_wander_target = home + Vector3(cos(a) * r, 0, sin(a) * r)
 	_wander_t = randf_range(1.5, 3.5)
@@ -164,6 +204,9 @@ func _pick_wander() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not alive:
+		return
+	if behavior == "peek":
+		_peek_step(delta)
 		return
 	hover_step(delta)
 	var player := _player()
@@ -260,9 +303,9 @@ func _after_move(delta: float, player: Node3D, move: Vector3) -> void:
 		model.rotate_y(delta * 2.0)
 	if _flash > 0.0:
 		_flash -= delta
-		model.scale = Vector3.ONE * (1.0 + _flash * 0.6)
+		model.scale = Vector3.ONE * model_scale * (1.0 + _flash * 0.6)
 	else:
-		model.scale = Vector3.ONE
+		model.scale = Vector3.ONE * model_scale
 
 
 ## face_player の 向き：船が face_player m より 近いと 船の ほう、遠いと うごく 向き。あいだ（FACE_BLEND m）は まぜる。
@@ -340,7 +383,16 @@ func _nearest_friend_position() -> Vector3:
 func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 	if not alive:
 		return
+	# あなの 大きい むしばきんは まつ・もぐる あいだ 当たらない。ほかの てきの targetable は「ねらえるか」だけ：だいおうは
+	# いつも false で、おくすり（ふたが ひらいた とき）と たいあたりは boss.gd が きめて ここへ くる（ここで はじくと たおせない）
+	if behavior == "peek" and not targetable:
+		return
 	hp -= amount
+	if behavior == "peek":
+		_peek_hit()
+		if hp <= 0:
+			_die()
+		return
 	_flash = 0.3
 	if from != Vector3.INF:
 		var away := global_position - from
@@ -369,8 +421,8 @@ func _die() -> void:
 	# やっつけた 見た目（約 0.5 びょう。ミッションの 数と died は 上で もう すんで いる）：
 	# モデルが ぎゅっと つぶれて ぽんと ふくらみ、きえる。そこへ ふわっと けむりの 玉と わ、てきの 色の ほし
 	var t := create_tween()
-	t.tween_property(model, "scale", Vector3(1.45, 0.5, 1.45), 0.08).set_ease(Tween.EASE_OUT)
-	t.tween_property(model, "scale", Vector3.ONE * 1.55, 0.09).set_ease(Tween.EASE_OUT)
+	t.tween_property(model, "scale", Vector3(1.45, 0.5, 1.45) * model_scale, 0.08).set_ease(Tween.EASE_OUT)
+	t.tween_property(model, "scale", Vector3.ONE * 1.55 * model_scale, 0.09).set_ease(Tween.EASE_OUT)
 	t.tween_property(model, "scale", Vector3.ONE * 0.01, 0.2).set_ease(Tween.EASE_IN)   # ぜんぶで 0.37 びょう（前と 同じ。てきが きえる 時間を かえない）
 	t.tween_callback(queue_free)
 	_spawn_defeat_fx()
@@ -467,6 +519,8 @@ func _spawn_defeat_fx() -> void:
 ## やっつけた 見た目の 大きさの 倍率：FX_AT_MODEL の てきは モデルの はこの 半分（いちばん 長い 辺）÷ 1.2 m（1 〜 2.5）。
 ## ウイルス（0.63 m）は 1 の まま、だいおう（2.4 m）は 2（わと ほしが 体の 外に 出る）。ほかの てきは 1
 func fx_size() -> float:
+	if big:
+		return model_scale
 	if kind in FX_AT_MODEL and model != null and is_instance_valid(model):
 		var box := ModelLib._aabb(model)
 		var half := maxf(box.size.x, maxf(box.size.y, box.size.z)) * 0.5 * model.scale.x
@@ -496,6 +550,8 @@ func fx_center() -> Vector3:
 		var box := ModelLib._aabb(model)
 		if box.size.length() > 0.01:
 			return model.global_transform * box.get_center()
+	if behavior == "peek":
+		return global_position + Vector3.UP * radius * 0.3
 	return global_position + Vector3.UP * (0.3 + radius * 0.5)
 
 
@@ -525,3 +581,189 @@ static func _star_mesh(r: float, z: float) -> ArrayMesh:
 		st.add_vertex(pts[i])
 		st.add_vertex(pts[(i + 1) % 10])
 	return st.commit()
+
+
+# ---------------------------------------------------------------- "peek"（あなの 中の 大きい 1 ぴき）
+## あなの 中の 大きい むしばきん：うごかない（ゆかを さがさず、マーカー（あなの 中心）から あなの ひらく 向き open_dir に
+## 出たり もぐったり する）。ほかの てきが みんな いなく なるまで あなの おくで まち（waiting。てっぺんと 目だけ 見える。
+## うてない・矢印も ささない・ふれない）、さいごの 1 ぴきに なると PEEK_RISE 秒で 出て くる（矢印が ここへ つれて くる）。
+## 1 回 当たると：ちかちか・ほし・「ポコッ」と あなへ もぐり（PEEK_DUCK 秒。うてない）、PEEK_RISE 秒で また 出て、
+## つぎに 当たるまで 出た まま（まつ ことは あっても、タイミングを あわせて うたなくて よい）。2 回めで やっつけ。
+## 船を おいかけない。ふれた ときの きまりは ほかの むしばきんと 同じ（player.gd の touch_excused）
+## 出て いる ときの 体の まん中：あなの 中心から ひらく 向きへ 半径 × この 倍（体の 下は あなの 中）。前は 0.5（あなの 上に
+## うかんで いた）：ゲームの カメラ（船の うしろ、見おろす 角 19 ど）から 見て 高すぎ、船が 6 m 手前で とまると 頭が 場所の
+## 名前の 帯と ミッションの 札の 下に かくれた。いまは あなの ふちに こしかける 高さ（_check_tooth_frame が 見る）
+const PEEK_OUT := -0.5
+const PEEK_IN := -0.8           # まつ ときの 体の まん中（てっぺんと 目の 上が ふちから 出る）
+const PEEK_DUCK_IN := -1.25     # もぐった ときの 体の まん中（あなの おくに 頭だけ。出て いる ときとの ちがいが 見える 深さ）
+const PEEK_DUCK := 2.4
+const PEEK_RISE := 0.7
+const PEEK_WAIT_RISE := 2.0     # はじめて 出て くる ときは ゆっくり（さいごの 1 ぴきが 出て くるのを 見せる）
+const PEEK_HIT_R := 1.25        # おくすりの 当たる 球の 半径（体の 半径 × この 倍）
+const PEEK_HIT_UP := 1.3        # その 球の まん中を あなの ひらく 向きへ（体の 半径 × この 倍。体は あなに こしかけて いるので、
+                                # 球の まん中は あなの 中心から 0.8 × 半径 上：体の 上と 顔の まえ）
+## たまの ねらいを おくすりの 球の まん中より 上げる m（Player.shot_dir の shot_aim_up）。いまは 0：球を あなの ひらく 向きへ
+## 置き（_peek_place）、よこの ねらいも 球へ 向けた（aim_point()）ので、まん中を ねらって 当たる。球を 動かす 前は、6 m より
+## 近くからの たまが した（舌）がわの ふちを かすめて は（歯）に 当たった（自動操縦で 268 発 0 回）
+const PEEK_AIM_UP := 0.0
+func _peek_setup() -> void:
+	collision_layer = 0          # あなの 中：船・ほかの てきと ぶつからない（当たりは touch と hit_area だけ）
+	collision_mask = 0
+	shot_pitch_max = PEEK_PITCH
+	shot_aim_up = PEEK_AIM_UP
+	# おくすりの 当たる 球は 体より 大きく、あなの ひらく 向きへ ずらす（たまは この 球の まん中を ねらう：Player.shot_dir）。
+	# 体の まん中を ねらうと、した（舌）の まえの ほうからの たまが あなの ふち（は（歯））に 当たった（↑＋ちょんちょん 1 本で 60 びょう 0 回）
+	set_hit_radius(radius * PEEK_HIT_R)
+	_peek_set_hittable(false)
+	_peek_k = 1.0
+	_peek = "wait"
+	waiting = true
+	targetable = false
+	_peek_place()
+
+
+func _peek_others() -> bool:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e != self and e is Enemy and e.alive and (level == null or e.get("level") == level):
+			return true
+	return false
+
+
+func _peek_step(delta: float) -> void:
+	_peek_t += delta
+	match _peek:
+		"wait":
+			if not _peek_others():
+				_peek = "rise"
+				_peek_t = 0.0
+				waiting = false
+				Sfx.play("peek_out")   # さいごの 1 ぴきが 出て くる（音で「まだ いる」と わかる。矢印も ここへ 向く）
+		"rise":
+			var dur := PEEK_WAIT_RISE if peek_hits == 0 else PEEK_RISE
+			_peek_k = 1.0 - smoothstep(0.0, dur, _peek_t)
+			if _peek_t >= dur:
+				_peek = "out"
+				_peek_k = 0.0
+				_peek_set_hittable(true)
+		"duck":
+			_peek_k = minf(1.0, _peek_t / 0.18)
+			if _peek_t >= PEEK_DUCK:
+				_peek = "rise"
+				_peek_t = 0.0
+	if recoil > 0.0:
+		recoil -= delta
+	_peek_place()
+	var player := _player()
+	_bob += delta * (1.5 if _peek == "wait" else 3.0)
+	model.position = open_dir * sin(_bob) * (0.05 if _peek == "wait" else 0.07)   # 出て いる ときも 小さく（頭が 上の 札に とどかない）
+	if player != null:
+		_face(player, Vector3.ZERO, delta)
+	if _flash > 0.0:
+		_flash -= delta
+		# 当たった：よこに ぎゅっと つぶれて もどる
+		var sq := _flash / 0.3
+		model.scale = Vector3(1.0 + 0.35 * sq, 1.0 - 0.3 * sq, 1.0 + 0.35 * sq) * model_scale
+	else:
+		model.scale = Vector3.ONE * model_scale
+	_count_seen(delta, player)
+
+
+## ねらえる・当たる・ふれる を まとめて きりかえる（まつ・もぐる あいだは どれも なし）
+func _peek_set_hittable(on: bool) -> void:
+	targetable = on
+	touch.set_deferred("monitorable", on)
+	if hit_area != null:
+		hit_area.set_deferred("monitorable", on)
+
+
+func _peek_place() -> void:
+	var k := lerpf(PEEK_OUT, PEEK_IN if peek_hits == 0 else PEEK_DUCK_IN, _peek_k)
+	global_position = home + open_dir * radius * k
+	# おくすりの 球は 毎コマ ひらく 向きへ（_peek_setup の ときは まだ open_dir が 入って いない：Level が add_child の あとで 入れる。
+	# 前は いつも まうえに ずれて いて、した（舌）がわの ふちを ひくく した あなでは は（歯）の やまに かくれた）
+	if hit_area != null:
+		hit_area.global_position = global_position + open_dir * radius * PEEK_HIT_UP
+
+
+## たまの よこの ねらい（Player._shoot）。"peek" は おくすりの 球（あなの 外がわ）、ほかは 体の まん中
+func aim_point() -> Vector3:
+	if behavior == "peek" and hit_area != null:
+		return hit_area.global_position
+	return global_position
+
+
+## モデルの はこが 画面に うつる 四角（カメラの うしろなら 大きさ 0）。Level.focus_rect() が 使う
+func screen_box(cam: Camera3D) -> Rect2:
+	if cam == null or model == null or not is_instance_valid(model):
+		return Rect2()
+	var b := ModelLib._aabb(model)
+	if b.size.length() < 0.01:
+		return Rect2()
+	var out := Rect2()
+	for i in 8:
+		var p: Vector3 = model.global_transform * b.get_endpoint(i)
+		if cam.is_position_behind(p):
+			return Rect2()
+		var sp := cam.unproject_position(p)
+		out = Rect2(sp, Vector2.ZERO) if i == 0 else out.expand(sp)
+	return out
+
+
+## 1 回め：もぐる（ほしと 音で「きいた」が わかる）。2 回めは _die()
+func _peek_hit() -> void:
+	peek_hits += 1
+	_flash = 0.3
+	if hp > 0:
+		Sfx.play("hit", 0.9)
+		_spawn_hit_fx()
+		_peek = "duck"
+		_peek_t = 0.0
+		_peek_set_hittable(false)
+
+
+## 当たった ときの 小さい ほし（やっつけた ときの ほしの 半分。けむりと わは なし）
+func _spawn_hit_fx() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var fx := Node3D.new()
+	fx.name = "HitFx"
+	parent.add_child(fx)
+	fx.global_position = global_position   # 体の まん中（fx_center は すこし 上）
+	var base: Color = ModelLib.PLACEHOLDER_COLORS.get(kind, Color(0.9, 0.85, 1.0))
+	var tint := Color.from_hsv(base.h, maxf(base.s, 0.4), maxf(base.v, 0.82))
+	var star_out := _star_mesh(0.62, 0.0)
+	var star_in := _star_mesh(0.46, 0.02)
+	var outline := _fx_material(Color.WHITE, 1.0, true)
+	var rng := RandomNumberGenerator.new()
+	var tw := fx.create_tween()
+	tw.set_parallel(true)
+	# ほしは カメラの 面で 左右に ひらたく ひろげ、すこし カメラの ほうへ（前は あなの ひらく 向き（上）へ とび、ゲームの カメラでは
+	# 画面の 上の はしから 出て さきっぽしか 見えなかった。_check_tooth_frame が 5 つとも 画面の 中・札の 外を 見る）
+	var cam := get_viewport().get_camera_3d()
+	var right := cam.global_transform.basis.x if cam != null else Vector3.RIGHT
+	var cup := cam.global_transform.basis.y if cam != null else Vector3.UP
+	var back := cam.global_transform.basis.z if cam != null else Vector3.BACK
+	for i in HIT_STARS:
+		var st := Node3D.new()
+		fx.add_child(st)
+		st.add_to_group("hit_star")
+		var a := deg_to_rad(HIT_STAR_FROM + (HIT_STAR_TO - HIT_STAR_FROM) * (float(i) + rng.randf_range(-0.15, 0.15)) / float(HIT_STARS - 1))
+		var dir := (right * cos(a) + cup * minf(sin(a), 0.0) * HIT_STAR_FLAT + back * 0.2).normalized()
+		for pair in [[star_out, outline], [star_in, _fx_material(tint if i % 2 == 0 else Color("#FFF1B8"), 1.0, true)]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = pair[0]
+			mi.material_override = pair[1]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			st.add_child(mi)
+		st.scale = Vector3.ONE * 0.2
+		tw.tween_property(st, "position", dir * rng.randf_range(HIT_STAR_DIST * 0.85, HIT_STAR_DIST), 0.45).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(st, "scale", Vector3.ONE * 0.9, 0.1).set_ease(Tween.EASE_OUT)
+		tw.tween_property(st, "scale", Vector3.ONE * 0.05, 0.3).set_delay(0.15).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(fx.queue_free)
+const HIT_STARS := 5
+const HIT_STAR_FROM := -30.0    # ほしの とぶ 向き（カメラの 面で、みぎ ＝ 0 ど、上 ＝ 90 ど）：みぎ ななめ下 から ひだり ななめ下 まで
+const HIT_STAR_TO := 210.0      # の おうぎ（上の 半分は よこへ ひらたく、まん中の 1 つは カメラの ほうへ。まっすぐ 下は は（歯）の 中）
+const HIT_STAR_FLAT := 0.3      # 下へ ひろがるのは よこの この 倍。上へは ひろげない（上へ とぶと 画面の 上の 場所の 名前の 帯に 入る。
+                                # 0.45・0.25・0.12 でも 1 つが 帯に とどいた）
+const HIT_STAR_DIST := 1.7

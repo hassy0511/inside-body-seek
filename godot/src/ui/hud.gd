@@ -76,7 +76,7 @@ var _mission_lead := -1        # たたんだ ときに 見せる 行（level.mi
 var _mission_counts: Array = []
 var _row_recent: Dictionary = {}   # 行の 番号 → のこりの 秒（数が かわった 行：たたんで いても 見せる）
 const MISSION_HIDE_SEC := 0.15     # ふきだしが かさなった とき わくが 消える・もどる 秒
-var missions_hidden := false       # ふきだしが かさなって いて わくを 消して いる（テストが 見る）
+var missions_hidden := false       # ふきだしか 見て ほしい てき（_focus_under_missions）が かさなって いて わくを 消して いる（テストが 見る）
 var _mission_lead_check := 0.0
 ## ハートが へった とき：へった ハートが ふくらんで ゆれながら おちる（HURT_SEC）・画面の ふちが うすく 赤く（EDGE_SEC）・
 ## 場面に 1 かいだけ ピコが なにに ぶつかったかを やさしく 言う
@@ -549,6 +549,27 @@ func _mark_width() -> float:
 	return ceilf(Game.font_bold.get_string_size("○ ", HORIZONTAL_ALIGNMENT_LEFT, -1, MISSION_SIZE).x)
 
 
+## いま 見て ほしい てき（Level.focus_rect()：は（歯）の あなから 出た 大きい むしばきん）が ミッションの わくの 下に うつって
+## いる あいだ、わくを 消す（船を は（歯）の すぐ そばまで 寄せた 子は、むしばきんの 右半分が わくの 下に かくれた）。
+## もぐって また 出る あいだ（Enemy.PEEK_DUCK 秒）に わくが ちらつかない ように、はなれても FOCUS_HOLD 秒は 消した まま。
+## やっつけたら（見て ほしい てきが いなく なったら）すぐ もどす：「4 / 4」と つぎの 行を 見せる
+const FOCUS_HOLD := 3.0
+const FOCUS_GROW := 8.0             # てきの 四角を この px ひろげて くらべる（わくの ふちが 体に ふれて 見えない）
+var _focus_hold := 0.0
+func _focus_under_missions(delta: float) -> bool:
+	var fr := Rect2()
+	if level != null and is_instance_valid(level) and level.has_method("focus_rect"):
+		fr = level.focus_rect()
+	if not fr.has_area():
+		_focus_hold = 0.0
+		return false
+	if fr.grow(FOCUS_GROW).intersects(_mission_panel.get_global_rect()):
+		_focus_hold = FOCUS_HOLD
+	else:
+		_focus_hold = maxf(_focus_hold - delta, 0.0)
+	return _focus_hold > 0.0
+
+
 func _process(delta: float) -> void:
 	_msg_hold = maxf(_msg_hold - delta, 0.0)
 	if _sparkles != null and _sparkle_t <= SPARKLE_SEC:
@@ -575,6 +596,7 @@ func _process(delta: float) -> void:
 	# クリアの おいわいが わくを 消して いる とき（celebrate）は さわらない
 	if _banner == null and not _party_waiting and _mission_panel.visible:
 		var over := _msg_panel.visible and _msg_panel.get_global_rect().intersects(_mission_panel.get_global_rect())
+		over = _focus_under_missions(delta) or over
 		missions_hidden = over
 		_mission_panel.modulate.a = move_toward(_mission_panel.modulate.a, 0.0 if over else 1.0, delta / MISSION_HIDE_SEC)
 	if level and level.player:

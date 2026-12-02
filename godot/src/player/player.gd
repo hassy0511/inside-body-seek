@@ -835,7 +835,10 @@ func _shoot() -> void:
 	var steering := is_steering()
 	var target := _auto_aim(steering)
 	if target != null:
-		var to := (target.global_position - global_position)
+		# よこの 向きは てきの まん中へ。あなの 大きい むしばきんは おくすりの 球へ（Enemy.aim_point()。体は は（歯）の
+		# あなの 中なので、まん中へ とぶと は（歯）の かべに 当たった）
+		var ap: Vector3 = target.aim_point() if target.has_method("aim_point") else target.global_position
+		var to := (ap - global_position)
 		to.y = 0.0
 		if to.length() > 0.01:
 			dir = to.normalized()
@@ -863,29 +866,41 @@ static func shot_dir(muzzle: Vector3, dir: Vector3, target: Node3D) -> Vector3:
 	var ha = target.get("hit_area")
 	if ha is Node3D and is_instance_valid(ha):
 		aim = (ha as Node3D).global_position
+	var up = target.get("shot_aim_up")
+	if up is float:
+		aim.y += up         # てきの きまり（あなの 大きい むしばきん：まん中より 上を ねらう。は（歯）の ふちを こえる）
 	var flat := Vector2(aim.x - muzzle.x, aim.z - muzzle.z).length()
 	if flat < 0.1:
 		return dir
-	var pitch := clampf(atan2(aim.y - muzzle.y, flat), -deg_to_rad(SHOT_PITCH_MAX), deg_to_rad(SHOT_PITCH_MAX))
+	var most := SHOT_PITCH_MAX
+	var own = target.get("shot_pitch_max")
+	if own is float and own > 0.0:
+		most = own          # てきの きまり（口の むしばの あなの 大きい むしばきん：は（歯）の 上。船より 4 m 高い）
+	var pitch := clampf(atan2(aim.y - muzzle.y, flat), -deg_to_rad(most), deg_to_rad(most))
 	var h := Vector3(dir.x, 0.0, dir.z).normalized()
 	return (h * cos(pitch) + Vector3.UP * sin(pitch)).normalized()
 
 
 ## front_only：船の まえ（AIM_CONE ど）の てきだけ ねらう（のりものの 操作の とき）
+## とどく きょりは 場所で かわる（Level.aim_range_for()：場所の きょり（口は 9 m）＋ てきの aim_extra）。うしろ・よこの てきは
+## 9 m まで（とどく きょりより 遠く しない）
 func _auto_aim(front_only := false) -> Node3D:
 	var best: Node3D = null
-	var best_d := 16.0
+	var best_d := INF
 	var fallback: Node3D = null
-	var fallback_d := 9.0
+	var fallback_d := INF
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if not (e is Node3D) or not e.get("alive"):
 			continue
 		if not e.get("targetable"):
 			continue
+		var reach := 16.0
+		if level != null and level.has_method("aim_range_for"):
+			reach = level.aim_range_for(e)   # 場所の きょり ＋ てきの aim_extra（あなの 大きい むしばきん）
 		var to: Vector3 = e.global_position - global_position
 		to.y = 0.0
 		var d := to.length()
-		if d < 0.1:
+		if d < 0.1 or d >= reach:
 			continue
 		var ang := rad_to_deg(heading.angle_to(to.normalized()))
 		if front_only:
@@ -896,7 +911,7 @@ func _auto_aim(front_only := false) -> Node3D:
 		if ang < 70.0 and d < best_d:
 			best = e
 			best_d = d
-		elif d < fallback_d:
+		elif d < minf(9.0, reach) and d < fallback_d:
 			fallback = e
 			fallback_d = d
 	return best if best != null else fallback

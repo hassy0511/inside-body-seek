@@ -237,6 +237,7 @@ func _ready() -> void:
 					await _check_back_hold(id)
 			await _check_first_minute()
 			await _check_fair_play()
+			await _check_tooth_pack()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -9039,7 +9040,7 @@ func _fm_germ_clearly_in_front(lvl: Level) -> bool:
 
 
 ## うちかたの ヒントの 「てきが まえに いる」を テストが 自分で はかる（Level._aim_now を 使わない）：船の まえ 40° いない・
-## 16 m いない（Player.AIM_CONE と _auto_aim の きょり）で、画面の 中（はしの 5% より 内がわ）に うつり、HUD の わく（ふきだしの
+## とどく きょり いない（Player.AIM_CONE と _auto_aim の きょり Level.aim_range()。口は 9 m）で、画面の 中（はしの 5% より 内がわ）に うつり、HUD の わく（ふきだしの
 ## ほかは）の 下に ない むしばきん
 func _fm_aim_in_view(lvl: Level) -> bool:
 	var p = lvl.player
@@ -9051,7 +9052,7 @@ func _fm_aim_in_view(lvl: Level) -> bool:
 			continue
 		var to: Vector3 = e.global_position - p.global_position
 		to.y = 0.0
-		if to.length() > 16.0 or to.length() < 0.1 or rad_to_deg(p.heading.angle_to(to.normalized())) > Player.AIM_CONE:
+		if to.length() > lvl.aim_range() or to.length() < 0.1 or rad_to_deg(p.heading.angle_to(to.normalized())) > Player.AIM_CONE:
 			continue
 		if cam == null or cam.is_position_behind(e.global_position):
 			continue
@@ -9204,8 +9205,11 @@ func _check_fm_aim_left() -> void:
 	await get_tree().process_frame
 
 
-## ↑ と おくすりを はじめから（3 本）：うちかたの ヒントは 出ない（"unless": "shot"）・15 びょうで 1 ぴき いじょう。
+## ↑ と おくすりを はじめから（3 本）：うちかたの ヒントは 出ない（"unless": "shot"）・FM_FIRST_KILL びょうで 1 ぴき いじょう。
+## （パック 7 で 15 → 20 びょう：口の おくすりが とどく きょりを 9 m に した ので、まっすぐ すすむ 船は よこ 5 m の した（舌）の
+## むしばきんを とおりすぎる ことが あり、そのときは のどから もどされた あと 15〜17 びょうで やっつける。3 本の うち 2 本は 2.3 びょう）
 ## うって いない 子に 出た ヒントは、うったら 1 びょうで 消える
+const FM_FIRST_KILL := 20.0
 func _check_fm_fire_first() -> void:
 	var fire := _fm_fire_text()
 	for sd in 3:
@@ -9213,31 +9217,35 @@ func _check_fm_fire_first() -> void:
 		var where := "first minute ↑＋おくすり seed %d" % sd
 		Input.action_press("move_up")
 		Input.action_press("action")
-		var c15 := -1
+		var c15 := -1        # FM_FIRST_KILL びょうの 数（名前は 前の まま）
 		while lvl.elapsed < 30.0 and not lvl.finished:
 			await get_tree().physics_frame
-			if c15 < 0 and lvl.elapsed >= 15.0:
+			if c15 < 0 and lvl.elapsed >= FM_FIRST_KILL:
 				c15 = lvl._mission("defeat").current
 		Input.action_release("move_up")
 		Input.action_release("action")
 		var said_fire := false
 		for s2 in _said:
 			said_fire = said_fire or s2[1] == fire
-		var got := "%s: うった %d 発・15 びょうで %d/4・うちかたの ヒント %s" % [where, lvl.shots, c15, "出た" if said_fire else "出ない"]
+		var got := "%s: うった %d 発・%.0f びょうで %d/4・うちかたの ヒント %s" % [where, lvl.shots, FM_FIRST_KILL, c15, "出た" if said_fire else "出ない"]
 		if said_fire or lvl.shots == 0:
 			_fail("%s（もう うって いる 子に うちかたの ヒントが 出た）" % got)
 		elif c15 < 1:
-			_fail("%s（↑ と おくすりで 15 びょうに 1 ぴきも やっつけない）" % got)
+			_fail("%s（↑ と おくすりで %.0f びょうに 1 ぴきも やっつけない）" % [got, FM_FIRST_KILL])
 		else:
 			_info(got)
 		Game.unload_level()
 		await get_tree().process_frame
-	# 出て いる ヒントは うったら 消える（何も おさない：はじめの てき（みぎの おくの は）は はじめから まえに いる）
+	# 出て いる ヒントは うったら 消える（↑ だけで ヒントが 出るまで。前は 何も おさないで、はじめから まえに いた みぎの おくの は の
+	# むしばきんで 出して いた。口の おくすりが とどく きょりを 9 m に した（パック 7）ので、スタートからは どの むしばきんにも
+	# とどかず、ヒントは 出ない。↑ だけの 子には 15 びょうごろ、もどった 先の した（舌）の むしばきんで 出る）
 	var lvl := await _fm_start_ep01(1000)
+	Input.action_press("move_up")
 	while lvl.elapsed < 25.0:
 		await get_tree().physics_frame
 		if Game.hud.is_busy() and String(Game.hud._msg_label.text).replace("\u2060", "") == fire:
 			break
+	Input.action_release("move_up")
 	var shown: bool = String(Game.hud._msg_label.text).replace("\u2060", "") == fire and Game.hud.is_busy()
 	Input.action_press("action")
 	var t0 := lvl.elapsed
@@ -11366,3 +11374,446 @@ func _chart_drawn_rect(n: Control) -> Rect2:
 	var origin := r.position + (r.size - ts * k) * 0.5
 	var used := T.ink_rect(img)   # 見える ところ（ほとんど 見えない もやは 入れない）
 	return Rect2(origin + used.position * k, used.size * k)
+
+
+
+# ---------------------------------------------------------------- 見なおし 2 の パック 7（1 話は むしばの は（歯）で おわる）
+## 1 つの 入口（--stage=mouth と ぜんぶの とき）
+func _check_tooth_pack() -> void:
+	if _only_place != "" and _only_place != "mouth":
+		return
+	await _check_tooth_big()
+	await _check_tooth_variants()
+	await _check_tooth_hole()
+	await _check_tooth_lead_once()
+	await _check_tooth_upshot_clear()
+	await _check_tooth_frame()
+	await _check_tooth_close()
+
+
+## 1 話の 口の 大きい むしばきん（stage_db.gd の "big_enemies"・enemy.gd の "peek"）：むしばの あな（CavityTooth）の 中に いる・
+## ほかが いる あいだは まつ（うてない・矢印も ささない）・さいごに 出る・1 回めで もぐって もどる・2 回めで やっつけ・
+## それまで ゴールは ひらかず、ゴールに ふれても おわらない
+func _check_tooth_big() -> void:
+	var lvl := await _fm_start_ep01(1000)
+	var where := "tooth big"
+	var big: Enemy = null
+	var small: Array = []
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not lvl.is_ancestor_of(e):
+			continue
+		if e.big:
+			big = e
+		else:
+			small.append(e)
+	var cav := lvl.env.find_child("CavityTooth", true, false) as MeshInstance3D
+	if big == null or cav == null:
+		_fail("%s: 大きい むしばきん %s・むしばの は（CavityTooth）%s" % [where, big != null, cav != null])
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	# あなの 中：大きい むしばきんの すみかが むしばの はの 形の はこの 中（ふちから 0.5 m まで）
+	var box: AABB = cav.global_transform * cav.get_aabb()
+	var in_hole := box.grow(0.5).has_point(big.home)
+	var got := "%s: hp %d・あなの 中 %s・はじめ まつ %s・ねらえる %s" % [where, big.hp, in_hole, big.waiting, big.targetable]
+	var bad := ""
+	if big.hp != 2 or not in_hole or not big.waiting or big.targetable:
+		bad = "（2 回・あなの 中・ほかが いる あいだは まつ）"
+	# まつ あいだは ねらえない・矢印は ほかの むしばきん。3 びょう まっても まだ あなの おくに いる（すぐ 出て くる まちがいは
+	# 出る うごき（PEEK_WAIT_RISE）が おわる 前でも ここで わかる）
+	var stay_k := 1.0
+	var stay_wait := true
+	var stay_tgt := false
+	var stay_arrow := false
+	for i in 180:
+		await get_tree().physics_frame
+		stay_k = minf(stay_k, big._peek_k)
+		stay_wait = stay_wait and big.waiting
+		stay_tgt = stay_tgt or big.targetable
+		stay_arrow = stay_arrow or lvl.current_target_position().distance_to(big.global_position) < 1.0
+	got += "・3 びょう まって あなの おく %.2f（1 ＝ おく）・まつ %s・ねらえる %s・矢印 %s" % [stay_k, stay_wait, stay_tgt, "さす" if stay_arrow else "ささない"]
+	if bad == "" and (stay_k < 0.95 or not stay_wait or stay_tgt or stay_arrow):
+		bad = "（ほかの むしばきんが いる あいだは あなの おくで まつ）"
+	var p = lvl.player
+	p.global_position = big.home + Vector3(-5.0, -3.5, 2.0)
+	p.heading = (big.home - p.global_position) * Vector3(1, 0, 1)
+	p.heading = p.heading.normalized()
+	await get_tree().physics_frame
+	var aimed = p._auto_aim()
+	var arrow: Vector3 = lvl.current_target_position()
+	if bad == "" and (aimed == big or arrow.distance_to(big.global_position) < 1.0):
+		bad = "（まって いる あいだに ねらえる・矢印が さす）"
+	# ほかを やっつける → 出て くる
+	for e in small:
+		e.take_hit(5)
+	var t := 0.0
+	while t < 3.0 and not big.targetable:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+	arrow = lvl.current_target_position()
+	got += "・ほかを やっつけて %.1f 秒で 出た・矢印 %s" % [t, "さす" if arrow.distance_to(big.global_position) < 1.5 else "ささない"]
+	if bad == "" and (not big.targetable or arrow.distance_to(big.global_position) > 1.5 or not lvl.goal.locked):
+		bad = "（さいごに 出て、矢印が さし、ゴールは まだ しまって いる）"
+	# ゴールに ふれても おわらない
+	lvl._on_goal_reached()
+	if bad == "" and lvl.finished:
+		bad = "（大きい むしばきんが いるのに ゴールで おわった）"
+	# ここで まちがって いれば、あとは 見ない（大きい むしばきんが もう きえて いると 下で 止まる）
+	if bad != "":
+		_fail(got + bad)
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	# 1 回め：もぐる → もどる
+	big.take_hit(1, p.global_position)
+	var ducked := not big.targetable and big.alive and big.hp == 1
+	big.take_hit(1, p.global_position)      # もぐって いる あいだは 当たらない
+	var hp_after_duck := big.hp
+	t = 0.0
+	while t < 4.0 and is_instance_valid(big) and big.alive and not big.targetable:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+	if not is_instance_valid(big) or not big.alive:
+		_fail(got + "・1 回めで やっつけた（2 回 当てる はず）")
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	got += "・1 回めで もぐった %s（もぐって いる あいだの たま hp %d）・%.1f 秒で もどった" % [ducked, hp_after_duck, t]
+	if bad == "" and (not ducked or hp_after_duck != 1 or not big.targetable or t > Enemy.PEEK_DUCK + Enemy.PEEK_RISE + 0.5):
+		bad = "（1 回めで もぐって、もぐって いる あいだは 当たらず、また 出る）"
+	big.take_hit(1, p.global_position)
+	await get_tree().physics_frame
+	got += "・2 回めで やっつけ %s・ゴール %s" % [not big.alive, "ひらいた" if not lvl.goal.locked else "しまった まま"]
+	if bad == "" and (big.alive or lvl.goal.locked):
+		bad = "（2 回めで やっつけて ゴールが ひらく）"
+	if bad != "":
+		_fail(got + bad)
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## むしばの は（CavityTooth）は 1 話の 口と 場所だけの 口（--stage=mouth・?place=mouth）。2・3 話の とおりみちは なおった は（ToothWhole）。
+## 見せない ほうは ノードも 当たりも ない（_hide_variant）・データの まちがい なし
+func _check_tooth_variants() -> void:
+	var cases := [["ep01", 0, true], ["ep02", 0, false], ["ep03", 0, false], ["", 0, true]]
+	for c in cases:
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		if c[0] == "":
+			await _start_place_wait("mouth", 1)
+		else:
+			Game.start_episode(c[0], "scene", c[1])
+			while not Game.level.started:
+				await get_tree().physics_frame
+		var lvl: Level = Game.level
+		var cav := lvl.env.find_children("Cavity*", "", true, false).size()
+		var whole := lvl.env.find_children("ToothWhole*", "", true, false).size()
+		var where := "tooth variants %s" % (c[0] + ":%d" % c[1] if c[0] != "" else "place mouth")
+		var got := "%s: Cavity %d・ToothWhole %d・データ %s" % [where, cav, whole, lvl.data_warnings]
+		var want_cav: bool = c[2]
+		if (cav > 0) != want_cav or (whole > 0) == want_cav or not lvl.data_warnings.is_empty():
+			_fail(got + "（むしばは 1 話と 場所だけ。見せない ほうは 消す）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## むしばの あなに 船は 入れない・はさまらない：むしばの はの まわり 3 か所から あなへ ↑ だけ 6 びょう（自動の みちびきが 無い ように
+## てきは けす）。船は ゆかの 高さの まま（あなの 中心より 2 m いじょう 下、よこは あなの 中心から 0.5 m より 外：はの かべで とまる）・もどし（はさまっちゃった）なし・
+## そのあと ↓ で はなれられる
+func _check_tooth_hole() -> void:
+	var lvl := await _fm_start_ep01(1000)
+	var has_cav := lvl.env.find_child("CavityTooth", true, false) != null
+	var hole := Vector3.INF
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e.big:
+			hole = e.home
+	Game.unload_level()
+	await get_tree().process_frame
+	if not has_cav or hole == Vector3.INF:
+		_fail("tooth hole: むしばの あなが ない")
+		return
+	for from in [Vector3(-6.0, 0, 0.5), Vector3(-4.5, 0, 4.0), Vector3(-3.0, 0, -3.5)]:
+		lvl = await _fm_start_ep01(1000)
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if lvl.is_ancestor_of(e):
+				e.queue_free()
+		await get_tree().physics_frame
+		var p = lvl.player
+		var at: Vector3 = hole + from
+		var q := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 20.0, at + Vector3.DOWN * 30.0, 1)
+		var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+		p.global_position = Vector3(at.x, (hit["position"].y if not hit.is_empty() else hole.y - 4.0) + 1.2, at.z)
+		p.velocity = Vector3.ZERO
+		p.heading = ((hole - p.global_position) * Vector3(1, 0, 1)).normalized()
+		lvl.camera.snap_to_target()
+		var n0 := _said.size()
+		Input.action_press("move_up")
+		var top := -INF
+		var closest := INF
+		var t := 0.0
+		while t < 6.0:
+			await get_tree().physics_frame
+			t += 1.0 / 60.0
+			top = maxf(top, p.global_position.y)
+			closest = minf(closest, Vector2(p.global_position.x - hole.x, p.global_position.z - hole.z).length())
+		Input.action_release("move_up")
+		var stuck := 0
+		for i in range(n0, _said.size()):
+			if String(_said[i][1]).begins_with("はさまっちゃった") or String(_said[i][1]).begins_with("あれ？"):
+				stuck += 1
+		var p0: Vector3 = p.global_position
+		Input.action_press("move_down")
+		t = 0.0
+		while t < 1.5:
+			await get_tree().physics_frame
+			t += 1.0 / 60.0
+		Input.action_release("move_down")
+		var moved: float = p.global_position.distance_to(p0)
+		var got := "tooth hole from %s: いちばん 高く あなの %.1f m 下・あなの まん中から よこ %.1f m・はさまった %d・↓ で %.1f m" % [from, hole.y - top, closest, stuck, moved]
+		if hole.y - top < 2.0 or closest < 0.5 or stuck > 0 or moved < 2.0:
+			_fail(got + "（あなに 入る・はさまる・はなれられない）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## ←→ を 1 回 おしてから また ↑ だけの 子も みちびく（Level.LEAD_RESUME）：↑ だけで のどから もどされて むしばきんの 前で
+## とまった あと、← を 0.3 秒、そのあと ↑ だけ 25 びょう。← の あとも むしばきんの 前で 5 びょう いじょう とまり、ハートは へらない。
+## ↑ だけ 60 びょう（3 本）でも ハートは へらない
+func _check_tooth_lead_once() -> void:
+	for sd in 3:
+		var lvl := await _fm_start_ep01(1000 + sd)
+		var p = lvl.player
+		Input.action_press("move_up")
+		while lvl.elapsed < 40.0 and lvl.lead_parked < 2.0:
+			await get_tree().physics_frame
+		var parked0: float = lvl.lead_parked
+		Input.action_release("move_up")
+		Input.action_press("move_left")
+		var t0 := lvl.elapsed
+		while lvl.elapsed < t0 + 0.3:
+			await get_tree().physics_frame
+		Input.action_release("move_left")
+		Input.action_press("move_up")
+		while lvl.elapsed < t0 + 25.0:
+			await get_tree().physics_frame
+		Input.action_release("move_up")
+		var after: float = lvl.lead_parked - parked0
+		var got := "tooth lead once seed %d: ← の 前 %.1f 秒・← の あと %.1f 秒 とまった・ハート %d" % [sd, parked0, after, p.hearts]
+		if parked0 < 2.0:
+			_fail(got + "（← の 前に とまって いない：この しらべが 何も 見て いない）")
+		elif after < 5.0 or p.hearts < Player.MAX_HEARTS:
+			_fail(got + "（← を 1 回 おした あと みちびかない・ハートが へった）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+	for sd in 3:
+		var lvl := await _fm_start_ep01(1000 + sd)
+		Input.action_press("move_up")
+		var lost := -1.0
+		while lvl.elapsed < 60.0:
+			await get_tree().physics_frame
+			if lost < 0.0 and lvl.player.hearts < Player.MAX_HEARTS:
+				lost = lvl.elapsed
+		Input.action_release("move_up")
+		var got := "tooth ↑ だけ 60 びょう seed %d: ハート %s" % [sd, "へらない" if lost < 0.0 else "%.1f 秒で へった" % lost]
+		if lost >= 0.0:
+			_fail(got)
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## ↑ と おくすりを おしっぱなしの 子（3 本・60 びょう）：のどから もどされ、むしばきんの 前へ みちびかれ、さいごに あなの 大きい
+## むしばきんも やっつけて、ゴールまで 行く（Level._lead_tick が さいごの 1 ぴきの あと 大きい むしばきんを まつ）。ハートは へらない
+func _check_tooth_upshot_clear() -> void:
+	for sd in 3:
+		var lvl := await _fm_start_ep01(1000 + sd)
+		Input.action_press("move_up")
+		Input.action_press("action")
+		var big_down := -1.0
+		while lvl.elapsed < 60.0 and not lvl.finished:
+			await get_tree().physics_frame
+			if big_down < 0.0 and lvl._mission("defeat").done:
+				big_down = lvl.elapsed
+		Input.action_release("move_up")
+		Input.action_release("action")
+		var got := "tooth ↑＋おくすり seed %d: 4 ひき %.1f 秒・クリア %s（%.1f 秒）・ハート %d" % [sd, big_down, lvl.finished, lvl.elapsed, lvl.player.hearts]
+		if not lvl.finished or lvl.player.hearts < Player.MAX_HEARTS:
+			_fail(got + "（↑ と おくすりだけで 60 びょうに おわらない・ハートが へった）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## あなの 大きい むしばきんの たたかいの 画面（ゲームの カメラ、1280×720）：↑ と おくすりを おしっぱなしの 子（3 本）が、みちびかれて
+## とまった（lead_parked）あいだ、出て いる 大きい むしばきんの 体（モデルの はこ）が 画面の 中で、HUD の 札（場所の 名前の 帯も
+## 入れる）に かからない。1 回めに 当たった ときの ほし 5 つは、とんで いる あいだ ずっと 画面の 中・札の 外
+## （前は 船が 6 m 手前で とまり、頭が 帯の 下、みぎが ミッションの 札の 下。ほしは 画面の 上へ 出た）
+func _check_tooth_frame() -> void:
+	for sd in 3:
+		var lvl := await _fm_start_ep01(1000 + sd)
+		var p = lvl.player
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		var vs := get_viewport().get_visible_rect().size
+		var big: Enemy = null
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if lvl.is_ancestor_of(e) and e.big:
+				big = e
+		Input.action_press("move_up")
+		Input.action_press("action")
+		var parked := 0
+		var worst := ""
+		var stars_seen := 0
+		var stars_bad := ""
+		while lvl.elapsed < 60.0 and is_instance_valid(big) and big.alive:
+			await get_tree().physics_frame
+			var rects: Dictionary = Game.hud.hud_rects()
+			for st in get_tree().get_nodes_in_group("hit_star"):
+				if not lvl.is_ancestor_of(st) or cam.is_position_behind((st as Node3D).global_position):
+					continue
+				stars_seen += 1
+				var sp := cam.unproject_position((st as Node3D).global_position)
+				var why := "" if Rect2(Vector2.ZERO, vs).has_point(sp) else "画面の 外"
+				for k in rects:
+					if k != "pico" and (rects[k] as Rect2).has_point(sp):
+						why = String(k)
+				if why != "" and stars_bad == "":
+					stars_bad = "(%d, %d) %s" % [sp.x, sp.y, why]
+			if not big.targetable or Vector2(p.velocity.x, p.velocity.z).length() > 0.3 or not lvl._gb_lead:
+				continue
+			var hd := Vector2(big.home.x - p.global_position.x, big.home.z - p.global_position.z).length()
+			if hd > lvl.lead_stop(big) + 1.0:
+				continue
+			parked += 1
+			var r := _tooth_box(big, cam)
+			var hit := []
+			for k in rects:
+				if k != "pico" and (rects[k] as Rect2).intersects(r):
+					hit.append(k)
+			if not Rect2(Vector2.ZERO, vs).encloses(r):
+				hit.append("画面の はし")
+			if not hit.is_empty() and worst == "":
+				worst = "%.1f 秒 よこ %.1f m・体 (%d, %d)〜(%d, %d)・%s" % [lvl.elapsed, hd, r.position.x, r.position.y, r.end.x, r.end.y, ",".join(PackedStringArray(hit))]
+		Input.action_release("move_up")
+		Input.action_release("action")
+		var got := "tooth frame seed %d: とまって 出て いた コマ %d・%s・ほし %d コマ %s" % [sd, parked, worst if worst != "" else "札に かからない", stars_seen, stars_bad if stars_bad != "" else "ぜんぶ 画面の 中・札の 外"]
+		if parked < 10 or worst != "" or stars_seen < 5 or stars_bad != "":
+			_fail(got + "（とまった 船から 大きい むしばきんと ほしが 見える）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## てきの 体（モデルの はこ）の 画面の 四角
+func _tooth_box(e: Enemy, cam: Camera3D, shift := Vector3.ZERO) -> Rect2:
+	var b := ModelLib._aabb(e.model)
+	var out := Rect2()
+	for i in 8:
+		var sp := cam.unproject_position(e.model.global_transform * b.get_endpoint(i) + shift)
+		out = Rect2(sp, Vector2.ZERO) if i == 0 else out.expand(sp)
+	return out
+
+
+## 船を は（歯）の すぐ そばまで 寄せた 子（みちびきの 10.5 m より 近い。うごいて うつ 子は 5 m で とまる）：出て いる
+## 大きい むしばきんが ミッションの わくの 下に うつる あいだ、わくは 消える（hud.gd の _focus_under_missions）。
+## 船が むきを かえて むしばきんが わくの 下から 出ても、すぐには もどらない（FOCUS_HOLD 秒。ふちで ちらつかない）。
+## 1 回 当たって もぐり、また 出る あいだも 消えた まま。やっつけたら すぐ もどる
+func _check_tooth_close() -> void:
+	var lvl := await _fm_start_ep01(1000)
+	var p = lvl.player
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var hud = Game.hud
+	var big: Enemy = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e is Enemy and e.big:
+			big = e
+	if big == null:
+		_fail("tooth close: 大きい むしばきんが いない")
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e is Enemy and not e.big and e.alive:
+			e.take_hit(9)
+	var n := 0
+	while n < 900 and not big.targetable:
+		await get_tree().physics_frame
+		n += 1
+	# 船を は（歯）の そばへ：スタートの ほうへ dist m、むしばきんが 画面の 右に うつる ように 左へ deg ど むける
+	var away := Vector3(p.global_position.x - big.home.x, 0.0, p.global_position.z - big.home.z).normalized()
+	var pose := ""
+	var at := Vector3.ZERO
+	var look := Vector3.ZERO
+	for dist in [5.0, 6.0, 4.5, 7.0]:
+		for deg in [15.0, 20.0, 10.0, 25.0, 30.0]:
+			at = Vector3(big.home.x + away.x * dist, p.global_position.y, big.home.z + away.z * dist)
+			look = (-away).rotated(Vector3.UP, deg_to_rad(deg)).normalized()
+			p.global_position = at
+			p.velocity = Vector3.ZERO
+			p.heading = look
+			for i in 50:
+				await get_tree().physics_frame
+			var mr = hud.hud_rects().get("missions")
+			if mr is Rect2 and big.alive and big.targetable and _tooth_box(big, cam).intersects(mr):
+				pose = "%.1f m・%d ど" % [dist, deg]
+				break
+		if pose != "":
+			break
+	if pose == "":
+		_fail("tooth close: 大きい むしばきんが ミッションの わくの 下に うつる 向きが 見つからない（しらべが ためせない）")
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	for i in 30:
+		await get_tree().physics_frame
+	var hidden_out: bool = hud.missions_hidden and hud._mission_panel.modulate.a < 0.05
+	# むきを 右へ かえて むしばきんを わくの 下から 出す：わくは FOCUS_HOLD 秒 たって から もどる
+	p.heading = (-away).rotated(Vector3.UP, deg_to_rad(-25.0)).normalized()
+	n = 0
+	var left_at := -1     # 体が わくの 下から 出た コマ
+	var back_at := -1     # わくが もどった コマ
+	while n < 600 and back_at < 0:
+		await get_tree().physics_frame
+		n += 1
+		var mr2 = hud.hud_rects().get("missions")
+		if left_at < 0 and mr2 is Rect2 and not _tooth_box(big, cam).grow(hud.FOCUS_GROW).intersects(mr2):
+			left_at = n
+		if left_at >= 0 and not hud.missions_hidden:
+			back_at = n
+	var held := float(back_at - left_at) / 60.0 if left_at >= 0 and back_at >= 0 else -1.0
+	# もとの 向きへ：また 消える。1 回 当てる：もぐって また 出る まで、わくは 消えた まま
+	p.heading = look
+	for i in 80:
+		await get_tree().physics_frame
+	var hidden_again: bool = hud.missions_hidden
+	big.take_hit(1)
+	var shown := 0
+	n = 0
+	while n < 600 and big.alive and (n < 30 or not big.targetable):
+		await get_tree().physics_frame
+		n += 1
+		if not hud.missions_hidden:
+			shown += 1
+	var duck_frames := n
+	# やっつける：わくは すぐ もどる
+	big.take_hit(1)
+	for i in 40:
+		await get_tree().physics_frame
+	var back: bool = not hud.missions_hidden and hud._mission_panel.modulate.a > 0.95
+	var got := "tooth close: %s で わくの 下・出て いる あいだ 消える %s・わくの 下から 出て %.1f 秒で もどる・もどすと また 消える %s・もぐって 出る %d コマの うち わくが 見えた %d コマ・やっつけて もどる %s" % [pose, hidden_out, held, hidden_again, duck_frames, shown, back]
+	if not hidden_out or held < hud.FOCUS_HOLD * 0.8 or held > hud.FOCUS_HOLD * 1.3 or not hidden_again or shown > 0 or duck_frames < 60 or not back:
+		_fail(got + "（見て ほしい てきの 上に ミッションの わくを のせない。ふちで ちらつかない）")
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame

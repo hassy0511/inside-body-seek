@@ -15,6 +15,17 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   --chain  カルテの 場面（--episode）の あと、つぎの 場面まで つづける：さいしょの 場面は 自動操縦で おわらせ、画面の ボタンを
 ##            おして、つぎの 場面で --steps（--pilot なら 自動操縦）。口で あつめた だえきが しょくどうへ はこばれるのを 見る
 ##   --set=キー=数,…  場面の 辞書に 書く（しょくどうの テスト用：step=3、saliva=2 など。数は float）
+##   --seed=N  ゲームの 乱数を N に して から はじめる（てきの うろうろ など。同じ N なら 同じ 走り）
+##   --fight-log  たたかいの できごとを 書く：「KILL t= n=」（やっつけた 数）・「HIT t= hp=」（やっつけて いない 当たり）・
+##             「HEART t= hearts=」・「GOAL OPEN t=」・「STILL t= sec=」（↑ か 自動操縦で すすみたいのに 1 秒 いじょう
+##             とまって いた あいだ）。おわりに「FIGHT …」（とまった 秒の 合計・てきの 前で とまった 秒・もどした 回数）
+##   --child  「うごいて うつ 子」：本物の キーで 矢印の さす ところへ 行く。矢印から 15° より ずれて いたら ←→ で 向き
+##             （ゲームの 向きを かえる はやさ）、40° いないなら ↑。てきへ 行く ときは 6 m 手前で ↑ を はなす。うつのは 13 m より
+##             近い てきが 画面に（HUD の 札の 下で なく）0.8 秒 つづけて 見えて いた とき だけ、1 回 おしたら 1.0 秒 まつ。
+##             やっつけたら 1.5 秒 なにも しない（見て いる）。ダッシュは しない（--steps の 秒だけ 動かす）
+##   --big-log  あなの 大きい むしばきん（Enemy.big）が 出て いる あいだ 0.25 秒ごとに「BIG t= state= hd= dy= box= hud= edge=」
+##             （船からの よこの きょり・高さの 差・船から おくすりの 球への 線が かべに 当たるか・体の 画面の 四角・
+##             fx_center の 画面の 点・かさなる HUD の 札（題も 入れる）・画面の 外に 出た px）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -30,6 +41,20 @@ var _until_done := false
 var _sets := {}
 var _shot_events := false
 var _chain := false
+var _seed := -1
+var _fight_log := false
+var _child := false
+var _big_log := false
+var _big_next := 0.0
+var _big_rects_shown := false
+var _child_aim := 0.0
+var _child_wait := 0.0
+var _fl_kills := 0
+var _fl_hearts := -1
+var _fl_open := false
+var _fl_still := 0.0
+var _fl_still_sum := 0.0
+var _fl_hp := {}
 var _t := 0.0   # ラムダは ローカル変数を 値で つかむので、時間は メンバに おく
 
 
@@ -66,6 +91,14 @@ func _ready() -> void:
 				var pr := kv.split("=")
 				if pr.size() == 2:
 					_sets[pr[0]] = float(pr[1])
+		elif a.begins_with("--seed="):
+			_seed = int(a.substr(7))
+		elif a == "--fight-log":
+			_fight_log = true
+		elif a == "--child":
+			_child = true
+		elif a == "--big-log":
+			_big_log = true
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -80,6 +113,8 @@ func _ready() -> void:
 		for k in StageDB.get_stage(_stage).get("cards", {}).keys():
 			SaveData.mark_card(_stage, k)
 	Game.test_overrides = _sets
+	if _seed >= 0:
+		seed(_seed)
 	if _episode != "":
 		var ek := _episode.split(":")
 		Game.start_episode(ek[0], "scene", int(ek[1]) if ek.size() > 1 else 0)
@@ -149,7 +184,14 @@ func _ready() -> void:
 		while dt_sum < st["sec"] - 0.0001:
 			if _pilot and is_instance_valid(lvl):
 				Autopilot.drive(lvl, get_tree())
+			if _child and is_instance_valid(lvl):
+				_child_step(lvl, p)
 			await get_tree().physics_frame
+			if _fight_log and is_instance_valid(lvl):
+				_fight_step(t + get_physics_process_delta_time(), lvl, p, st["keys"])
+			if _big_log and is_instance_valid(lvl) and t >= _big_next:
+				_big_next = t + 0.25
+				_big_step(t, lvl, p)
 			if _until_done and (not is_instance_valid(lvl) or lvl.finished):
 				done_t = t
 				break
@@ -188,6 +230,8 @@ func _ready() -> void:
 		print("DONE t=%.2f %s" % [done_t, _peri_text(lvl) if is_instance_valid(lvl) else ""])
 	elif _until_done:
 		print("NOT DONE t=%.2f %s" % [t, _peri_text(lvl) if is_instance_valid(lvl) else ""])
+	if _fight_log and is_instance_valid(lvl):
+		_fight_end(t, lvl)
 	print("TRACE DONE")
 	SaveData.set_setting("touch", "auto")
 	var d := DirAccess.open("user://")
@@ -201,7 +245,8 @@ func _trace(t: float, step: String, p, lvl) -> void:
 	print("TRACE t=%5.2f step=%-12s pos=(%6.2f, %6.2f) hyaw=%7.1f cyaw=%7.1f myaw=%7.1f speed=%5.2f h=%5.2f hearts=%d" % [
 		t, step, p.global_position.x, p.global_position.z,
 		rad_to_deg(HoverBody.yaw_for(p.heading)), rad_to_deg(cam.yaw), rad_to_deg(p.model.rotation.y),
-		Vector2(p.velocity.x, p.velocity.z).length(), p.global_position.y, p.hearts] + _peri_text(lvl))
+		Vector2(p.velocity.x, p.velocity.z).length(), p.global_position.y, p.hearts] + _peri_text(lvl)
+		+ (" apt=(%.1f, %.1f) shoot=%s" % [p.autopilot_target.x, p.autopilot_target.z, p.autopilot_shoot] if _pilot and p.autopilot_target != Vector3.INF else ""))
 
 
 ## できごとの しるし（かわったら 絵を とる）
@@ -282,3 +327,131 @@ func _press(keys: Array, on: bool) -> void:
 		else:
 			ev_t.position = home + v.normalized() * 80.0
 			get_viewport().push_input(ev_t, true)
+
+
+## --child の うごきかた（_child の 説明）。1 コマごと
+func _child_step(lvl, p) -> void:
+	var dt := get_physics_process_delta_time()
+	_child_wait = maxf(_child_wait - dt, 0.0)
+	_child_look = maxf(_child_look - dt, 0.0)
+	var m = lvl._mission("defeat") if lvl.has_method("_mission") else null
+	if m != null and m.current > _fl_kills_child:
+		_fl_kills_child = m.current
+		_child_look = 1.5
+		_child_aim = 0.0
+	var tp: Vector3 = lvl.current_target_position()
+	var turn := 0.0
+	var go := false
+	if tp != Vector3.INF and _child_look <= 0.0 and p.control_enabled:
+		var to: Vector3 = tp - p.global_position
+		to.y = 0.0
+		var foe := false
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.get("alive") and (e as Node3D).global_position.distance_to(tp) < 1.0:
+				foe = true
+		var want := 6.0 if foe else 0.0
+		if to.length() > 0.5:
+			var ang: float = p.heading.signed_angle_to(to.normalized(), Vector3.UP)
+			if absf(ang) > deg_to_rad(15.0):
+				turn = signf(ang)     # ひだりまわりが ＋：← を おす
+			go = absf(ang) < deg_to_rad(40.0) and to.length() > want + 0.5
+	for k in [["move_left", turn > 0.0], ["move_right", turn < 0.0], ["move_up", go]]:
+		if k[1]:
+			Input.action_press(k[0])
+		else:
+			Input.action_release(k[0])
+	_child_up = go
+	var sees := false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("alive") and e.get("targetable") and (e as Node3D).global_position.distance_to(p.global_position) < 13.0 \
+				and p.on_screen_clear(e.fx_center()):
+			sees = true
+	_child_aim = _child_aim + dt if sees else 0.0
+	Input.action_release("action")
+	if _child_aim >= 0.8 and _child_wait <= 0.0 and _child_look <= 0.0:
+		Input.action_press("action")
+		_child_wait = 1.0
+var _child_look := 0.0
+var _child_up := false
+var _fl_kills_child := 0
+
+
+## --fight-log の できごと（1 コマごと）
+func _fight_step(t: float, lvl, p, keys: Array) -> void:
+	var m = lvl._mission("defeat") if lvl.has_method("_mission") else null
+	if m != null and m.current != _fl_kills:
+		_fl_kills = m.current
+		print("KILL t=%5.2f n=%d/%d" % [t, m.current, m.count])
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("hp") == null:
+			continue
+		var id: int = e.get_instance_id()
+		if _fl_hp.has(id) and int(e.hp) < int(_fl_hp[id]) and int(e.hp) > 0:
+			print("HIT t=%5.2f hp=%d pos=(%.1f, %.1f)" % [t, e.hp, e.global_position.x, e.global_position.z])
+		_fl_hp[id] = e.hp
+	if p.hearts != _fl_hearts:
+		if _fl_hearts >= 0:
+			print("HEART t=%5.2f hearts=%d" % [t, p.hearts])
+		_fl_hearts = p.hearts
+	if not _fl_open and lvl.goal != null and not lvl.goal.locked:
+		_fl_open = true
+		print("GOAL OPEN t=%5.2f" % t)
+	var at: Vector3 = p.autopilot_target
+	var wants: bool = (_pilot and at != Vector3.INF and Vector2(at.x - p.global_position.x, at.z - p.global_position.z).length() > 1.0) or keys.has("up") or (_child and _child_up)
+	var hv := Vector2(p.velocity.x, p.velocity.z).length()
+	if wants and hv < 0.5 and p.control_enabled and not lvl.finished and not bool(lvl.get("_gb_lead")):
+		_fl_still += get_physics_process_delta_time()
+	else:
+		if _fl_still >= 1.0:
+			print("STILL t=%5.2f sec=%.1f" % [t, _fl_still])
+			_fl_still_sum += _fl_still
+		_fl_still = 0.0
+
+
+## --big-log の 1 行
+func _big_step(t: float, lvl, p) -> void:
+	var cam := get_viewport().get_camera_3d()
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.get("big") or not e.get("alive") or not lvl.is_ancestor_of(e):
+			continue
+		if e.waiting:
+			return
+		var r := screen_box(e, cam)
+		var hud := []
+		for k in Game.hud.hud_rects():
+			if (Game.hud.hud_rects()[k] as Rect2).intersects(r):
+				hud.append(k)
+		var vs := get_viewport().get_visible_rect().size
+		var edge := maxf(maxf(-r.position.x, -r.position.y), maxf(r.end.x - vs.x, r.end.y - vs.y))
+		var hd := Vector2(e.home.x - p.global_position.x, e.home.z - p.global_position.z).length()
+		if not _big_rects_shown:
+			_big_rects_shown = true
+			print("BIG HUD %s" % Game.hud.hud_rects())
+		var hc: Vector3 = e.hit_area.global_position
+		var q := PhysicsRayQueryParameters3D.create(p.global_position, hc, 1)
+		var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+		var ray := "open" if hit.is_empty() else "wall %.1f m before the hit centre" % (hit["position"] as Vector3).distance_to(hc)
+		print("BIG t=%5.2f state=%s hp=%d hd=%.1f dy=%.1f speed=%.1f ray=%s box=(%d,%d,%d,%d) fx=(%d,%d) hud=%s edge=%d" % [t, e._peek, e.hp, hd,
+			e.global_position.y - p.global_position.y, Vector2(p.velocity.x, p.velocity.z).length(), ray,
+			r.position.x, r.position.y, r.end.x, r.end.y, cam.unproject_position(e.fx_center()).x, cam.unproject_position(e.fx_center()).y, ",".join(PackedStringArray(hud)), maxf(edge, 0.0)])
+
+
+## てきの 体（モデルの はこ）の 画面の 四角
+static func screen_box(e: Node3D, cam: Camera3D) -> Rect2:
+	var m: Node3D = e.get("model")
+	var b := ModelLib._aabb(m)
+	var out := Rect2()
+	for i in 8:
+		var sp := cam.unproject_position(m.global_transform * b.get_endpoint(i))
+		out = Rect2(sp, Vector2.ZERO) if i == 0 else out.expand(sp)
+	return out
+
+
+func _fight_end(t: float, lvl) -> void:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("alive"):
+			print("LEFT %s pos=(%.2f, %.2f, %.2f) hp=%d targetable=%s waiting=%s" % [e.kind, e.global_position.x, e.global_position.y, e.global_position.z, e.hp, e.targetable, e.get("waiting")])
+	if _fl_still >= 1.0:
+		_fl_still_sum += _fl_still
+	print("FIGHT t=%.2f kills=%d hearts=%d still=%.1f lead_parked=%.1f goal_backs=%d shots=%d" % [
+		t, _fl_kills, _fl_hearts, _fl_still_sum, float(lvl.get("lead_parked")), int(lvl.get("goal_backs")), int(lvl.get("shots"))])

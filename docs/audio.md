@@ -226,7 +226,7 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 
 # 効果音
 
-効果音（40 こ）は 全部 `tools/sfx/`（Python）で、1 つ 1 ファイルの レシピから 作る。前は numpy の サイン波・矩形波・ノイズの
+効果音（41 こ）は 全部 `tools/sfx/`（Python）で、1 つ 1 ファイルの レシピから 作る。前は numpy の サイン波・矩形波・ノイズの
 ビープ（22 kHz、`tools/gen_audio.py`。消した）で、新しい 音楽の となりで 安っぽく 聞こえた。いまは 音楽と 同じ 音色
 （MuseScore General を FluidSynth で。設定も 同じ）と、その となりに なじむ ように 作った 合成の 音（すべる サイン・こした ノイズ・
 やわらかい クリック）を 重ねて いる。だれも 耳で 聞けない ので、音は レシピを 読んで、はかって、図を 見て 確かめる。
@@ -258,7 +258,7 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 ~/music-venv/bin/python -m tools.sfx sheet             # docs/screenshots/sfx_before_after.png（前の 音を 上に、新しい 音を 下に）
 ```
 
-同じ 入力からは 同じ バイト（キャッシュを 消して 全部 作りなおし、33 こ すべて md5 が 同じ ことを 確かめた（そのときの 33 こ。あとから 足した しょくどうと 口と みちの ちずの 7 こ `gulp` `heartbeat` `gate_lit` `slip` `bubble_bump` `saliva` `stamp` は 1 こずつ build して check を 通した）。
+同じ 入力からは 同じ バイト（キャッシュを 消して 全部 作りなおし、33 こ すべて md5 が 同じ ことを 確かめた（そのときの 33 こ。あとから 足した しょくどうと 口と みちの ちずの 7 こ `gulp` `heartbeat` `gate_lit` `slip` `bubble_bump` `saliva` `stamp` と、1 話の 大きい むしばきんの `peek_out` は 1 こずつ build して check を 通した）。
 道具の 版は 音楽と 同じ 注意）。全部で 4 分ほど（ほとんどが FluidSynth の 起動。2 回目からは キャッシュで 数秒）。
 
 ## 音の ことば
@@ -269,6 +269,7 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 | 大きな できごと | 共通の モチーフ（C G F E \| D E G）を つかった 短い ふし。ハ長調（めったに 鳴らない ので 場所の 調と ちがっても よい） | `mission`（1 小節め）・`quiz_ok`（2 小節め → C）・`goal_open`（グリッサンド → C から G へ とぶ） |
 | 「そっちじゃ ない」 | 短く・やわらかく・ひくめ。ブザーに しない | `locked`（木の ノック 2 回）・`wrong`（ピチカートで 3 度 下がる）・`guess_no`（カリンバ 同じ 音 2 回：まちがいでは ない） |
 | ちゅうい | いそいで いるが こわく ない：はやい 2 音の くりかえしと あわ | `acid_warn` |
+| てきが 出て くる | まんがの 登場：コルクの「ぽん」と ファゴットが 下から すくい上げる「ぶおっ」、ピチカートの 2 音。こわく しない。場所の 調（口は ニ長調） | `peek_out` |
 | いたい | まんがの「わぁ」：ゴムの「ぼよーん」（ばねの ゆれが おさまる）と ミュートの トランペットが 4 半音 さがる。ばつでは ない。「そっちじゃ ない」の 音（510〜590 Hz、木と はじく 音）より 高く 金管の 色（約 1000 Hz） | `hurt` |
 | あたる・はじける | まるく はずむ：すべる サインと 木の 音、下がる | `hit` `pop` `defeat` `lump_bump` `ally_hit` |
 | ボス | まんがの わるもの：チューバ・ファゴット・ミュートの トランペットの おどけた 曲げ。こわく しない | `boss_roar` `boss_weak` `boss_hit` `boss_block` `boss_down` |
@@ -316,7 +317,7 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
   エネルギーを くらべる。音の エネルギーが 10 % 以上 ある 帯の どれかで 音楽より 6 dB 以上 上なら「聞こえる」。
   音は 曲の どこで 鳴るか 分からないので、2 秒の 中を 50 ms ずつ ずらして いちばん わるい ところで はかる。
   いつも 重なって 鳴る 音は 聞こえる とおりの 重ねでも はかる（`hit` は たまが あたると かならず 2 つ、`ally_hit` は
-  6 dB 下で `hit` ×1.2 と）。さいしょの 33 こは すべて 聞こえる（あとの 7 こは report を まだ かけて いない）（いちばん ゆとりが ない のは `lump_bump` が `bgm_tube` の 上で
+  6 dB 下で `hit` ×1.2 と）。さいしょの 33 こは すべて 聞こえる（あとの 8 こは report を まだ かけて いない）（いちばん ゆとりが ない のは `lump_bump` が `bgm_tube` の 上で
   500 Hz の 帯 ＋6.1 dB、`goal_open` と `heal` が `jingle_enter` の 上で ＋6.2・＋6.3、`cheer` が `jingle_exit` の 上で ＋6.3。
   `hit` は 1 つだけなら `bgm_pump` の 上で ＋5.6 だが、聞こえる とおりの 2 つで ＋9.1）。
 
@@ -384,6 +385,7 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 | `hurt` | ちゅうい | ミクロごうが ぶつかって ハートが へる | transient: a rubbery bump — the high conga, low-passed (a soft skin, not a crash); body: a rubber "boing" falling 950 -> 600 Hz with a spring wobble that slows and settles (22 -> 7 Hz), and a muted trumpet "waah" 6 dB under it, on G5, bending down four semitones over 0.2 s (the comic "oh no" of a cartoon horn), low-passed at 2.5 kHz with its 2-5 kHz turned down; tail: the room | なし（ゴムの 「ぼよーん」と、ミュートの トランペットが G5 から 4 半音 さがる 「わぁ」。とまる 音が ない）. どの 場所でも | mid (-12) | 0.32 → 0.31 | -5.9 → -12.0 | -0.2 → -3.0 | 0.3 → 0.2 | 4 % → 3 % | 734 → 989 |
 | `locked` | ちゅうい | まだ あいて いない ゴールに さわる | transient: two soft knocks on wood (percussion kit: low wood block + mute conga), 110 ms apart; body: a felt thump under each knock (a steady 520 Hz sine, 25 ms decay: no glide); tail: none | なし（木の ノック 2 回）. どの 場所でも | mid (-12) | 0.28 → 0.24 | -5.1 → -12.0 | 0.0 → -3.0 | 0.3 → 0.1 | 2 % → 0 % | 407 → 538 |
 | `lump_bump` (new) | ちゅうい | しょくどうで たべものの かたまりに ぶつかる | transient: a soft squelch (band-passed noise 200-1200 Hz, 25 ms); body: a rubbery "boing" that bounces up — sine 380 -> 600 Hz with a 20 Hz wobble and a 15 ms soft attack (squishy, not a hit); tail: none (dry): it can come in quick runs | なし（380→600 Hz の ゆれる すべり）. しょくどう（イ長調） | soft (-16) | 0.22 | -16.0 | -6.0 | 0.2 | 0 % | 490 |
+| `peek_out` (new) | ちゅうい | は（歯）の あなから さいごの 大きい むしばきんが 出て くる | transient: a cork pop out of the hole (sine 240 -> 900 Hz in 30 ms) with a low wood block; body: bassoon "bwoop" A2 bending up to D3 and held (the mouth music's key, D major), muted trumpet an octave up doubling it (the comic "wah" small speakers carry); tail: two little pizzicato steps D4 F#4 ("ta-da", cheeky rather than proud) and the room | A2 → D3（上へ まげる）、D4 F#4（ニ長調）. くち（ニ長調） | mid (-12) | 0.74 | -12.0 | -3.0 | 0.1 | 6 % | 995 |
 | `wrong` | ちゅうい | クイズの こたえが ちがう・しんけいの じゅんばんが ちがう | transient: pizzicato pluck; body: pizzicato E5 then C5 over marimba E4 then C4 (a third down, "uh-oh"), with a soft sine under the second note that sags 523 -> 466 Hz (a little droop); tail: the room | E5 → C5（ト長調にも 変ロ リディアにも ある 音）. カルテの クイズ（ト長調）、のう（変ロ リディア） | mid (-12) | 0.48 → 0.49 | -2.5 → -12.0 | 0.0 → -3.2 | 0.4 → 0.5 | 4 % → 1 % | 596 → 510 |
 | `boss_block` (new) | ボス | まだ かたい ボスに あわの たまが はねかえる | transient: a soft rubber tap (mute conga, low-passed); body: a "boing" that bounces off upward — sine 600 -> 950 Hz with a quick wobble; tail: none | なし（600→950 Hz の ゆれる すべり）. ボスの いる 場面（ニ短調） | soft (-16) | 0.16 | -16.1 | -6.0 | 0.2 | 0 % | 761 |
 | `boss_down` | ボス | ボスを やっつける | transient: tuba attack; body: tuba (and bassoon an octave up) "wah - wah - wah - waaah": D3 C#3 C3 then B2 sliding down with a wobble (the villain gives up); tail: at 0.85 s a big round pop (sine 180 -> 900 Hz) and a puff, then glockenspiel and celesta D6 A6 D7 sparkling, and the room | D3 C#3 C3 B2（さがって ゆれる）→ D6 A6 D7（キラキラ）. ボスの いる 場面（ニ短調） | big (-9) | 1.20 → 1.45 | -5.9 → -9.0 | -0.8 → -1.2 | 0.7 → 0.7 | 5 % → 1 % | 803 → 435 |
@@ -394,6 +396,6 @@ All music files in godot/assets/audio: 7,173,616 bytes (budget 8,000,000).
 | `guess_no` (new) | 画面 | よそうの 画面で えらんだ ところが 原因では なかった（まちがいでは ない） | transient: a soft felt tap (band-passed noise 300-1500 Hz, 10 ms); body: kalimba G5 twice, 110 ms apart ("pon-pon"), the first over a soft marimba G4; tail: the kalimba ring and the room | G5 を 2 回（ヘ長調の 画面に ある 音）. よそうの 画面（ヘ長調） | mid (-12) | 0.39 | -12.0 | -3.0 | 0.1 | 1 % | 572 |
 | `pop` | 画面 | からだに はいる／でる 画面で かんじゃさんの 顔が ぽんと かわる | transient: a soft click of air (noise 600-3000 Hz, 3 ms); body: a mouth pop — sine 250 -> 1100 Hz in 25 ms with a fast decay; tail: a tiny high bubble (sine 1600 Hz, 40 ms) and the room | なし（250→1100 Hz の すべり）. からだに はいる／でる 画面（ハ長調の 短い 曲の 上） | soft (-16) | 0.16 → 0.16 | -13.3 → -16.5 | -2.5 → -6.0 | 0.3 → 0.1 | 0 % → 0 % | 728 → 777 |
 
-All effect files in godot/assets/audio: 1,750,410 bytes (budget 2,500,000). Old values (before →) are the numpy beeps of 22 kHz; `(new)` marks a cue that did not exist.
+All effect files in godot/assets/audio: 1,815,870 bytes (budget 2,500,000). Old values (before →) are the numpy beeps of 22 kHz; `(new)` marks a cue that did not exist.
 
 <!-- sfx-table:end -->

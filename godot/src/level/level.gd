@@ -98,7 +98,7 @@ var _hint_shown: Dictionary = {}      # さいごに 出した "unless" の あ�
 ##   時間の ヒントが 出る 時に なって いれば そちらが 先（何も おさない 子には さきに うごかしかたを 言う）。
 var _event_hints: Array = []          # [{"h": ヒント, "shown": 出した 回数, "when": さいごに 出した elapsed}]
 const AIM_CONE := 40.0                # Player.AIM_CONE（のりものの じどうで ねらう はんい）と 同じ
-const AIM_R := 16.0                   # Player._auto_aim の とどく きょり
+const AIM_R := 16.0                   # Player._auto_aim の とどく きょり（場所の "aim_r" が あれば そちら：aim_range()）
 var shots := 0                        # 船が うった おくすりの 数（"unless": "shot"。テストも 見る）
 ## しまった ゴールから もどす（場所／場面に "goal_back_say" が あって、道（MK_path）の ある ひろい 場所だけ。いまは 口）：
 ## ↑ だけで ゴールへ きた 船を 道を もどる 向きへ 向けなおす（goal.gd は わっかを 見せない）。ゴールに GOAL_BACK_R m まで
@@ -130,6 +130,10 @@ var goal_backs := 0                   # もどした 回数（テストが 見�
 const LEAD_SLOW := 14.0
 const LEAD_STOP := 8.5
 const LEAD_TURN := 1.5                # てきの ほうを 向く はやさ（rad/s）
+## ←→・↓ を おして いる あいだは みちびかない（その 子の じゃまを しない）。はなして LEAD_RESUME 秒 たつと また みちびく
+## （前は 1 回 ←→ を おすと もう みちびかず、また ↑ だけに した 子は むしばきんに ぶつかって ハートが へった。点検 2 の のこり）
+const LEAD_RESUME := 1.5
+var _lead_pause := 0.0
 var _gb_lead := false
 var lead_parked := 0.0                # 船が てきの 前で とまって いた 秒（テストが 見る）
 var _locked_sfx_cd := 0.0
@@ -243,50 +247,26 @@ func _load_env() -> void:
 		push_warning("stage model not found: %s (fallback arena)" % stage["env"])
 		env = _fallback_env()
 	env.name = "Env"
-	if is_pass():
-		_clean_spots(env, stage.get("pass_clean", {}))
+	_hide_variant(env, stage.get("pass_hide" if is_pass() else "play_hide", []))
 	add_child(env)
 	_ensure_collisions(env)
 	StageLook.apply(env, stage)
 
 
-## とおりみちで 見せない しるし（むしばの あな）：まるの 中の 頂点の 色を、まるの まわり（半径〜半径＋1 m）の 色の 平均に ぬりかえる。
-## メッシュは 写しを 作って かえる（ほかの 場面の GLB は そのまま）
-func _clean_spots(root: Node3D, spots: Dictionary) -> void:
-	for mesh_name in spots.keys():
-		var mi := root.find_child(String(mesh_name), true, false) as MeshInstance3D
-		if mi == null or not (mi.mesh is ArrayMesh):
-			data_warnings.append("%s: pass_clean の「%s」が GLB に ない" % [stage_id, mesh_name])
-			continue
-		var src := mi.mesh as ArrayMesh
-		var out := ArrayMesh.new()
-		for si in src.get_surface_count():
-			var arrays := src.surface_get_arrays(si)
-			var pos: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			if arrays[Mesh.ARRAY_COLOR] is PackedColorArray and not (arrays[Mesh.ARRAY_COLOR] as PackedColorArray).is_empty():
-				var col: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-				for spot in spots[mesh_name]:
-					var c: Vector3 = spot[0]
-					var r := float(spot[1])
-					var sum := Color(0, 0, 0, 0)
-					var cnt := 0
-					for k in pos.size():
-						var d := pos[k].distance_to(c)
-						if d >= r and d < r + 1.0:
-							sum += col[k]
-							cnt += 1
-					if cnt == 0:
-						continue
-					var ring := sum / float(cnt)
-					for k in pos.size():
-						var d := pos[k].distance_to(c)
-						if d < r:
-							col[k] = col[k].lerp(ring, 1.0 - smoothstep(r * 0.75, r, d))
-				arrays[Mesh.ARRAY_COLOR] = col
-			out.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays)
-			out.surface_set_material(si, src.surface_get_material(si))
-			out.surface_set_name(si, src.surface_get_name(si))
-		mi.mesh = out
+## 場面で 見せない 部品（場所の "pass_hide"：とおりみちで、"play_hide"：ほかの 場面で）：名前が どれかで 始まる ノードを
+## 当たりを 作る 前に 消す（見えない ものに 船が ぶつからない・ゆかに しない）。口：むしばの ある は（CavityTooth）は 1 話の 患者だけ、
+## ほかの 人の 口（2・3 話の とおりみち）は なおった は（ToothWhole）
+func _hide_variant(root: Node, prefixes: Array) -> void:
+	for pre in prefixes:
+		var found := false
+		for n in root.find_children(String(pre) + "*", "", true, false):
+			found = true
+			if not is_instance_valid(n) or n.get_parent() == null:
+				continue
+			n.get_parent().remove_child(n)
+			n.free()
+		if not found:
+			data_warnings.append("%s: 「%s」で 始まる 部品が GLB に ない" % [stage_id, pre])
 
 
 ## GLB が無いときの代わりの広場（平らな円＋かべ）。マーカーも適当に置く。
@@ -486,7 +466,10 @@ func _spawn_all() -> void:
 					if not c.hidden:
 						Game.say_soft(CHECKPOINT_SAY, 2.5))
 			"enemy":
-				spawn_enemy_at(_kind_and_index(rest, DEFAULT_KIND["enemy"])["kind"], pos)
+				var big: bool = String(m["name"]).substr(3) in stage.get("big_enemies", [])
+				var en := spawn_enemy_at(_kind_and_index(rest, DEFAULT_KIND["enemy"])["kind"], pos, big)
+				if big:
+					en.set("open_dir", (m["basis"] as Basis).y.normalized())
 			"boss":
 				var b := BossScript.new()
 				b.level = self
@@ -588,9 +571,12 @@ func _build_plugs() -> void:
 		add_child(body)
 
 
-func spawn_enemy_at(kind: String, pos: Vector3) -> Node:
+## big：大きい 1 ぴき（場所の "big_enemies" に 名前（「MK_」を とった マーカーの 名前）を 書いた マーカー。Enemy.make_big()）
+func spawn_enemy_at(kind: String, pos: Vector3, big := false) -> Node:
 	var e := EnemyScript.create(kind)
 	e.level = self
+	if big:
+		e.make_big()
 	e.position = pos
 	add_child(e)
 	e.died.connect(_on_enemy_died)
@@ -728,6 +714,21 @@ static func sign_alpha(dist: float) -> float:
 	return smoothstep(SIGN_HIDE_NEAR, SIGN_FADE_FAR, dist)
 
 
+## しまった ゴールから もどす 場所（goal_back_on()。口）の かんばんは 道の さき（おく）へ 行く 子の ための しるし（「のど」）。カメラが 道を もどる 向きを
+## 見て いる ときは 出さない（SIGN_BACK_DOT。よこ むきは そのまま）。前は のどから もどる 船が むしばきんの 前で ゆっくりに なり
+## （_lead_tick）、ちょうど かんばんの 下を のろのろ とおって、カメラの まえで「のど」の 板が 画面の 上を ふさいだ
+const SIGN_BACK_DOT := [-0.55, -0.2]
+func sign_back_alpha(s: Node3D, cam_forward: Vector3) -> float:
+	if not goal_back_on():
+		return 1.0      # のどから もどす 場所（いまは 口）だけ。くだの 場所の かんばんは 前と 同じ
+	var d := path_direction_at(s.global_position)
+	var f := Vector2(cam_forward.x, cam_forward.z)
+	var pd := Vector2(d.x, d.z)
+	if f.length() < 0.01 or pd.length() < 0.01:
+		return 1.0
+	return smoothstep(SIGN_BACK_DOT[0], SIGN_BACK_DOT[1], f.normalized().dot(pd.normalized()))
+
+
 ## かんばんを カメラからの きょりで うすく する。毎フレーム 木を さがさない（spawn の ときに signs に 入れた ものだけ）
 func _fade_signs() -> void:
 	if signs.is_empty():
@@ -736,8 +737,9 @@ func _fade_signs() -> void:
 	if cam == null:
 		return
 	var cp := cam.global_position
+	var fwd := -cam.global_transform.basis.z
 	for s in signs:
-		var a := sign_alpha(cp.distance_to(s.global_position))
+		var a := sign_alpha(cp.distance_to(s.global_position)) * sign_back_alpha(s, fwd)
 		s.visible = a > 0.0
 		var m: Color = s.get("modulate")
 		m.a = a
@@ -1130,7 +1132,7 @@ func current_target_position() -> Vector3:
 			continue
 		match m.type:
 			"defeat":
-				return _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive"))
+				return _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive") and n.get("waiting") != true)
 			"boss":
 				return _nearest_in_group("enemy", func(n): return n.get("kind") == "boss_virus" and n.get("alive"))
 			"cheer":
@@ -1199,7 +1201,7 @@ func _deliver_or(m: Mission) -> Mission:
 func _mission_target(m: Mission) -> Vector3:
 	match m.type:
 		"defeat":
-			return _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive"))
+			return _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive") and n.get("waiting") != true)
 		"cheer":
 			return _nearest_in_group("friend", func(n): return n.get("kind") == m.target and not n.get("is_cheered"))
 		"collect":
@@ -1221,7 +1223,7 @@ func _nearest_open_target() -> Vector3:
 		var t := Vector3.INF
 		match m.type:
 			"defeat":
-				t = _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive"))
+				t = _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive") and n.get("waiting") != true)
 			"cheer":
 				t = _nearest_in_group("friend", func(n): return n.get("kind") == m.target and not n.get("is_cheered"))
 			"collect":
@@ -1389,7 +1391,7 @@ func _aim_now() -> Node3D:
 			continue
 		var to: Vector3 = (e as Node3D).global_position - player.global_position
 		to.y = 0.0
-		if to.length() < 0.1 or to.length() > AIM_R or rad_to_deg(player.heading.angle_to(to.normalized())) > AIM_CONE:
+		if to.length() < 0.1 or to.length() > aim_range_for(e) or rad_to_deg(player.heading.angle_to(to.normalized())) > AIM_CONE:
 			continue
 		var ep: Vector3 = (e as Node3D).global_position
 		if cam.is_position_behind(ep):
@@ -1409,6 +1411,34 @@ func _aim_now() -> Node3D:
 			continue
 		return e
 	return null
+
+
+## おくすりが じどうで ねらう きょり（m）：場所の "aim_r"、無ければ AIM_R。口は 9 m（前は 16 m で、スタートから うつだけで
+## はの すきまの 2 ひきに とどき、たたかいが 3 びょうで おわった。いまは は（歯）の そばまで 行く）。Player._auto_aim・
+## うちかたの ヒント（_aim_now）・もどした あと とめる きょり（lead_stop()）が みんな これを 使う
+func aim_range() -> float:
+	return float(stage.get("aim_r", AIM_R))
+
+
+## てき 1 ぴきに とどく きょり：aim_range() ＋ てきの aim_extra（あなの 大きい むしばきん）
+func aim_range_for(e: Node) -> float:
+	var x = e.get("aim_extra") if e != null else null
+	return aim_range() + (float(x) if x != null else 0.0)
+
+
+## いま 見て ほしい てきが 画面に うつる 四角（無ければ 大きさ 0）。HUD が ミッションの わくを どける（hud.gd の
+## _focus_under_missions）。いまは は（歯）の あなから 出た 大きい むしばきん（Enemy の behavior "peek"。まって いる あいだは 入れない）
+func focus_rect() -> Rect2:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return Rect2()
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("behavior") != "peek" or not e.get("alive") or e.get("waiting") == true or not is_ancestor_of(e):
+			continue
+		var r: Rect2 = e.screen_box(cam)
+		if r.has_area():
+			return r
+	return Rect2()
 
 
 ## いま ふきだしに 出せたか（物語の ひとことの hold の あいだは 出ない）
@@ -1486,17 +1516,51 @@ func _goal_back(delta: float) -> void:
 		player.speed_mult = minf(player.speed_mult, GOAL_BACK_SLOW)
 
 
+## てきの 前で とまる きょり（m）：とどく きょり（aim_range()）より 3 m 手前（てきは すみかから 2.6 m まで うごく）。
+## LEAD_STOP より 遠く しない
+func lead_stop(e: Node = null) -> float:
+	if e != null and e.get("behavior") == "peek":
+		return minf(LEAD_STOP_PEEK, aim_range_for(e) - 1.5)
+	return minf(LEAD_STOP, aim_range() - 3.0)
+
+
+## あなの 大きい むしばきん（うごかない。は（歯）の 上で 船より 3.5 m 高い）の 前で とまる きょり。6 m では カメラ（見おろす 角
+## 19 ど）から 見て 頭が 画面の 上の 場所の 名前の 帯と ミッションの 札に かかった（smoke.gd の _check_tooth_frame）。
+## うごかないので とどく きょり（aim_range_for()。12 m）の 1.5 m 手前
+const LEAD_STOP_PEEK := 10.5
+
+
+## ←→・↓ を おして いる（LEAD_RESUME の 説明）。おして いる・はなして まだ LEAD_RESUME 秒 たたない あいだ true
+func _lead_held(delta: float, steering: bool) -> bool:
+	if _lead_steering(steering):
+		_lead_pause = LEAD_RESUME
+		return true
+	_lead_pause = maxf(_lead_pause - delta, 0.0)
+	return _lead_pause > 0.0
+
+
+func _lead_steering(steering: bool) -> bool:
+	return steering or Input.is_action_pressed("move_down")
+
+
+## みちびく 相手に なる てき：いきて いて、あなで まって いない（Enemy.waiting）。もぐって いる 大きい むしばきんは 相手の まま
+static func _lead_target_ok(e: Node) -> bool:
+	return e is Node3D and e.get("alive") and e.get("waiting") != true and (e.get("targetable") or e.get("behavior") == "peek")
+
+
 ## もどした あと、まだ うって いない 子の 船を いちばん 近い てきの 前で とめる（LEAD_SLOW の 説明）
 func _lead_tick(delta: float, steering: bool) -> void:
 	if not _gb_lead or _gb_turning:
 		return
-	if steering or Input.is_action_pressed("move_down"):
-		_gb_lead = false
+	var held := _lead_held(delta, steering)
+	if held and _lead_steering(steering):
 		return
+	# はなした あとの LEAD_RESUME 秒は 向きは かえず、むしばきんの 手前で ゆっくりに する だけ（前に とまって いた 船が ←
+	# で すこし まわった あと ↑ の まま すすんで、むしばきんに ぶつかった：1 本で ハート 1 つ）
 	var best: Node3D = null
 	var bd := INF
 	for e in get_tree().get_nodes_in_group("enemy"):
-		if not (e is Node3D) or not e.get("alive") or not e.get("targetable"):
+		if not _lead_target_ok(e):
 			continue
 		var home = e.get("home")
 		var hp: Vector3 = home if home is Vector3 else (e as Node3D).global_position
@@ -1505,6 +1569,10 @@ func _lead_tick(delta: float, steering: bool) -> void:
 			bd = dd
 			best = e
 	if best == null:
+		# あなの 大きい むしばきんが まだ まって いる（さいごの 1 ぴきを やっつけた すぐ あと）：やめずに まつ
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e is Node3D and e.get("alive") and is_ancestor_of(e):
+				return
 		_gb_lead = false
 		return
 	if bd > LEAD_SLOW:
@@ -1512,11 +1580,12 @@ func _lead_tick(delta: float, steering: bool) -> void:
 	var home2 = best.get("home")
 	var to: Vector3 = (home2 if home2 is Vector3 else best.global_position) - player.global_position
 	to.y = 0.0
-	if to.length() > 0.1:
+	if to.length() > 0.1 and not held:
 		var ang := player.heading.signed_angle_to(to.normalized(), Vector3.UP)
 		player.heading = player.heading.rotated(Vector3.UP, signf(ang) * minf(absf(ang), LEAD_TURN * delta)).normalized()
-	player.speed_mult = minf(player.speed_mult, clampf((bd - LEAD_STOP) / (LEAD_SLOW - LEAD_STOP), 0.0, 1.0))
-	if bd <= LEAD_STOP + 0.5:
+	var stop := lead_stop(best)
+	player.speed_mult = minf(player.speed_mult, clampf((bd - stop) / (LEAD_SLOW - stop), 0.0, 1.0))
+	if bd <= stop + 0.5:
 		lead_parked += delta
 
 
@@ -1524,8 +1593,7 @@ func _lead_tick(delta: float, steering: bool) -> void:
 func _lead_open(delta: float, steering: bool) -> void:
 	if not _gb_lead:
 		return
-	if steering or Input.is_action_pressed("move_down"):
-		_gb_lead = false
+	if _lead_held(delta, steering):
 		return
 	var pt: Vector3 = path.sample(minf(path.progress_at(player.global_position) + GOAL_BACK_PATH, path.total)).position
 	var to := pt - player.global_position

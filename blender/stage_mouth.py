@@ -12,7 +12,10 @@
   MouthShell  かべ（くちびる → ほお → うわあご → のどの わ → のどの くだ）。内向き。
   MouthFloor  ゆか（した ＋ したの まわりの ゆか ＋ のどの すべりだい）。上向きの 1 枚。
   Gums        はぐき（うえ・した）。はの ならびに そった 太い うね。
-  Teeth       は 24 本（7 さいの はなちゃん：まえば 4・いときりば 2・おくば 6 が うえと したに）。
+  Teeth       は 23 本（7 さいの はなちゃん：まえば 4・いときりば 2・おくば 6 が うえと したに。のこりの 1 本は つぎの 2 つ）。
+  CavityTooth むしばの ある した（下）の みぎの いちばん おくの は（あなは べつの 形：ふち・こげ茶の 中）。1 話の 口で 見せる。
+  ToothWhole  同じ はの むしばの ない 形。とおりみち（2・3 話）で 見せる。どちらを 見せるかは stage_db.gd の "pass_hide"／"play_hide"
+              （見せない ほうは Godot が 当たりを 作る 前に 消す）。
   Tonsils     へんとうせん。NC_Uvula（のどちんこ：Godot 側で ゆれる）・NC_Lips・Outside（くちびるの むこうの 明るい おそと）。
 
 座標：+Y が おく（のど）。くちびるは y=-35、スタートは したの さきの 少し おく（START_Y）、ゴールは のどの 中（y=76）。
@@ -354,7 +357,7 @@ def _lathe(zs, rx, ry, n_sec, nu):
     return V, quads, np.array(tris)
 
 
-def tooth_mesh(kind, w, d, h, root, rng, fine=False):
+def tooth_mesh(kind, w, d, h, root, rng, fine=False, finer=False):
     """は 1 本（はぐきの てっぺんが 原点、z が のびる 向き。根は z < 0 で はぐきに うまる）。
     形は 納品の 三面図（parts_mouth_front/_side.png）：
       まえば  うすい 板。正面は 角の まるい 四角、よこから 見ると さきへ うすく なる
@@ -363,7 +366,7 @@ def tooth_mesh(kind, w, d, h, root, rng, fine=False):
     返す：点、四角形、三角形、高さの 割合（0 = 根の さき、1 = てっぺん）"""
     hc = h - root                      # はぐきから 出て いる 高さ
     if kind == "molar":
-        nu, nv = (88, 52) if fine else (40, 26)
+        nu, nv = (112, 66) if finer else (88, 52) if fine else (40, 26)
         V, Q, T3 = K.superellipsoid(nu, nv, 0.42, 0.5)
         x, y, z = V[:, 0].copy(), V[:, 1].copy(), V[:, 2].copy()
         zt = (z + 1.0) * 0.5
@@ -402,48 +405,199 @@ def tooth_mesh(kind, w, d, h, root, rng, fine=False):
     return V, Q, T3, zt
 
 
-# むしば（した の いちばん おくの は、左右）：(ならびの 番号, あなの 位置（はば・おくゆき・高さの 割合）, 半径 m)
-# 位置は はの 中の 向き：x ＝ ならびに そって、y ＝ −1 が した（舌）の がわ、z ＝ 1 が てっぺん
-CAVITIES = {10: ((0.45, -0.72, 0.7), 0.95), 11: ((-0.4, -0.75, 0.74), 1.1)}
+# むしば：した（下）の みぎの いちばん おくの は（ならびの 10 ばん。スタートから 見て みぎ おく）1 本だけ（1 話の 「おくの は（歯）」）。
+# あなは「さん」で とけた かむ 面（てっぺん）の した（舌）がわの ふちに あき、ふちを こえて した（舌）の がわにも ひらく
+# （ゲームの カメラは はの てっぺんと ほぼ 同じ 高さなので、てっぺんだけの あなは 見えない）。ドリルの あとの ような まるい
+# きれいな あなに しない：ふちは すこし ぎざぎざ、ふちの まわりは チョークの ような にごった 白、中は こげ茶から 暗い 茶。
+# 位置は はの 中の 向き：x ＝ ならびに そって（はばの 割合）、y ＝ −1 が した（舌）の がわ（おくゆきの 割合）、z ＝ はぐきから 上の 高さの 割合
+CAVITY_TOOTH = 10
+CAVITY_C = (0.12, -0.70, 0.86)       # あなの 中心（はの 面の 上）。前は たかさ 0.93：あなの 大きい むしばきんが 船より 3.5 m
+                                     # 上に 出て、ゲームの カメラで 頭が 画面の 上の 札に かかった。0.3 m ひくく（した（舌）がわの ふちを すこし 下へ）
+CAVITY_R = 1.08                     # あなの 半径 m（大きい むしばきん（体の 半径 1.0 m）が 体の 下の 半分を 入れる）
+CAVITY_DEPTH = 1.0                  # あなの ふかさ m
+CAVITY_OUT = (0.0, -1.1, 1.0)       # あなが ひらく 向き（上と した（舌）の あいだ）
+CAVITY_LIP = 0.07                   # ふちの もりあがり m
+
+
+def cavity_frame(w, d, hc):
+    """はの 中の 座標での あなの 中心と ひらく 向き（単位）"""
+    c = np.array([CAVITY_C[0] * w * 0.5, CAVITY_C[1] * d * 0.5, CAVITY_C[2] * hc])
+    n = np.array(CAVITY_OUT, dtype=float)
+    return c, n / np.linalg.norm(n)
+
+
+def carve_cavity(V, w, d, hc, seed):
+    """は 1 本の 点 V（はの 中の 座標）に あなを ほる。返す：新しい 点、あなの 中の 深さの 割合（0〜1。0 ＝ ふちの 外）、
+    ふちの 帯（0〜1。ふちの すぐ 外が 1）"""
+    c, n = cavity_frame(w, d, hc)
+    rel = V - c
+    along = rel @ n                                  # ひらく 向きの 高さ（はの 面の 上で ほぼ 0）
+    lat = rel - along[:, None] * n[None, :]
+    r = np.linalg.norm(lat, axis=1)
+    # ふちの ぎざぎざ（まんまるに しない）：向きで 半径を ゆらす
+    ref = np.cross(n, [1.0, 0.0, 0.0])
+    ref /= np.linalg.norm(ref)
+    ang = np.arctan2(lat @ np.cross(n, ref), lat @ ref)
+    # 5 つの 山の ゆれは 入れない（3 つと 重なって のこぎりの 歯の ような ふちに 見えた）
+    rr = CAVITY_R * (1.0 + 0.06 * np.sin(ang * 3.0 + seed))
+    u = r / rr
+    near = np.abs(along) < CAVITY_R * 1.2           # うらがわの 面は ほらない
+    inside = (u < 1.0) & near
+    k = np.sqrt(np.clip(1.0 - u ** 2, 0.0, 1.0))
+    depth = np.where(inside, CAVITY_DEPTH * k ** 1.6, 0.0)   # なだらかな おわん（かべを たてに すると 三角が とがって 見えた）
+    # あなの 中の 点は ひらく 向きの 高さを −ふかさ まで 下げる（下げる だけ：もう それより 下に ある 点（おくの かべ・
+    # はの そこがわ）は そのまま。前は 上げて しまい、むこうの ふちに とがった 三角が 立った）
+    new_along = np.where(inside, np.minimum(along, -depth), along)
+    out = V - (along - new_along)[:, None] * n[None, :]
+    lip = np.where(near, np.exp(-((u - 1.08) / 0.1) ** 2), 0.0)
+    out = out + (CAVITY_LIP * lip)[:, None] * n[None, :]
+    frac = np.where(inside & (along > -depth - 0.3), k, 0.0)
+    band = np.where(near, np.exp(-((u - 1.05) / 0.3) ** 2), 0.0) * (1.0 - inside)
+    return out, frac, band
+
+
+def smooth_moved(V, V0, Q, T, iters=8, k=0.5):
+    """ほった あとの 点の うち 動いた 点（と その となり）だけを となりの 平均へ ならす。ほる 前の はの よこの かべの 点が
+    おわんの 面へ いっぺんに 寄せられて 三角が おれまがり、あなの ふちが くしの 歯の ような すじに 見えた"""
+    edges = []
+    for q in np.asarray(Q):
+        for a in range(4):
+            edges.append((q[a], q[(a + 1) % 4]))
+    for t in np.asarray(T):
+        for a in range(3):
+            edges.append((t[a], t[(a + 1) % 3]))
+    E = np.array(edges, dtype=np.int64)
+    E = np.concatenate([E, E[:, ::-1]])
+    moved = np.linalg.norm(V - V0, axis=1) > 1e-4
+    grow = moved.copy()
+    grow[E[moved[E[:, 0]], 1]] = True          # 動いた 点の となりも ならす（ふちの 外の 1 列）
+    deg = np.bincount(E[:, 0], minlength=len(V)).astype(float)
+    out = V.copy()
+    for _ in range(iters):
+        acc = np.zeros_like(out)
+        np.add.at(acc, E[:, 0], out[E[:, 1]])
+        avg = acc / np.maximum(deg, 1.0)[:, None]
+        out[grow] = out[grow] * (1.0 - k) + avg[grow] * k
+    return out
+
+
+def _edges(Q, T):
+    e = [np.stack([np.asarray(Q)[:, a], np.asarray(Q)[:, (a + 1) % 4]], 1) for a in range(4)]
+    e += [np.stack([np.asarray(T)[:, a], np.asarray(T)[:, (a + 1) % 3]], 1) for a in range(3)]
+    E = np.concatenate(e).astype(np.int64)
+    return np.concatenate([E, E[:, ::-1]])
+
+
+def smooth_values(f, Q, T, iters=3, k=0.5):
+    """点ごとの 値（色の 割合）を となりと ならす"""
+    E = _edges(Q, T)
+    deg = np.maximum(np.bincount(E[:, 0], minlength=len(f)).astype(float), 1.0)
+    out = f.astype(float).copy()
+    for _ in range(iters):
+        acc = np.zeros_like(out)
+        np.add.at(acc, E[:, 0], out[E[:, 1]])
+        out = out * (1.0 - k) + acc / deg * k
+    return out
+
+
+def enamel_tone(kind, V, w, d, hc, zt):
+    """エナメルしつの 色（倍率）：ねもとは あたたかく、上は あかるい。おくばの てっぺんの みぞ（やまの あいだ）は すこし こく、
+    やまの てっぺんは いちばん あかるい。まえばと いときりばの さきは すこし すきとおった 色"""
+    g = sstep(0.25, 0.8, zt)[:, None]
+    tone = K.ratio("#F6D5BC", REF["tooth"])[None, :] * (1.0 - g) + K.ratio("#FFF3E6", REF["tooth"])[None, :] * g
+    tone = np.minimum(tone, 1.0)
+    if kind == "molar":
+        x = V[:, 0] / (w * 0.5)
+        y = V[:, 1] / (d * 0.5)
+        top = sstep(0.7, 0.95, zt)
+        lobes = sum(np.exp(-(((x - cx) / 0.31) ** 2 + ((y - cy) / 0.38) ** 2)) for cx in (-0.6, 0.0, 0.6) for cy in (-0.45, 0.45))
+        groove = (1.0 - np.clip(lobes, 0.0, 1.0)) * top * (np.abs(x) < 0.95) * (np.abs(y) < 0.9)
+        tone = tone * (1.0 - 0.6 * groove[:, None]) + K.ratio("#E2C2A4", REF["tooth"])[None, :] * 0.6 * groove[:, None]
+        cusp = np.clip(lobes, 0.0, 1.0) * top
+        tone = tone * (1.0 - cusp[:, None] * 0.5) + np.array([[1.0, 1.0, 1.0]]) * cusp[:, None] * 0.5
+    else:
+        tip = sstep(0.82, 1.0, zt)[:, None]
+        tone = tone * (1.0 - 0.45 * tip) + K.ratio("#EDE9E4", REF["tooth"])[None, :] * 0.45 * tip
+    return tone
 
 
 def build_teeth(mat, arch, upper, crest_fn, rng, tag):
+    """は 24 本。返す：ふつうの はの オブジェクトと 色、それに むしばの は（したの ならびだけ）の 2 とおり：
+    {"whole": (obj, 色), "cavity": (obj, 色)}。どちらを 見せるかは Godot が 場面で きめる（stage_db.gd の "pass_hide"／"play_hide"）"""
     P, T, N, S = arch_curve(arch)
     objs = []
     tones = []
+    alt = {}
     for i, (kind, s, w, d, h, root) in enumerate(tooth_layout(arch, upper)):
         k = int(np.argmin(np.abs(S - s)))
-        decayed = not upper and i in CAVITIES
-        V, Q, T3, zt = tooth_mesh(kind, w, d, h, root, rng, fine=decayed)
-        hc = h - root
-        hole = np.zeros(len(V))
-        if decayed:
-            # むしばの あな：まるく へこませて、中を こげ茶に（この お話の げんいん。むしばきんは この そばに いる）
-            (ax, ay, az), rad = CAVITIES[i]
-            rel = V - np.array([ax * w * 0.5, ay * d * 0.5, az * hc])
-            ang = np.arctan2(rel[:, 2], rel[:, 0])
-            dist = np.linalg.norm(rel, axis=1) / (1.0 + 0.12 * np.sin(ang * 3.0 + i))   # まんまるに しない
-            hole = 1.0 - sstep(rad * 0.55, rad, dist)
-            V = V - (V - np.array([0.0, 0.0, hc * 0.45])) * (0.16 * sstep(0.2, 1.0, hole)[:, None])
+        decayed = not upper and i == CAVITY_TOOTH
+        state = rng.getstate()
+        V, Q, T3, zt = tooth_mesh(kind, w, d, h, root, rng)
         yaw = rng.uniform(-0.05, 0.05)
+        lean = rng.uniform(-0.03, 0.03)
+        after = rng.getstate()
         tx = T[k] * math.cos(yaw) + N[k] * math.sin(yaw)
         ny = N[k] * math.cos(yaw) - T[k] * math.sin(yaw)
-        lean = rng.uniform(-0.03, 0.03)
         zdir = -1.0 if upper else 1.0
         base = np.array([P[k, 0], P[k, 1], crest_fn(S[k])])
-        W = (base[None, :] + V[:, 0:1] * np.array([tx[0], tx[1], 0.0])[None, :]
-             + (V[:, 1:2] + V[:, 2:3] * lean) * np.array([ny[0], ny[1], 0.0])[None, :]
-             + V[:, 2:3] * np.array([0.0, 0.0, zdir])[None, :])
-        ob = K.blob_object(f"tooth_{tag}_{i}", W, Q, T3, mat)
+        hc = h - root
+
+        def place(V):
+            return (base[None, :] + V[:, 0:1] * np.array([tx[0], tx[1], 0.0])[None, :]
+                    + (V[:, 1:2] + V[:, 2:3] * lean) * np.array([ny[0], ny[1], 0.0])[None, :]
+                    + V[:, 2:3] * np.array([0.0, 0.0, zdir])[None, :])
+
+        tone = enamel_tone(kind, V, w, d, hc, zt)
+        ob = K.blob_object(f"tooth_{tag}_{i}", place(V), Q, T3, mat)
         C.recalc_normals(ob, inside=False)
-        objs.append(ob)
-        g = sstep(0.25, 0.8, zt)[:, None]           # ねもとは 少し あたたかい 色
-        tone = K.ratio("#F6D5BC", REF["tooth"])[None, :] * (1.0 - g) + g
-        stain = sstep(0.0, 0.35, hole)[:, None]
-        tone = tone * (1.0 - stain) + K.ratio("#DDB89E", REF["tooth"])[None, :] * stain
-        pit = sstep(0.25, 0.9, hole)[:, None]
-        tones.append(tone * (1.0 - pit) + K.ratio("#5E4244", REF["tooth"])[None, :] * pit)
-    return objs, tones
+        if not decayed:
+            objs.append(ob)
+            tones.append(tone)
+            continue
+        ob.name = "ToothWhole"
+        alt["whole"] = (ob, tone)
+        # 同じ 形の こまかい 版に あなを ほる（同じ らんすうで 同じ ゆらぎ）
+        rng.setstate(state)
+        V2, Q2, T32, zt2 = tooth_mesh(kind, w, d, h, root, rng, finer=True)
+        rng.setstate(after)
+        V2c, frac, band = carve_cavity(V2, w, d, hc, float(i))
+        V2s = smooth_moved(V2c, V2, Q2, T32)
+        # あなの 色の こさは ほった ふかさ（ほる 前の 点から どれだけ 動いたか）で きめ、となりと ならす。carve_cavity の 割合は
+        # はの よこの かべで 1 列おきに 0 と 1 に なり、くしの 歯の ような すじに なった
+        dig = np.clip(np.linalg.norm(V2s - V2, axis=1) / (CAVITY_DEPTH * 0.7), 0.0, 1.0)
+        frac = smooth_values(np.maximum(dig, frac * (dig > 0.02)), Q2, T32)
+        band = smooth_values(band, Q2, T32)
+        V2 = V2s
+        tone2 = enamel_tone(kind, V2, w, d, hc, zt2)
+        chalk = band[:, None] * 0.75                                     # ふちの まわり：にごった 白（とけはじめ）
+        tone2 = tone2 * (1.0 - chalk) + K.ratio("#E6CDB0", REF["tooth"])[None, :] * chalk
+        # あなの ふち：こげ茶。はばを ひろく（前の 0〜0.25 は かべの あらい 三角の 1 点だけ 色が かわり、くしの 歯の ような
+        # すじに なった）
+        edge = sstep(0.0, 0.45, frac)[:, None]
+        tone2 = tone2 * (1.0 - edge) + K.ratio("#8A5638", REF["tooth"])[None, :] * edge
+        deep = sstep(0.4, 0.95, frac)[:, None]                            # あなの 中：暗い 茶（黒に しない）
+        tone2 = tone2 * (1.0 - deep) + K.ratio("#3B2420", REF["tooth"])[None, :] * deep
+        ob2 = K.blob_object("CavityTooth", place(V2), Q2, T32, mat)
+        C.recalc_normals(ob2, inside=False)
+        alt["cavity"] = (ob2, tone2)
+    return objs, tones, alt
+
+
+def cavity_center():
+    """むしばの あなの 中心と ひらく 向き（Blender の 世界の 座標）。むしばきんの マーカーを ここに 置く"""
+    P, T, N, S = arch_curve(LOWER)
+    kind, s, w, d, h, root = tooth_layout(LOWER, False)[CAVITY_TOOTH]
+    k = int(np.argmin(np.abs(S - s)))
+    c, n = cavity_frame(w, d, h - root)
+    lower_len = arch_curve(LOWER)[3][-1]
+    f = np.abs(S[k] / lower_len - 0.5) * 2.0
+    crest = -5.4 + 2.8 * sstep(0.15, 0.85, f)
+    # はの ゆらぎ（yaw・lean）は 小さいので 中心では 見ない（0.05 rad）
+    tx = np.array([T[k, 0], T[k, 1], 0.0])
+    ny = np.array([N[k, 0], N[k, 1], 0.0])
+    up = np.array([0.0, 0.0, 1.0])
+    base = np.array([P[k, 0], P[k, 1], crest])
+    return base + c[0] * tx + c[1] * ny + c[2] * up, n[0] * tx + n[1] * ny + n[2] * up
 
 
 def build_gum(mat, arch, upper, crest_fn, name):
@@ -570,30 +724,38 @@ def build():
     floor_o, floor_tone = build_floor(mats["floor"])
     gum_l = build_gum(mats["gum"], LOWER, False, lower_crest, "gum_lower")
     gum_u = build_gum(mats["gum"], UPPER, True, upper_crest, "gum_upper")
-    teeth_l, tone_l = build_teeth(mats["tooth"], LOWER, False, lower_crest, rng, "l")
-    teeth_u, tone_u = build_teeth(mats["tooth"], UPPER, True, upper_crest, rng, "u")
+    teeth_l, tone_l, alt = build_teeth(mats["tooth"], LOWER, False, lower_crest, rng, "l")
+    teeth_u, tone_u, _alt_u = build_teeth(mats["tooth"], UPPER, True, upper_crest, rng, "u")
     for o, t in zip(teeth_l + teeth_u, tone_l + tone_u):
         K.set_colors(o, t)
     teeth = K.join_meshes(teeth_l + teeth_u, "Teeth")
+    whole, whole_tone = alt["whole"]
+    cavity, cavity_tone = alt["cavity"]
+    K.set_colors(whole, whole_tone)
+    K.set_colors(cavity, cavity_tone)
     gums = K.join_meshes([gum_l, gum_u], "Gums")
     tonsils = build_tonsils(mats["soft"])
     uvula = build_uvula(mats["soft"], (0.0, UVULA_Y, float(ceil_z(0.0, UVULA_Y))))
     lips = build_lips(mats["lip"])
     outside = build_outside(mats["sky"])
-    objs = [shell_o, floor_o, gums, teeth, tonsils, uvula, lips, outside]
+    objs = [shell_o, floor_o, gums, teeth, whole, cavity, tonsils, uvula, lips, outside]
 
-    # かげの 焼きこみ：形が くっつく ところを やわらかく 暗く（赤みを のこす）
-    ao = K.bake_ao(objs, reach=5.5, rays=24, smooth=2, exclude=("Outside",))
+    # かげの 焼きこみ：形が くっつく ところを やわらかく 暗く（赤みを のこす）。むしばの は（CavityTooth）と なおった は
+    # （ToothWhole）は 同じ ところに あって どちらか 1 つしか 見えないので、なおった はは かげを 落とさない。なおった はの
+    # かげは むしばの はを のぞいて べつに 焼く
+    ao = K.bake_ao(objs, reach=5.5, rays=24, smooth=2, exclude=("Outside", "ToothWhole"))
+    ao[whole.name] = K.bake_ao([o for o in objs if o is not cavity], reach=5.5, rays=24, smooth=2, exclude=("Outside",))[whole.name]
     K.set_colors(shell_o, shell_tone * K.shade(ao[shell_o.name], (0.58, 0.38, 0.46), 1.25))
     K.set_colors(floor_o, floor_tone * K.shade(ao[floor_o.name], (0.52, 0.28, 0.36), 1.25))
     K.set_colors(gums, K.shade(ao[gums.name], (0.6, 0.4, 0.46), 1.1))
-    K.set_colors(teeth, K.get_colors(teeth) * K.shade(ao[teeth.name], (0.86, 0.68, 0.62), 1.0))
+    for t in (teeth, whole, cavity):
+        K.set_colors(t, K.get_colors(t) * K.shade(ao[t.name], (0.86, 0.68, 0.62), 1.0))
     K.set_colors(tonsils, K.ratio("#EC565C", REF["soft"])[None, :] * K.shade(ao[tonsils.name], (0.5, 0.28, 0.34), 1.2))
     K.set_colors(uvula, K.shade(ao[uvula.name], (0.6, 0.34, 0.4), 1.0))
     K.set_colors(lips, K.shade(ao[lips.name], (0.6, 0.34, 0.4), 1.0))
     oz = K.world_verts(outside)[:, 2]          # おそと：上は うすい 空色、下は あたたかい 白
     K.set_colors(outside, K.rgb("#FFF4DC")[None, :] + (K.rgb("#BFE3FF") - K.rgb("#FFF4DC"))[None, :] * sstep(CZ - 5.0, CZ + 6.0, oz)[:, None])
-    print(f"  mouth: {K.triangle_count(objs)} triangles")
+    print(f"  mouth: {K.triangle_count(objs)} triangles（そのうち ToothWhole {K.triangle_count([whole])}・CavityTooth {K.triangle_count([cavity])}）")
 
     # マーカー（高さは ゆかの 式から）
     def fz(x, y, up=1.2):
@@ -621,9 +783,19 @@ def build():
     # 1 ぴきも まえに 見ないまま のどへ 行った）。まっすぐの 線（x = 0）から 5 m はなす：むしばきんは すみかから 2.6 m まで
     # うろつき、船と ふれるのは 1.6 m（てきの touch_r 0.9 ＋ 船）。↑ だけで とおりすぎても ぶつからない
     germ[1] = (TONGUE_GERM[0], TONGUE_GERM[1], fz(TONGUE_GERM[0], TONGUE_GERM[1], 1.2))
+    # みぎの おくの はの うしろの 1 ぴき（germ[3]）は、その は（むしばの は）の あなの 中の 大きい むしばきん。マーカーは あなの
+    # 中心（はの 面の 上）で、マーカーの 上（Blender の +Z）が あなの ひらく 向き（Godot の enemy.gd が そこから 顔を 出す）。
+    # stage_db.gd の "big_enemies" が この マーカーを 大きい 1 ぴきに する
+    cc, cn = cavity_center()
+    from mathutils import Vector
+    germ_rot = [None, None, None, tuple(Vector((0.0, 0.0, 1.0)).rotation_difference(Vector(tuple(cn))).to_euler())]
+    germ[3] = tuple(float(v) for v in cc)
     for i, p in enumerate(germ):
-        C.add_empty(f"MK_enemy_mushiba_{i + 1}", p)
-    C.add_empty("MK_pickup_heart_item_1", (8, -1, fz(8, -1, 1.0)))
+        C.add_empty(f"MK_enemy_mushiba_{i + 1}", p, germ_rot[i] or (0, 0, 0))
+    # げんきの つぶ（ハート）は むしばの はの 前（した（舌）の がわ）にも、船が あなの 大きい むしばきんを ねらって とまる
+    # ところにも 置かない：前（(8, -1)）は 光る ハートが はの 正面を ふさぎ、(3.5, 1) では とまった 船の すぐ よこで 画面の
+    # 下を ふさいだ。まっすぐの 線から ひだりへ 3 m（↑ だけの 船は ひろわない。だえきの しずくと した（舌）の むしばきんから 8 m）
+    C.add_empty("MK_pickup_heart_item_1", (-3.0, 4.0, fz(-3.0, 4.0, 1.0)))
     C.add_empty("MK_card_tooth", (-10.5, -11.5, fz(-10.5, -11.5, 1.0)))
     C.add_empty("MK_sign_throat", (0, 27, fz(0, 27, 1.0)))
     for i, y in enumerate((START_Y, 5.0, 28.0, 52.0)):
