@@ -8,6 +8,9 @@ extends Area3D
 ## ミクロごうが ぶつかると「ぽよん」と ゆれて、ミクロごうは なみから おちる（ハートは へらない）。
 ## 絵は まだ 仮（コードで 描く）。発注は docs/art_orders/ の しょくどうの 発注書。
 
+const NEAR_GONE := 2.0   # カメラから この m より 近い ところは 見えない
+const NEAR_FULL := 4.5   # この m より 遠ければ ふつうに 見える
+
 var peri: Node = null
 var radius := 1.0
 var prog := 0.0          # 道の 上の 位置（m）
@@ -20,6 +23,8 @@ var carried := false     # あわは はこばれない（かたまりと 同じ
 var gone := false
 var ghost := false       # 5 かい おちた あと：すけて ぶつからない
 var spent := 0.0
+var soft := false        # やわらかい あわ（ぶつかっても なみから おちない。peristalsis の _soft_bump。1 だんめの まんなか）
+var fade := 1.0          # 1 ＝ ふつう、0 ＝ 見えない（船が とおりすぎた あわ。peristalsis が きめる）
 var _wobble := 0.0
 var _body: Node3D
 var _mat: StandardMaterial3D
@@ -53,6 +58,10 @@ func _ready() -> void:
 	_mat.emission = Color(0.55, 0.84, 1.0)
 	_mat.emission_energy_multiplier = 0.75   # ピンクの かべの 前で 水色に 見える（遠くからも わかる）
 	_mat.disable_fog = true
+	# カメラの すぐ そばでは あみめで ぬける（画面の はしを 大きな うすい 丸が ふさがない。この 描画方式でも きく）
+	_mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+	_mat.distance_fade_min_distance = NEAR_GONE
+	_mat.distance_fade_max_distance = NEAR_FULL
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = radius
@@ -67,6 +76,9 @@ func _ready() -> void:
 	_shine.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_shine.albedo_color = Color(1, 1, 1, 0.85)
 	_shine.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shine.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+	_shine.distance_fade_min_distance = NEAR_GONE
+	_shine.distance_fade_max_distance = NEAR_FULL
 	var hi := MeshInstance3D.new()
 	var hm := SphereMesh.new()
 	hm.radius = radius * 0.16
@@ -110,6 +122,7 @@ func _process(delta: float) -> void:
 	_wobble = maxf(_wobble - delta * 1.5, 0.0)
 	var w := sin(Time.get_ticks_msec() * 0.001 * (3.0 + 14.0 * _wobble)) * (0.03 + 0.2 * _wobble)
 	_body.scale = Vector3(1.0 + w, 1.0 - w, 1.0 + w)
-	_mat.albedo_color.a = 0.16 if ghost else 0.6
-	_shine.albedo_color.a = 0.3 if ghost else 0.85
-	_shadow_mat.albedo_color.a = 0.1 if ghost else 0.38
+	_mat.albedo_color.a = (0.16 if ghost else 0.6) * fade
+	_shine.albedo_color.a = (0.3 if ghost else 0.85) * fade
+	_shadow_mat.albedo_color.a = (0.1 if ghost else 0.38) * fade
+	visible = fade > 0.01

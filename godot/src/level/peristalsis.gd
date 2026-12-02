@@ -35,10 +35,19 @@ extends Node3D
 ## ・とびらの ふちに ぶつかるのは 1 場面に 1 かいまで（もどされた 船は まんなかに おく。同じ ところで なんども はねかえさない）。
 ## ・こうとうがい（NC_Epiglottis）は ミクロごうが 近づくと とじる（きかんに 入れない）。TracheaPlug は 見えなく する。
 ##   ゴールは とびらの すぐ 先（光の はしらを 消して カメラへ かたむける）。ゴールの 面（道の m）を こえたら つく。
+## ・まんなか（2 つめと 3 つめの せまい ところの あいだ。道の 6 わり）にも じゃまものを ならべる：なみに のった 船が じゃまもの・
+##   しんぞうの かべ・せまい ところの どれにも であわない あいだは どの だんでも STRETCH_MAX 秒まで（quiet_stretch。テストが 見る）。
+##   かたまりも あわも 無い だん（1 だんめを かたまり なしで）は 場所の "ease_bubbles" の あわ（plan）。その まんなかの あわは
+##   やわらかい（だんの "soft_from"。_soft_bump：ぽよん と よこへ はじかれて なみに のった まま。3 つめは 光らない）：
+##   やさしく した だんが 2 だんめより おちる かずも つく 時間も ふえない ように。
+##   とおりすぎた あわは 船の うしろ BUBBLE_FADE_M m で うすく 消え、カメラの すぐ そばでは あみめで ぬける（air_bubble.gd）。
+## ・つくと 左上の よみだしが けっかの スタンプに なる（みちの ちずと 同じ ことばと 色：ひとのみ／なみのり／とうちゃく）。
+##   なにも しないで ついた 子と、よけて ついた 子の ちがいが つく しゅんかんに 見える（前は ピコの ひとことの 数だけ）。
 
 const LumpScript := preload("res://src/entities/lump.gd")
 const BubbleScript := preload("res://src/entities/air_bubble.gd")
 const T := preload("res://src/ui/ui_theme.gd")
+const RouteLine := preload("res://src/ui/route_line.gd")
 
 const ZONE_BACK := 2.0       # しまる わより うしろ 2 m まで（わに おいつかれた ところ）
 const ZONE_FRONT := 9.0      # しまる わの 前 9 m まで（ここで なみに つかまる）
@@ -86,6 +95,9 @@ const SHOVE_SPEED := 7.0     # おされる よこの はやさ（m/s）
 const SHOVE_TIME := 0.32     # おされる 秒（7 × 0.32 ≈ 2.2 m）
 const SLIDE_SPEED := 12.0    # だえきで つるん と すべる はやさ
 const SLIDE_TIME := 0.24     # すべる 秒（船の 加速が あるので じっさいは やく 1.5 m）
+const BUBBLE_REACH := 2.5    # 船と あわの よこの あいだが あわの 半径 ＋ これより 大きい ＝ ならぶ までに とどかない
+const BUBBLE_FADE_M := 3.0   # 船が とおりすぎた あわは、船の うしろ この m で すっかり 消える（AirBubble.fade）
+const STRETCH_MAX := 3.5     # なみに のった 船が なにも であわない あいだ（秒）。これより 長いと まつ だけの くだに 見える
 const FALL_SAY := "なみから おちた。つぎの なみを まとう"
 const WAIT_TEXT := "なみを まってね"
 const GATE_SAY := "せまい ところ クリア！"
@@ -128,6 +140,7 @@ var riding := false
 var ride_m := 0.0                     # なみに のって すすんだ きょり（m）
 var ride_count := 0                   # なみに のった 回数
 var bumps := 0                        # じゃまものに ぶつかった 回数（だえきで すべった ときは 数えない）
+var soft_bumps := 0                   # やわらかい あわに はじかれた 回数（おちない。bumps にも 入る）
 var shoves := 0                       # しんぞうの かべに おされた 回数
 var _off := 0.0
 var _since_ride := 9.0
@@ -181,6 +194,8 @@ var _pulse := 0.0
 var _slip_show := 0.0                 # 左上に「つるん！」を 出して いる のこりの 秒（ピコの ふきだしが ふさがって いても 見える）
 var _box_on: StyleBoxFlat = T.rounded(Color(1.0, 0.86, 0.35, 0.92), 18, 0)
 var _box_off: StyleBoxFlat = T.rounded(Color(1, 1, 1, 0.82), 18, 0)
+var _box_result: StyleBoxFlat = null  # ついた あとの スタンプの 色の わく（_update_readout）
+var result_shown := false             # 左上の よみだしが けっかの スタンプに なった（テストが 見る）
 
 
 func setup(lvl: Node) -> void:
@@ -625,6 +640,10 @@ static func plan(stage: Dictionary, row: Dictionary, total: float) -> Array[Dict
 		out.append({"kind": "lump", "meet": float(la[0]) * total, "side": float(la[1]), "r": r,
 			"v": LUMP_SPEED * (0.85 + 0.3 * float((i * 7) % 5) / 4.0)})
 	var nb := int(row.get("bubbles", 0))
+	# かたまりも あわも 無い だん（1 だんめを かたまり なしで とおる：やさしく した とおりみち・場所だけ）は "ease_bubbles" の
+	# あわ（ゆれは だんの まま 0）。なにも しなくて よい くだには しない
+	if nb == 0 and n_lumps == 0:
+		nb = int(stage.get("ease_bubbles", 0))
 	var bub: Array = stage.get("bubble_at", [])
 	for i in mini(nb, bub.size()):
 		var m := float(bub[i][0]) * total
@@ -633,9 +652,49 @@ static func plan(stage: Dictionary, row: Dictionary, total: float) -> Array[Dict
 			if o["kind"] == "lump" and absf(float(o["meet"]) - m) < gap:
 				ok = false
 		if ok:
-			out.append({"kind": "bubble", "meet": m, "side": float(bub[i][1]), "r": BUBBLE_R, "v": 0.0})
+			out.append({"kind": "bubble", "meet": m, "side": float(bub[i][1]), "r": BUBBLE_R, "v": 0.0,
+				"soft": i >= int(row.get("soft_from", 99))})
 	out.sort_custom(func(a, b): return a["meet"] < b["meet"])
 	return out
+
+
+## なみに のった 船が なにも であわない いちばん 長い あいだ：{sec, from, to}（道の m）。from_m から さいごの せまい ところ
+## （い（胃）の とびら）まで。であう もの ＝ じゃまもの（plan の meet）・せまい ところ・しんぞうの かべの ところ（中は ずっと）。
+## 秒は だんの なみの はやさで。gate_at は せまい ところの 道の m（gates の prog）
+static func quiet_stretch(stage: Dictionary, row: Dictionary, total: float, gate_at: Array, from_m := 0.0) -> Dictionary:
+	var spd := float(row.get("speed", 20.0))
+	var end := float(gate_at[-1]) if not gate_at.is_empty() else total
+	var pts: Array[float] = [from_m, end]
+	for o in plan(stage, row, total):
+		pts.append(float(o["meet"]))
+	for g in gate_at:
+		pts.append(float(g))
+	var zones: Array[Vector2] = []
+	var hz: Dictionary = stage.get("heart_zones", {})
+	for key in row.get("heart", []):
+		if hz.has(key):
+			var z := Vector2(float(hz[key][0]) * total, float(hz[key][1]) * total)
+			zones.append(z)
+			pts.append(z.x)
+			pts.append(z.y)
+	var inside: Array[float] = []
+	for q in pts:
+		if q >= from_m and q <= end:
+			inside.append(q)
+	inside.sort()
+	var best := {"sec": 0.0, "from": from_m, "to": from_m}
+	for i in range(1, inside.size()):
+		var a := inside[i - 1]
+		var b := inside[i]
+		var busy := false
+		for z in zones:
+			if a >= z.x - 0.01 and b <= z.y + 0.01:
+				busy = true
+		if busy:
+			continue
+		if (b - a) / spd > float(best["sec"]):
+			best = {"sec": (b - a) / spd, "from": a, "to": b}
+	return best
 
 
 func _spawn_obstacles() -> void:
@@ -665,6 +724,7 @@ func _spawn_obstacles() -> void:
 			b.base_side = o["side"]
 			b.side = o["side"]
 			b.sway = sway
+			b.soft = bool(o.get("soft", false))
 			b.phase = float(k) * 1.7
 			k += 1
 			add_child(b)
@@ -717,6 +777,13 @@ func _update_obstacles(pp: float, ship_side: float, delta: float) -> void:
 		if b.prog > pp and falls < 3:
 			b.side = b.base_side + b.sway * sin(TAU * b.t / 3.0 + b.phase)
 		b.scale = Vector3.ONE * _ease_scale(b.prog, pp)
+		# とおりすぎた あわは うすく 消える（船の うしろで カメラの よこを 大きな 丸が とおらない）。船の とどかない よこの
+		# あわ（かべぎわの はんたいがわ）は 船の 前 BUBBLE_FADE_M m から うすく なり、船と ならぶ ときには 消えて いる
+		# （ならんだ ときに カメラの すぐ よこを 大きな 丸が とおった）。とどく あわは ぶつかる まで ふつうに 見せる
+		if absf(b.side - ship_side) > b.radius + BUBBLE_REACH:
+			b.fade = minf(b.fade, clampf((b.prog - pp) / BUBBLE_FADE_M, 0.0, 1.0)) if b.prog < pp + BUBBLE_FADE_M else 1.0
+		else:
+			b.fade = clampf(1.0 - (pp - b.prog) / BUBBLE_FADE_M, 0.0, 1.0)
 		_ease_look(b, pp)
 		_place_obstacle(b, 0.0)
 	# ものしりカード「food」は いちばん 近い かたまりで 見つかる
@@ -773,6 +840,9 @@ func on_obstacle_touched(o: Node3D, player: Node) -> void:
 	var away := signf(ship_side - float(o.get("side")))
 	if away == 0.0:
 		away = -1.0 if float(o.get("side")) >= 0.0 else 1.0
+	if o is AirBubble and (o as AirBubble).soft:
+		_soft_bump(away, o, ship_side)
+		return
 	if saliva > 0:
 		_use_saliva(away, o)
 		return
@@ -817,6 +887,27 @@ func _use_saliva(away: float, o: Node3D) -> void:
 		o.set("spent", 1.0)
 		if o.has_method("wobble"):
 			o.wobble()
+
+
+## やわらかい あわ（1 だんめの まんなか。やさしく した とおりみち・場所だけ）：ぽよん と よこへ はじかれて なみに のった まま
+## （おちない・なくす 時間 なし。だえきは つかわない）。ぶつかった ことには かわりないので、つぎの せまい ところは 光らない
+func _soft_bump(away: float, o: Node3D, ship_side: float) -> void:
+	bumps += 1
+	soft_bumps += 1
+	_clean = false
+	_slide_t = SLIDE_TIME
+	_slide_dir = away
+	_pulse = 1.0
+	o.set("spent", 1.0)
+	if o is AirBubble:
+		var ab := o as AirBubble
+		ab.base_side = clampf(ab.base_side - away * 2.6, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
+		if absf(ab.base_side - ship_side) < 2.0:
+			ab.base_side = clampf(ship_side + away * 2.8, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
+		ab.side = ab.base_side
+	if o.has_method("wobble"):
+		o.wobble()
+	Sfx.play("bubble_bump")
 
 
 ## いま のって いる なみ（と すぐ うしろに 来て いる なみ）から おちる
@@ -1117,6 +1208,8 @@ func _make_readout() -> void:
 ## なみの しるし（字で なく 形で 描く：ブラウザ版の フォントに 無い 記号を つかわない）
 func _draw_wave_icon(c: Control) -> void:
 	var col := Color(0.93, 0.42, 0.5) if riding else Color(0.75, 0.55, 0.6)
+	if result_shown:
+		col = RouteLine.EDGE
 	for row in 2:
 		var pts := PackedVector2Array()
 		for i in 21:
@@ -1155,11 +1248,19 @@ func _update_readout(delta: float) -> void:
 		_make_readout()   # HUD は Level の あとに できる
 	if _readout == null or not is_instance_valid(_readout):
 		return
+	# ついた：よみだしは けっかの スタンプ（みちの ちずの スタンプと 同じ 色と ことば）。ぽんと 1 かい ふくらむ
+	if level != null and level.finished and not result_shown and not gates.is_empty():
+		result_shown = true
+		_pulse = 1.0
+		# ひとのみ（3）は スタンプの 色の まま（うすめると のって いる ときの 黄色と ほとんど 同じに 見えた）
+		var tier := int(result()["tier"])
+		var sc := RouteLine.stamp_color(tier)
+		_box_result = T.rounded(sc if tier >= 3 else sc.lightened(0.35), 18, 3, RouteLine.EDGE)
 	_pulse = maxf(_pulse - delta * 2.0, 0.0)
 	_slip_show = maxf(_slip_show - delta, 0.0)
 	_gate_show = maxf(_gate_show - delta, 0.0)
 	_readout_label.text = readout_text()
-	_readout.add_theme_stylebox_override("panel", _box_on if riding else _box_off)
+	_readout.add_theme_stylebox_override("panel", _box_result if result_shown else (_box_on if riding else _box_off))
 	_readout.pivot_offset = _readout.size * 0.5
 	_readout.scale = Vector2.ONE * (1.0 + Game.HudScene.READOUT_PULSE * _pulse)
 	for c in _readout.get_child(0).get_child(0).get_children():
@@ -1171,6 +1272,8 @@ func _update_readout(delta: float) -> void:
 ## 左上の 文：なみに のって いない ときは「なみを まってね」（なみが 来て のせて くれる）。
 ## のって いる ときの センチは おとなの 患者だけ（こどもの しょくどうの 長さは たしかで ない）
 func readout_text() -> String:
+	if result_shown:
+		return EpisodeDB.result_word(result())
 	if _slip_show > 0.0:
 		return SLIP_SAY
 	if _gate_show > 0.0:

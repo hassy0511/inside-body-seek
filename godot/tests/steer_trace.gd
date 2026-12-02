@@ -26,6 +26,10 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   --big-log  あなの 大きい むしばきん（Enemy.big）が 出て いる あいだ 0.25 秒ごとに「BIG t= state= hd= dy= box= hud= edge=」
 ##             （船からの よこの きょり・高さの 差・船から おくすりの 球への 線が かべに 当たるか・体の 画面の 四角・
 ##             fx_center の 画面の 点・かさなる HUD の 札（題も 入れる）・画面の 外に 出た px）
+##   --eso-log  しょくどうの できごとを 1 行ずつ 書く（道の じゅんに なにに であったか）：「MEET t= m= kind= side= ship= gap=」
+##             （船が じゃまものの 道の m を こえた とき。gap は よこの すきま：0 より 小さいと ぶつかる 位置）・「GATE t= n= lit=」・
+##             「FALL t=」・「SLIP t=」・「SHOVE t=」・「ZONE t= in/out」・おわりに「ESO END …」
+##   --ease=N  その 場所の やさしく する かず（SaveData の pass_ease。0〜2）を N に して から（カルテの 場面の だんが 下がる）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -45,6 +49,11 @@ var _seed := -1
 var _fight_log := false
 var _child := false
 var _big_log := false
+var _eso_log := false
+var _ease := -1
+var _eso_prev := -INF
+var _eso_seen := {}
+var _eso_last := {}
 var _big_next := 0.0
 var _big_rects_shown := false
 var _child_aim := 0.0
@@ -99,6 +108,10 @@ func _ready() -> void:
 			_child = true
 		elif a == "--big-log":
 			_big_log = true
+		elif a == "--eso-log":
+			_eso_log = true
+		elif a.begins_with("--ease="):
+			_ease = int(a.substr(7))
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -115,6 +128,14 @@ func _ready() -> void:
 	Game.test_overrides = _sets
 	if _seed >= 0:
 		seed(_seed)
+	if _ease >= 0:
+		var place: String = _stage
+		if _episode != "":
+			var ek0 := _episode.split(":")
+			place = EpisodeDB.get_episode(ek0[0])["scenes"][int(ek0[1]) if ek0.size() > 1 else 0]["place"]
+		var pe: Dictionary = SaveData.data.get("pass_ease", {})
+		pe[place] = _ease
+		SaveData.data["pass_ease"] = pe
 	if _episode != "":
 		var ek := _episode.split(":")
 		Game.start_episode(ek[0], "scene", int(ek[1]) if ek.size() > 1 else 0)
@@ -189,6 +210,8 @@ func _ready() -> void:
 			await get_tree().physics_frame
 			if _fight_log and is_instance_valid(lvl):
 				_fight_step(t + get_physics_process_delta_time(), lvl, p, st["keys"])
+			if _eso_log and is_instance_valid(lvl):
+				_eso_step(t + get_physics_process_delta_time(), lvl)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
@@ -214,7 +237,8 @@ func _ready() -> void:
 					ev_due.pop_front()
 			if dt_sum >= next_log - 0.0001 and dt_sum < st["sec"] - 0.0001:
 				next_log += 0.25
-				_trace(t, st["name"], p, lvl)
+				if is_instance_valid(lvl):   # つづきの 手が 場面より 長い とき、おわった 場面は もう ない
+					_trace(t, st["name"], p, lvl)
 		if is_instance_valid(lvl):
 			_trace(t, st["name"] + " END", p, lvl)
 		if not _pilot:
@@ -232,6 +256,9 @@ func _ready() -> void:
 		print("NOT DONE t=%.2f %s" % [t, _peri_text(lvl) if is_instance_valid(lvl) else ""])
 	if _fight_log and is_instance_valid(lvl):
 		_fight_end(t, lvl)
+	if _eso_log and is_instance_valid(lvl) and lvl.get("peristalsis") != null:
+		var pe = lvl.peristalsis
+		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result])
 	print("TRACE DONE")
 	SaveData.set_setting("touch", "auto")
 	var d := DirAccess.open("user://")
@@ -455,3 +482,38 @@ func _fight_end(t: float, lvl) -> void:
 		_fl_still_sum += _fl_still
 	print("FIGHT t=%.2f kills=%d hearts=%d still=%.1f lead_parked=%.1f goal_backs=%d shots=%d" % [
 		t, _fl_kills, _fl_hearts, _fl_still_sum, float(lvl.get("lead_parked")), int(lvl.get("goal_backs")), int(lvl.get("shots"))])
+
+
+## --eso-log：1 コマごと
+func _eso_step(t: float, lvl) -> void:
+	var pe = lvl.get("peristalsis")
+	if pe == null or lvl.player == null:
+		return
+	var pp: float = lvl.path.progress_at(lvl.player.global_position)
+	var ship: float = pe._side_of(lvl.player.global_position, pp)
+	if _eso_prev == -INF:
+		_eso_prev = pp
+		print("ESO START total=%.1f gates=%s" % [lvl.path.total, str(pe.gates.map(func(g): return snappedf(float(g["prog"]), 0.1)))])
+	var k := 0
+	for o in pe.lumps + pe.bubbles:
+		k += 1
+		var op: float = o.prog
+		if not _eso_seen.has(k) and _eso_prev < op and pp >= op:
+			_eso_seen[k] = true
+			var gap: float = absf(float(o.side) - ship) - float(o.radius) * float(o.scale.x) - 0.7
+			print("MEET t=%5.2f m=%6.1f kind=%s side=%5.2f ship=%5.2f gap=%5.2f%s" % [t, op, "lump" if o is FoodLump else "bubble", o.side, ship, gap,
+				" carried" if o.get("carried") else (" ghost" if o.get("ghost") else "")])
+	var cur := {"gates": pe.gates_text(), "falls": pe.falls, "saves": pe.saves, "shoves": pe.shoves, "zone": pe.in_heart_zone(pp)}
+	if not _eso_last.is_empty():
+		if cur["gates"] != _eso_last["gates"]:
+			print("GATE t=%5.2f m=%6.1f gates=%s" % [t, pp, cur["gates"]])
+		if cur["falls"] != _eso_last["falls"]:
+			print("FALL t=%5.2f m=%6.1f n=%d" % [t, pp, cur["falls"]])
+		if cur["saves"] != _eso_last["saves"]:
+			print("SLIP t=%5.2f m=%6.1f" % [t, pp])
+		if cur["shoves"] != _eso_last["shoves"]:
+			print("SHOVE t=%5.2f m=%6.1f ship=%5.2f" % [t, pp, ship])
+		if cur["zone"] != _eso_last["zone"]:
+			print("ZONE t=%5.2f m=%6.1f %s" % [t, pp, "in" if cur["zone"] else "out"])
+	_eso_last = cur
+	_eso_prev = maxf(_eso_prev, pp)

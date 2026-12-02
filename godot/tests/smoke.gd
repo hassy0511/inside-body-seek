@@ -190,6 +190,10 @@ func _ready() -> void:
 				await _check_eso_saliva()
 				await _check_eso_heart()
 				await _check_eso_ease()
+				await _check_eso_middle()
+				await _check_eso_styles()
+				await _check_eso_ease_kind()
+				await _check_eso_bubble_fade()
 			if _only_place == "" or _only_place == "stomach":
 				await _check_pools()
 				await _check_pool_once()
@@ -2853,10 +2857,13 @@ func _check_esophagus() -> void:
 	var nl: int = peri2.gates_lit()
 	if (nl == 0 and ct != "い（胃）の いりぐちに ついた！") or (nl > 0 and not ct.contains("%dつ" % nl)) or ct.contains("センチ"):
 		_fail("esophagus: クリアの ひとことが ちがう（ゲート %d）：%s" % [nl, ct])
-	# のって いる ときの 左上：おとな（おとうさん）は センチ、こども（はなちゃん）は 数なし
+	# のって いる ときの 左上：おとな（おとうさん）は センチ、こども（はなちゃん）は 数なし（ついた あとの スタンプを いちど はずして 見る）
+	var shown0: bool = peri2.result_shown
+	peri2.result_shown = false
 	peri2.riding = true
 	var ro_adult: String = peri2.readout_text()
 	peri2.riding = false
+	peri2.result_shown = shown0
 	if not ro_adult.ends_with(" センチ"):
 		_fail("esophagus: おとなの 患者の 左上の きょりが センチで ない：%s" % ro_adult)
 	if not r2["done"]:
@@ -11817,3 +11824,180 @@ func _check_tooth_close() -> void:
 		_info(got)
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+## しょくどうで ためす だんの 場面（話の 場面と、その 上の だん）：[なまえ, 話, 場面, sets, やさしく する かず]
+func _eso_rungs() -> Array:
+	return [
+		["ep02 だん 1（かたまり）", "ep02", 1, {}, 0],
+		["ep03 やさしく した だん 1", "ep03", 1, {}, 1],
+		["ep03 だん 2", "ep03", 1, {}, 0],
+		["ep03 だん 3", "ep03", 1, {"step": 3}, 0],
+		["ep03 だん 4", "ep03", 1, {"step": 4}, 0],
+	]
+
+
+## しょくどうの まんなか（pack 8）：どの だんでも、なみに のった 船が じゃまもの・しんぞうの かべ・せまい ところの どれにも
+## であわない あいだが Peristalsis.STRETCH_MAX 秒 より 長く ない（道の はじめから い（胃）の とびらまで。じっさいの 場面の
+## 辞書と 本物の ならび（Peristalsis.plan）で はかる）。場所だけの 1 だんめ（かたまり なし）も
+func _check_eso_middle() -> void:
+	var ease0: Dictionary = SaveData.data.get("pass_ease", {}).duplicate()
+	var cases: Array = _eso_rungs()
+	cases.append(["場所だけ（だん 1）", "", 0, {}, 0])
+	for c in cases:
+		SaveData.data["pass_ease"] = {"esophagus": c[4]}
+		Game.test_overrides = c[3].duplicate()
+		Game.test_overrides["saliva"] = 0
+		if c[1] == "":
+			Game.start_stage("esophagus")
+		else:
+			Game.start_episode(c[1], "scene", c[2])
+		Game.test_overrides = {}
+		var lvl = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		var peri = lvl.peristalsis
+		var gate_at: Array = []
+		for g in peri.gates:
+			gate_at.append(float(g["prog"]))
+		var from: float = lvl.path.progress_at(lvl.player.global_position)
+		var q: Dictionary = Peristalsis.quiet_stretch(lvl.stage, peri.rung, lvl.path.total, gate_at, from)
+		var mid: Dictionary = Peristalsis.quiet_stretch(lvl.stage, peri.rung, lvl.path.total, gate_at, gate_at[1] if gate_at.size() > 1 else from)
+		_info("eso middle %s: じゃまもの %d こ、なにも ない あいだ いちばん %.1f 秒（%.0f〜%.0f m）、2〜3 つめの せまい ところの あいだ いちばん %.1f 秒" % [
+			c[0], peri.lumps.size() + peri.bubbles.size(), q["sec"], q["from"], q["to"], mid["sec"]])
+		if q["sec"] > Peristalsis.STRETCH_MAX:
+			_fail("eso middle %s: %.0f〜%.0f m の %.1f 秒 なにも ない（%.1f 秒まで）" % [c[0], q["from"], q["to"], q["sec"], Peristalsis.STRETCH_MAX])
+		if peri.lumps.size() + peri.bubbles.size() == 0:
+			_fail("eso middle %s: じゃまものが 1 つも ない（なにも しなくて よい くだ）" % c[0])
+		Game.unload_level()
+	SaveData.data["pass_ease"] = ease0
+
+
+## のりかたで けっかが かわる（pack 8）：どの だんでも、なにも しない・↑ だけ・← だけ・→ だけ は 自動操縦より けっか（tier）が
+## ひくく、左上の よみだしが おわりに その けっかの ことば（みちの ちずの スタンプと 同じ）を 出す。← だけ・→ だけは 自動操縦より
+## 光らない（かべぎわを いくのが いちばん に ならない）
+func _check_eso_styles() -> void:
+	var ease0: Dictionary = SaveData.data.get("pass_ease", {}).duplicate()
+	for c in _eso_rungs():
+		SaveData.data["pass_ease"] = {"esophagus": c[4]}
+		var res := {}
+		for mode in ["pilot", "none", "up", "left", "right"]:
+			var r: Dictionary = await _eso_run(c[1], c[2], mode, c[3])
+			var peri = Game.level.peristalsis if Game.level != null else null
+			var shown: String = String(peri.readout_text()) if peri != null else ""
+			r["shown"] = shown
+			res[mode] = r
+			var want := EpisodeDB.result_word(r["result"])
+			if shown != want:
+				_fail("eso styles %s %s: おわりの よみだしが「%s」（けっかは「%s」）" % [c[0], mode, shown, want])
+		var pr: Dictionary = res["pilot"]
+		var line := []
+		for mode in res:
+			line.append("%s %s %.1f 秒 %s" % [mode, res[mode]["shown"], res[mode]["t"], res[mode]["result"].get("tier", 0)])
+		_info("eso styles %s: %s" % [c[0], ", ".join(line)])
+		if int(pr["result"].get("tier", 0)) != 3:
+			_fail("eso styles %s: 自動操縦の けっかが %s（3 の はず）" % [c[0], pr["result"]])
+		for mode in ["none", "up", "left", "right"]:
+			var r: Dictionary = res[mode]
+			if int(r["result"].get("tier", 0)) >= int(pr["result"].get("tier", 0)):
+				_fail("eso styles %s: %s の けっか（%s）が 自動操縦（%s）と 同じ" % [c[0], mode, r["result"], pr["result"]])
+			if mode in ["left", "right"] and int(r["gates"]) >= int(pr["gates"]):
+				_fail("eso styles %s: %s だけ（ゲート %d）が 自動操縦（%d）に まけない" % [c[0], mode, r["gates"], pr["gates"]])
+	SaveData.data["pass_ease"] = ease0
+	Game.unload_level()
+
+
+## やさしく した だんは やさしい（pack 8 の 2 回目）：1 だんめの かたまり なしの だん（やさしく した とおりみち）で、↑ だけ・
+## なにも しない・ちょんちょん（0.8 秒）は、2 だんめ より おちる かずが 多く なく、なくす 時間（自動操縦より おそく つく 秒）も
+## 多く ない（0.3 秒まで）。1 だんめの なみは 2 だんめより おそいので、つく 秒は そのまま くらべない（自動操縦でも 1.7 秒 ちがう）。
+## まんなかの あわは やわらかく（おちない）、それでも ぶつかれば 3 つめは 光らない（自動操縦より けっかが ひくい ことは
+## _check_eso_styles が 見る）
+func _check_eso_ease_kind() -> void:
+	var ease0: Dictionary = SaveData.data.get("pass_ease", {}).duplicate()
+	var pilot := {}
+	for e_k in [1, 0]:
+		SaveData.data["pass_ease"] = {"esophagus": e_k}
+		pilot[e_k] = await _eso_run("ep03", 1, "pilot", {})
+	for mode in ["up", "none", "tap08"]:
+		SaveData.data["pass_ease"] = {"esophagus": 1}
+		var e: Dictionary = await _eso_run("ep03", 1, mode, {})
+		var soft: int = Game.level.peristalsis.soft_bumps if Game.level != null else 0
+		SaveData.data["pass_ease"] = {"esophagus": 0}
+		var r2: Dictionary = await _eso_run("ep03", 1, mode, {})
+		var lost_e: float = float(e["t"]) - float(pilot[1]["t"])
+		var lost_2: float = float(r2["t"]) - float(pilot[0]["t"])
+		var got := "eso ease kind %s: やさしく した だん %.1f 秒（自動操縦より ＋%.1f）おちた %d（やわらかい あわ %d）、2 だんめ %.1f 秒（＋%.1f）おちた %d" % [
+			mode, e["t"], lost_e, e["falls"], soft, r2["t"], lost_2, r2["falls"]]
+		_info(got)
+		if int(e["step"]) != 1 or int(r2["step"]) != 2:
+			_fail("%s: だんが %d と %d（1 と 2 の はず）" % [got, e["step"], r2["step"]])
+		if int(e["falls"]) > int(r2["falls"]):
+			_fail(got + "（やさしく した だんの ほうが おちる）")
+		if lost_e > lost_2 + 0.3:
+			_fail(got + "（やさしく した だんの ほうが 時間を なくす）")
+	SaveData.data["pass_ease"] = ease0
+	Game.unload_level()
+
+
+## とおりすぎた あわは 消える（pack 8 の 2 回目）：船の うしろ BUBBLE_FADE_M m より うしろの あわは 見えない、前の あわは
+## ふつうに 見える。あわの 材質は カメラの すぐ そばで あみめで ぬける（大きな うすい 丸が 画面の はしを ふさがない）
+func _check_eso_bubble_fade() -> void:
+	_start_eso("ep03")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var peri = lvl.peristalsis
+	var p = lvl.player
+	var t := 0.0
+	while t < 9.0 and not lvl.finished:
+		Input.action_press("move_up")
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	Input.action_release("move_up")
+	await get_tree().process_frame
+	var pp: float = lvl.path.progress_at(p.global_position)
+	var behind := 0
+	var ahead := 0
+	var bad := []
+	for b in peri.bubbles:
+		if b.prog < pp - Peristalsis.BUBBLE_FADE_M - 0.5:
+			behind += 1
+			if b.visible:
+				bad.append("うしろ %.0f m の あわが 見える" % (pp - b.prog))
+		elif b.prog > pp + Peristalsis.BUBBLE_FADE_M + 0.5:
+			ahead += 1
+			if not b.visible or b.fade < 0.99:
+				bad.append("前 %.0f m の あわが うすい（%.2f）" % [b.prog - pp, b.fade])
+		if b._mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER or b._mat.distance_fade_max_distance < 3.0:
+			bad.append("あわの 材質が カメラの そばで ぬけない")
+	# 船と ならんだ あわ：とどかない よこ（はんたいの かべぎわ）なら 消え、船の よこ すぐ（とどく）なら 見える
+	var side_txt := ""
+	if not peri.bubbles.is_empty():
+		var bx = peri.bubbles[-1]
+		var ss: float = peri._side_of(p.global_position, pp)
+		bx.prog = pp
+		bx.base_side = ss + (5.5 if ss < 0.0 else -5.5)
+		bx.side = bx.base_side
+		bx.spent = 5.0
+		await _sim_wait(0.1)
+		var far_fade: float = bx.fade
+		ss = peri._side_of(p.global_position, lvl.path.progress_at(p.global_position))
+		bx.prog = lvl.path.progress_at(p.global_position) + 3.0
+		bx.base_side = ss + 1.0
+		bx.side = bx.base_side
+		await _sim_wait(0.05)
+		var near_fade: float = bx.fade
+		bx.prog = -50.0
+		side_txt = "、ならんだ とおい あわ %.2f・ちかい あわ %.2f" % [far_fade, near_fade]
+		if far_fade > 0.05:
+			bad.append("船と ならんだ とどかない あわが 見える（%.2f）" % far_fade)
+		if near_fade < 0.99:
+			bad.append("船の すぐ よこの あわが うすい（%.2f）" % near_fade)
+	var got := "eso bubble fade: 船 %.0f m、うしろの あわ %d こ、前の あわ %d こ%s" % [pp, behind, ahead, side_txt]
+	if behind == 0 or ahead == 0:
+		bad.append("うしろか 前に あわが ない（しらべに ならない）")
+	if bad.is_empty():
+		_info(got)
+	else:
+		_fail(got + "：" + "、".join(bad))
+	Game.unload_level()
