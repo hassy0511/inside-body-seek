@@ -10657,14 +10657,32 @@ func _hp_missions() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var mi := lvl.missions.find(m)
-		if hud.missions_folded() or hud.mission_pops <= pops or hud.row_pop(mi) <= 0.5:
-			_fail("%s: 数が かわっても ひらかない・ひかって ふくらまない（たたみ %s、pops %d → %d、帯 %.2f）" % [where, hud.missions_folded(), pops, hud.mission_pops, hud.row_pop(mi)])
+		# かわった 行は 見える・ひかって ふくらむ。でも ぜんぶは ひらかない（ひろう たびに ぜんぶ ひらくと、あつめる 場面では
+		# ずっと ひらいた ままに なる：3 話の しょうちょうの 自動操縦で 24 秒の うち 20 秒 ひらいて いた）
+		var rows_now: Array = hud._mission_box.get_children().filter(func(k): return not k.is_queued_for_deletion())
+		var seen: bool = mi < rows_now.size() and (rows_now[mi] as Control).visible
+		if not seen or hud.mission_pops <= pops or hud.row_pop(mi) <= 0.5:
+			_fail("%s: 数が かわっても その 行が 見えない・ひかって ふくらまない（見える %s、pops %d → %d、帯 %.2f）" % [where, seen, pops, hud.mission_pops, hud.row_pop(mi)])
+		if not m.done and not hud.missions_folded():
+			_fail("%s: 数が 1 つ かわった だけで ミッションが ぜんぶ ひらいた" % where)
+		var open_rows := 0
+		for row in rows_now:
+			if (row as Control).visible:
+				open_rows += 1
+		if open_rows > 2:
+			_fail("%s: 数が 1 つ かわった あと 見える 行が %d（矢印の 行と かわった 行の 2 つまで）" % [where, open_rows])
 		for k in hud._row_pop:
 			if k != mi:
 				_fail("%s: かわって いない 行 %d も ひかった" % [where, k])
 	await _sim_wait(hud.MISSION_OPEN_POP + 1.0, p)
 	if not hud.missions_folded():
 		_fail("%s: 数の あと また たたまない" % where)
+	var shown2 := 0
+	for row in hud._mission_box.get_children():
+		if not row.is_queued_for_deletion() and row.visible:
+			shown2 += 1
+	if shown2 != 1:
+		_fail("%s: 数が かわって %.0f 秒 たっても 見える 行が %d（矢印の 行だけに もどらない）" % [where, hud.MISSION_OPEN_POP + 1.0, shown2])
 	# ながい 物語の ひとこと：はじめは ひらく、MISSION_OPEN_SAY 秒 たてば 文が 出て いても たたむ（画面を ずっと ふさがない）
 	hud.say("ここは ためしの ながい ひとことだよ。ミッションの ことを はなして いるから、はじめは ミッションを ぜんぶ 見せるよ。", 20.0, 2.0)
 	await get_tree().process_frame
@@ -10698,6 +10716,21 @@ func _hp_missions() -> void:
 	await get_tree().process_frame
 	if not is_equal_approx(hud._mission_panel.offset_left, hud.MISSION_LEFT):
 		_fail("%s: ポーズの あと ミッションの わくが もとの 場所に もどらない（%.0f）" % [where, hud._mission_panel.offset_left])
+	# ミッションが 1 つ おわった ときは ぜんぶ ひらく（のこりが 見える）
+	await _sim_wait(3.0, p)
+	var fin: Mission = null
+	for mm in lvl.missions:
+		if not mm.done and not mm.is_reach():
+			fin = mm
+	if fin == null:
+		_fail("%s: おわらせる ミッションが ない（しらべに ならない）" % where)
+	else:
+		var was_folded: bool = hud.missions_folded()
+		fin.add(fin.count - fin.current)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not fin.done or hud.missions_folded():
+			_fail("%s: ミッションが 1 つ おわっても ぜんぶ ひらかない（おわった %s、まえは たたみ %s）" % [where, fin.done, was_folded])
 	_info("%s: ひらいた 高さ %.0f → たたんだ %s、ふくらんだ 行 %d" % [where, open_h, r, hud.mission_pops])
 	Game.unload_level()
 	await get_tree().process_frame
@@ -10804,9 +10837,34 @@ func _hp_rects(ep_id: String, i: int) -> void:
 ## ふきだしの 行の 数：出て いる ふきだしは いちばん ひろい はばの 行（msg_lines）より 1 行まで 多い だけ
 ## （船を よける ために せまく して、5〜8 行の ほそい 柱に しない）
 var _hp_lines_bad := 0
+var _hp_over_t := 0.0     # ふきだしが ミッションの わくに かさなって いる 秒
+var _hp_free_t := 0.0
+var _hp_over_seen := 0
+var _hp_over_bad := 0
+var _hp_back_bad := 0
 var _hp_lines_max := 0
 var _hp_lines_note := ""
 func _hp_lines_tick(hud) -> void:
+	# ふきだしが ミッションの わくに かさなって いる あいだ、わくは 消える（ふきだしの 下から 行が はみ出さない）。はなれたら もどる。
+	# クリアの おいわいが わくを 消して いる あいだは 見ない
+	var dt := get_physics_process_delta_time()
+	var mp: Control = hud._mission_panel
+	if mp.visible and hud._banner == null and not hud._party_waiting and not get_tree().paused:
+		var mr0: Rect2 = hud.msg_rect()
+		if mr0.has_area() and mr0.intersects(mp.get_global_rect()):
+			_hp_over_t += dt
+			_hp_free_t = 0.0
+			_hp_over_seen += 1
+			if _hp_over_t > 0.4 and mp.modulate.a > 0.1:
+				_hp_over_bad += 1
+		else:
+			_hp_free_t += dt
+			_hp_over_t = 0.0
+			if _hp_free_t > 0.4 and mp.modulate.a < 0.9:
+				_hp_back_bad += 1
+	else:
+		_hp_over_t = 0.0
+		_hp_free_t = 0.0
 	var live: int = hud.msg_live_lines()
 	if live <= 0:
 		return
@@ -10822,6 +10880,17 @@ func _hp_lines_tick(hud) -> void:
 func _hp_lines_report(where: String, _hud) -> void:
 	if _hp_lines_bad > 0:
 		_fail("%s: ふきだしが ほそく 背の 高い 柱に なった コマが %d（%s）" % [where, _hp_lines_bad, _hp_lines_note])
+	if _hp_over_bad > 0:
+		_fail("%s: ふきだしが ミッションの わくに かさなったのに わくが 消えない コマが %d（かさなった %d コマ）" % [where, _hp_over_bad, _hp_over_seen])
+	if _hp_back_bad > 0:
+		_fail("%s: ふきだしが はなれても ミッションの わくが もどらない コマが %d" % [where, _hp_back_bad])
+	if _hp_over_seen > 0:
+		_info("%s: ふきだしが ミッションの わくに かさなった コマ %d（わくは 消えて いた）" % [where, _hp_over_seen])
+	_hp_over_t = 0.0
+	_hp_free_t = 0.0
+	_hp_over_seen = 0
+	_hp_over_bad = 0
+	_hp_back_bad = 0
 	_hp_lines_bad = 0
 	_hp_lines_max = 0
 	_hp_lines_note = ""

@@ -63,8 +63,9 @@ var _mission_more: Control
 const MORE_H := 22.0
 const MORE_DOT := 18.0   # かくれた 行の しるしの 1 辺（ミッションの しるしの 絵。前は 8 px の まるで、よごれに 見えた）
 ## ミッションの わく：しずかな ときは「いま やる 行」（矢印が さす もの）だけに たたむ。
-## ひらく とき：場面の はじめ（MISSION_OPEN_START 秒）・数が かわった とき（MISSION_OPEN_POP 秒。かわった 行が ぽんと ふくらむ）・
-## ピコが 物語の ひとこと（ミッションの こと）を 言って いる あいだ・ポーズの あいだ
+## ひらく とき：場面の はじめ（MISSION_OPEN_START 秒）・ミッションが 1 つ おわった とき（MISSION_OPEN_POP 秒）・
+## ピコが 物語の ひとこと（ミッションの こと）を 言って いる あいだ（MISSION_OPEN_SAY 秒まで）・ポーズの あいだ。
+## 数が かわった だけの ときは ひらかない：かわった 行を MISSION_OPEN_POP 秒、矢印の 行と ならべて 見せる（ぽんと ふくらむ）
 const MISSION_OPEN_START := 6.0
 const MISSION_OPEN_POP := 3.0
 const MISSION_OPEN_SAY := 4.0   # ピコが 物語の ひとことを 言う とき ひらく 秒（ながい 文の あいだ ずっと ひらくと 画面を ふさぐ）
@@ -73,6 +74,9 @@ var _mission_open := MISSION_OPEN_START
 var _mission_folded := false
 var _mission_lead := -1        # たたんだ ときに 見せる 行（level.missions の 番号）
 var _mission_counts: Array = []
+var _row_recent: Dictionary = {}   # 行の 番号 → のこりの 秒（数が かわった 行：たたんで いても 見せる）
+const MISSION_HIDE_SEC := 0.15     # ふきだしが かさなった とき わくが 消える・もどる 秒
+var missions_hidden := false       # ふきだしが かさなって いて わくを 消して いる（テストが 見る）
 var _mission_lead_check := 0.0
 ## ハートが へった とき：へった ハートが ふくらんで ゆれながら おちる（HURT_SEC）・画面の ふちが うすく 赤く（EDGE_SEC）・
 ## 場面に 1 かいだけ ピコが なにに ぶつかったかを やさしく 言う
@@ -375,13 +379,23 @@ func _refresh_missions() -> void:
 	if counts == _mission_counts and _mission_labels.size() == counts.size():
 		return   # なにも かわって いない（ひろった だけ など）：ならべなおさない（ふくらんで いる 行を こわさない）
 	var popped: Array[int] = []
+	var finished := false
 	if _mission_counts.size() == counts.size():
 		for i in counts.size():
 			if counts[i] != _mission_counts[i]:
 				popped.append(i)
+				if bool(counts[i][2]) and not bool(_mission_counts[i][2]):
+					finished = true
+	else:
+		_row_recent.clear()
 	_mission_counts = counts
 	if not popped.is_empty():
-		_mission_open = maxf(_mission_open, MISSION_OPEN_POP)
+		# 数が かわった 行は、たたんだ ままでも MISSION_OPEN_POP 秒 見せる（矢印の 行と ならべて）。ぜんぶ ひらくのは
+		# ミッションが 1 つ おわった とき だけ：ひろう たびに ぜんぶ ひらくと、あつめる 場面（しょうちょう）では ずっと ひらいた まま
+		for i in popped:
+			_row_recent[i] = MISSION_OPEN_POP
+		if finished:
+			_mission_open = maxf(_mission_open, MISSION_OPEN_POP)
 		mission_pops += popped.size()
 	for c in _mission_box.get_children():
 		c.visible = false   # 消えるのは フレームの おわり：わくの 大きさに 入れない
@@ -476,7 +490,7 @@ func _apply_fold() -> void:
 	if fold and (lead < 0 or lead >= rows.size()):
 		fold = false
 	for i in rows.size():
-		(rows[i] as Control).visible = not fold or i == lead
+		(rows[i] as Control).visible = not fold or i == lead or _row_recent.has(i)
 	_mission_more.visible = fold
 	_mission_more.queue_redraw()
 	_mission_folded = fold
@@ -515,7 +529,7 @@ func _draw_mission_more() -> void:
 	var x := _mission_more.size.x - 6.0 - MORE_DOT
 	for i in range(level.missions.size() - 1, -1, -1):
 		if i == _mission_lead:
-			continue
+			continue   # 数が かわって 見えて いる 行（_row_recent）の しるしは のこす：行が 消える とき 札の はばが うごかない
 		var done: bool = level.missions[i].done
 		var r := Rect2(x, (MORE_H - MORE_DOT) * 0.5, MORE_DOT, MORE_DOT)
 		if _more_art.size() == 2:
@@ -556,6 +570,13 @@ func _process(delta: float) -> void:
 			_msg_panel.visible = false
 	if _msg_panel.visible:
 		_place_msg(false)
+	# ふきだしが ミッションの わくに かさなって いる あいだ（船が 画面の 下に 大きく うつって 上しか あいて いない とき）は
+	# わくを うすく 消す：ふきだしの 下から 行が はみ出して 見えると、こわれた 画面に 見える。
+	# クリアの おいわいが わくを 消して いる とき（celebrate）は さわらない
+	if _banner == null and not _party_waiting and _mission_panel.visible:
+		var over := _msg_panel.visible and _msg_panel.get_global_rect().intersects(_mission_panel.get_global_rect())
+		missions_hidden = over
+		_mission_panel.modulate.a = move_toward(_mission_panel.modulate.a, 0.0 if over else 1.0, delta / MISSION_HIDE_SEC)
 	if level and level.player:
 		var n := 0
 		for it in level.player.inventory:
@@ -574,6 +595,15 @@ func _process(delta: float) -> void:
 	# ミッションの わくの 高さを 中身に 合わせる（折りかえす 行の 高さは ならべた あとで きまるので 毎コマ 見る）
 	if _mission_panel.visible and absf(_mission_panel.size.y - _mission_panel.get_combined_minimum_size().y) > 0.5:
 		_mission_panel.size = Vector2(_mission_panel.size.x, 0.0)
+	if not _row_recent.is_empty():
+		var gone := false
+		for i in _row_recent.keys():
+			_row_recent[i] = float(_row_recent[i]) - delta
+			if float(_row_recent[i]) <= 0.0:
+				_row_recent.erase(i)
+				gone = true
+		if gone and _mission_folded:
+			_apply_fold()
 	if not _row_pop.is_empty():
 		for i in _row_pop.keys():
 			_row_pop[i] = float(_row_pop[i]) + delta
@@ -606,6 +636,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED and _mission_box != null:
 		_mission_beside_pause(true)
 		_apply_fold()
+		# ふきだしに かさなって 消えて いた わくも、ポーズの あいだは 見せる（カードの 右に うつって いる）
+		if _banner == null and not _party_waiting:
+			_mission_panel.modulate.a = 1.0
 	elif what == NOTIFICATION_UNPAUSED and _mission_box != null:
 		_mission_beside_pause(false)
 		_mission_open = maxf(_mission_open, 1.0)
@@ -728,7 +761,7 @@ func msg_live_lines() -> int:
 
 
 ## ふきだしを 置ける ところ（この 順に えらぶ）：下の まんなか・下の ひだり・下の みぎ・上の まんなか・上の ひだり・上の みぎ・
-## ひだりの まんなか・みぎの まんなか（上は 題と ポーズの ボタンの 下）
+## ミッションの わくの すぐ 下・ひだり上の 札の すぐ 下・ひだりの まんなか・みぎの まんなか（上は 題と ポーズの ボタンの 下）
 func _msg_spots(s: Vector2) -> Array[Vector2]:
 	var view := get_viewport().get_visible_rect().size
 	var low := view.y - MSG_EDGE - s.y
@@ -744,8 +777,17 @@ func _msg_spots(s: Vector2) -> Array[Vector2]:
 		var hi: float = (br["action"] as Rect2).position.x - 6.0
 		if hi - lo >= s.x:
 			bl = Vector2(roundf(clampf(cx, lo, hi - s.x)), low)
+	# ミッションの わくの すぐ 下（右よせ）と、ひだり上の 札（ハート・ポケット・よみだし・てびき・カードの ふだ）の すぐ 下（左よせ）：
+	# 船が 画面の 下に 大きく うつって 下が ふさがった とき、札に かさねずに 置ける（前は 右上で ミッションの 上に かさなった）
+	var under_r := Vector2(-1, -1)
+	if _spot_under_r > 0.0:
+		under_r = Vector2(view.x - MSG_EDGE - s.x, _spot_under_r)
+	var under_l := Vector2(-1, -1)
+	if _spot_under_l > 0.0:
+		under_l = Vector2(MSG_EDGE, _spot_under_l)
 	return [Vector2(cx, low), bl, Vector2(MSG_EDGE, low), Vector2(view.x - MSG_EDGE - s.x, low),
 		Vector2(cx, top), Vector2(MSG_EDGE, top), Vector2(view.x - MSG_EDGE - s.x, top),
+		under_r, under_l,
 		Vector2(MSG_EDGE, mid), Vector2(view.x - MSG_EDGE - s.x, mid)]
 
 
@@ -756,6 +798,9 @@ func _msg_spots(s: Vector2) -> Array[Vector2]:
 ##        ふつうの はば → ひろい はば → せまい はば（ふつうより 1 行 多い まで）
 ##  段 2：船と クリアの 札だけ よける。
 ## どこにも 入らない ときだけ、船に いちばん かからない ところ（テストが 見る：まず おきない）
+const MSG_UNDER_GAP := 10.0   # 札の すぐ 下に 置く ときの すきま
+var _spot_under_r := -1.0     # ミッションの わくの 下の 置き場の y（無ければ −1）
+var _spot_under_l := -1.0     # ひだり上の 札の 下の 置き場の y
 const MSG_WIDE := [800.0, 840.0, 860.0, 960.0, 1040.0, 1228.0]   # ふつうより ひろい はば（タッチの ふつうは 720 なので 860 も ある）。行が へる ときだけ ためす
 func _msg_tiers() -> Array:
 	var tx := _msg_label.text
@@ -816,6 +861,14 @@ func _place_msg(instant: bool) -> void:
 	if chip != null:
 		sets[0].append(chip.get_global_rect())
 		sets[1].append(chip.get_global_rect())
+	# 札の すぐ 下の 置き場（_msg_spots が 使う）
+	_spot_under_r = (hr["missions"] as Rect2).end.y + MSG_UNDER_GAP if hr.has("missions") else -1.0
+	_spot_under_l = -1.0
+	for k in ["hearts", "pocket", "readout", "guide"]:
+		if hr.has(k):
+			_spot_under_l = maxf(_spot_under_l, (hr[k] as Rect2).end.y + MSG_UNDER_GAP)
+	if chip != null and chip.get_global_rect().position.x < view.size.x * 0.25:
+		_spot_under_l = maxf(_spot_under_l, chip.get_global_rect().end.y + MSG_UNDER_GAP)
 	# いまの ところが あいて いる あいだは、よけた ところから すぐには もどらない（船が 見えたり かくれたり する ときに
 	# ふきだしが いったり きたり しない）。船が 画面に いない ときも 動かない
 	_msg_since_move += get_process_delta_time()
