@@ -16,6 +16,7 @@
 - `ribbon_card.png`、`icon_lock.png`、`icon_karte.png`：見出しリボン、未開放の錠、カルテのしるし。
 - `guess_marker_{pink,mint,yellow,done}.png`：からだの地図に置く4色の丸いしるし。
 - `karte_clip.png`、`stamp_pattern_{a,b,c,d,e,f}.png`、`stamp_kansei.png`、`result_banner.png`：カルテの金具、原因の6種類のはんこ、はなまる、上部の飾り。
+- `mission_dot_done_r2.png`、`result_banner_r2.png`、`stamp_pattern_f_r2.png`：順2の修正版。元画像は残した。
 
 ## デザインの説明
 
@@ -76,8 +77,9 @@ A-model の UI 見本に合わせ、黒い輪郭線、細かな模様、厚い�
 | `guess_marker_pink.png`、`guess_marker_mint.png`、`guess_marker_yellow.png`、`guess_marker_done.png` | 152×152、外径約144 px、外輪約6 px・白輪約4 px。中／外輪：#FFB8CC／#ED8CAD、#99E6BF／#59B380、#FFDB59／#D9991A、#E6E0E3／#BFB8BD。白輪#FFFFFF | 平塗り、同形色違い、文字なし |
 | `karte_clip.png` | 320×120、外形304×62 px。金具：#B8BEC8、ハイライト：#FFFFFF | 平塗り、下辺は水平 |
 | `stamp_pattern_a.png`〜`stamp_pattern_f.png` | 各128×128、外径約114〜116 px、輪約6 px。インク：#D96B40 の1色 | 透明地に単色印影。順に、ばいきん・ばんそうこう・カレンダー・警報ベル・場所ピン・ハートの診療所 |
-| `stamp_kansei.png` | 256×256、外形234×240 px。#E65980 の1色 | 透明地のうずまきと花びら5枚 |
+| `stamp_kansei.png` | 256×256、外形234×240 px。#E65980 の1色 | 透明地のうずまきと花びら6枚 |
 | `result_banner.png` | 1200×200。紙ふぶきと花：#FFB8CC、#FFDB59、#9EDBFF、#99E6BF | 平塗り。中央 x300〜900 の下2/3は透明 |
+| `stamp_pattern_f_r2.png` | 128×128、外径約116 px。インク：#D96B40 の1色 | 平らな屋根の四角い診療所。窓2つ・扉1つ・壁の上部にハート1つ。十字・H・文字なし |
 
 `ribbon_card.png` の左右の切れこみは生成形状を残したため、発注書の左右各60 pxより内側が短い。`mission_dot_todo.png` の輪、`guess_marker_*` の二重輪、`stamp_pattern_*` の外輪も、発注書の指定値より約2 px細い（許容差の下限）。9分割16枚と `consult_bg_r2.png` は、2.5章の決定どおり変更していない。
 
@@ -89,3 +91,4 @@ A-model の UI 見本に合わせ、黒い輪郭線、細かな模様、厚い�
 
 - 2026-11-30：9分割16枚を `_r2` で追加。外角半径を表の56・60・40・24・44 pxにそろえ、内角も同心にした。外角の1〜2 pxをアンチエイリアスにし、押していないボタン5枚の下ふちを12 px、押したボタンを6 pxにした。原画は画像生成済みのものを使い、発注書2.2で許された画像処理で仕上げた。
 - 2026-11-30：`consult_bg_r2.png` を追加。かべ左上に淡いハート1個、丸窓全体を x 1400〜1660・y 30〜195 内へ移動・縮小した。かべ・帯・床の代表色を実際の絵から測って更新した。
+- 2026-12-02：`mission_dot_done_r2.png` のチェック左上にあった37画素の透明な穴を、円と同じ #59B380 で埋めた。チェックと外形は変更していない。`result_banner_r2.png` は下辺で切れていた左下の紙ふぶきと右下の花を削除し、他の形の位置と中央の透明域を保った。`stamp_pattern_f_r2.png` は画像生成で四角い診療所を描き、元の丸枠を保った。順2の表に、実際のはなまるの花びらが6枚であることと、修正版の診療所の絵がらを記録した。
