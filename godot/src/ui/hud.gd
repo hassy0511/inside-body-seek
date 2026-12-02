@@ -106,6 +106,7 @@ var _chip_wait := 0.0        # かくれて まって いる 秒
 var _chip_claim := false     # かくれて いる しらせの いつもの ところが、ふきだし だけで ふさがって いる（ふきだしに よけて もらう）
 const CHIP_SEEN_ENOUGH := 1.0  # 出て いた しらせが ふさがれた とき、のこりが この 秒より 短ければ そのまま おわる（また 出して すぐ 消さない）
 var _chip_tween: Tween = null
+var _chip_chime := false     # しらせが はじめて 見える ときに 音を 鳴らす（Game.find_card が たのむ）
 
 
 func _ready() -> void:
@@ -1232,7 +1233,7 @@ func party_waiting() -> bool:
 
 
 ## ものしりカードを みつけた しらせ：カードの 絵と だいめいだけ、CHIP_SECONDS 秒。つぎが 来たら 入れかえる
-func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
+func show_card_chip(card: Dictionary, key: String, stage_id: String, chime := false) -> void:
 	if _chip != null and is_instance_valid(_chip):
 		_chip.queue_free()
 	var chip := PanelContainer.new()
@@ -1278,6 +1279,7 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 	_chip_timer = CHIP_SECONDS
 	_chip_wait = 0.0
 	_chip_claim = false
+	_chip_chime = chime
 	chip.modulate.a = 0.0
 	_chip_blocked = not _place_chip(chip)
 	if not _chip_blocked:
@@ -1285,6 +1287,9 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 
 
 func _chip_fade_in(chip: Control) -> void:
+	if _chip_chime:
+		_chip_chime = false   # はじめて 見えた とき 1 回（まって から 出た しらせも、音と 絵が いっしょ）
+		Sfx.play("card_found")
 	if _chip_tween != null and _chip_tween.is_valid():
 		_chip_tween.kill()
 	_chip_tween = chip.create_tween()
@@ -1294,7 +1299,9 @@ func _chip_fade_in(chip: Control) -> void:
 ## しらせの 毎コマ：ふきだしが かさなったら よける。置く ところが 無ければ（船が 画面いっぱいに うつって いる など）
 ## ふきだしの 上に 出さずに、見せないで まつ（のこりの 秒は へらさない）。あいたら そこへ 出す。
 ## 前は 置く ところが 無いと いつもの ところへ もどし、ふきだしの 文の 上に 0.5 秒ほど かさなった
-## （1 話の はじめ、カメラが は（歯）の 手前で 船に よった とき）
+## （1 話の はじめ、カメラが は（歯）の 手前で 船に よった とき）。
+## _chip_wait は 1 まいの しらせが かくれて いた 秒の 合計（出て また かくれても つづきから 数える：CHIP_WAIT_MAX で
+## かならず おわる）。のこり：出た すぐ あとに ふさがれると、0.2 秒ほど 見えて から かくれ、あとで べつの ところに 出る
 func _chip_tick(delta: float) -> void:
 	_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
 	if _chip_blocked or (_msg_panel.visible and _chip.get_global_rect().intersects(msg_rect())):
@@ -1349,7 +1356,9 @@ func _place_chip(chip: Control) -> bool:
 	var ship := _ship_rect()
 	if ship.has_area():
 		avoid.append(ship.grow(8.0))
-	var cands: Array[Vector2] = [_chip_home]
+	# いつもの ところ（よみだしが あとから できた・2 だんに なった ときは その 下：_chip_below_readout と 同じ きまり）
+	var home := Vector2(_chip_home.x, maxf(_chip_home.y, _readout_floor()))
+	var cands: Array[Vector2] = [home]
 	var mr := msg_rect()
 	if mr.has_area():
 		cands.append(Vector2(_chip_home.x, mr.end.y + 8.0))
@@ -1376,20 +1385,25 @@ func _place_chip(chip: Control) -> bool:
 			chip.position = c
 			_chip_claim = false
 			return true
-	chip.position = _chip_home
+	chip.position = home
 	# いつもの ところが ふきだし だけで ふさがって いる：ふきだしに よけて もらう（_place_msg が 見る）
-	_chip_claim = free_of.call(Rect2(_chip_home, s), avoid)
+	_chip_claim = free_of.call(Rect2(home, s), avoid)
 	return false
 
 
 ## しょくどうの よみだし（peristalsis.gd が HUD に 足す。2 だん）が あれば しらせを その 下へ（ふくらむ 1.12 ばいも よける）。
 ## よみだしの 大きさは まだ ならべて いない ときが あるので、中身の いちばん 小さい 大きさとも くらべる
 func _chip_below_readout(chip: Control) -> void:
+	chip.position.y = maxf(chip.position.y, _readout_floor())
+
+
+## よみだしの すぐ 下の y（よみだしが 無ければ とても 小さい 数）
+func _readout_floor() -> float:
 	var ro := ride_readout()
 	if ro == null:
-		return
+		return -INF
 	var h := maxf(ro.size.y, ro.get_combined_minimum_size().y)
-	chip.position.y = maxf(chip.position.y, ro.position.y + h * (1.0 + READOUT_PULSE * 0.5) + 8.0)
+	return ro.position.y + h * (1.0 + READOUT_PULSE * 0.5) + 8.0
 
 
 ## しらせが 置く ところが 無くて かくれて まって いる（テストが 見る）

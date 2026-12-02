@@ -12013,7 +12013,10 @@ func _check_eso_bubble_fade() -> void:
 ## ここでは カメラを 手で 船の うしろ 2.2 m に 置いて 同じ ようすを 作る：
 ##  1. よって いる あいだ：しらせは かくれて まつ（見えて いる コマで ふきだし・船に かさならない）。のこりの 秒は へらない
 ##  2. カメラが もどる：しらせが 出る。HUD の 部品に かさならない。のこりの 秒は はじめから
-##  3. よった まま CHIP_WAIT_MAX 秒：しらせは 見えない まま 消える
+##  3. よった まま、ふきだしも 出た まま：1 回も 見えずに まち、6 秒で 消える
+##  3b. 見えて いる しらせの 上に ふきだしが 来る（本当に 起きた 順）：その コマで かくれ、もどると また 出る。
+##      もう じゅうぶん 見えた しらせは その まま おわる
+##  4. よって いる あいだに 2 まい：まって いる 1 まいめを 2 まいめが 入れかえない。もどると 2 まいとも 見える
 func _check_chip_wait() -> void:
 	var lvl := await _fm_start_ep01(1000)   # はじめての セーブ：そうじゅうの てびきが 出て いる・カードは まだ 見つけて いない
 	for i in 30:
@@ -12058,7 +12061,7 @@ func _check_chip_wait() -> void:
 	var ship: Rect2 = hud.ship_rect()
 	if ship.size.x < 700.0 or ship.position.y > 240.0:
 		_fail("%s: 船の 四角が 小さい（%s。しらべに ならない）" % [where, ship])
-	Game.say(say_text, 30.0)
+	Game.say(say_text, 30.0, 30.0)   # 物語の ひとこと（ヒントに 入れかえさせない）
 	await get_tree().process_frame
 	Game.find_card("mouth", "mushiba")
 	var waited := 0
@@ -12084,6 +12087,8 @@ func _check_chip_wait() -> void:
 	var left: float = hud._chip_timer
 	if left < Game.HudScene.CHIP_SECONDS - 0.01:
 		bad.append("まって いる あいだに のこりの 秒が へった（%.2f）" % left)
+	if hud._chip_wait < 0.6:
+		bad.append("まった 秒を 数えて いない（%.2f。0.75 の はず）" % hud._chip_wait)
 	# --- 2. カメラが もどる
 	lvl.camera.set_physics_process(true)
 	var shown_at := -1
@@ -12099,42 +12104,146 @@ func _check_chip_wait() -> void:
 			break
 	if shown_at < 0:
 		bad.append("カメラが もどっても しらせが 出ない（船 %s、ふきだし %s）" % [hud.ship_rect(), hud.msg_rect()])
-	# --- 3. よった まま 長く：しらせは 見えて いる あいだ ふきだしにも 船にも かさならず、出たり 消えたり しない
-	# （見える あいだは 1 回まで）。まつ 秒（CHIP_WAIT_MAX）＋ 出て いる 秒（CHIP_SECONDS）で かならず 消える
+	# --- 3. よった まま、ふきだしも 出た まま：しらせは 1 回も 見えずに まち、6 秒で 消える（早くも おそくも ない。
+	# 数は ここに じかに 書く：CHIP_WAIT_MAX を 変えたら この しらべも 見なおす）
+	for i in 200:   # 1 まいめが 消える まで
+		await get_tree().process_frame
+		if hud.card_chip() == null:
+			break
 	squeeze.call()
 	await get_tree().physics_frame
 	await get_tree().process_frame
-	Game.say(say_text, 30.0)
+	Game.say(say_text, 30.0, 30.0)
 	await get_tree().process_frame
 	Game.find_card("mouth", "tooth")
-	var frames := int((Game.HudScene.CHIP_WAIT_MAX + Game.HudScene.CHIP_SECONDS + 0.5) * 60.0)
 	var seen := 0
-	var spans := 0
-	var was_seen := false
+	var not_waiting := 0
 	var gone_at := -1
-	var over3 := ""
-	for i in frames:
+	for i in 450:
 		await get_tree().process_frame
+		if not hud.msg_rect().has_area():
+			Game.say(say_text, 30.0, 30.0)
 		var chip: Control = hud.card_chip()
 		if chip == null:
 			gone_at = i
 			break
-		var vis: bool = chip.modulate.a > 0.05
-		if vis:
+		if chip.modulate.a > 0.05:
 			seen += 1
-			if not was_seen:
-				spans += 1
-			var r := chip.get_global_rect()
-			if over3 == "" and (r.intersects(hud.msg_rect()) or r.intersects(hud.ship_rect())):
-				over3 = "しらせ %s、ふきだし %s、船 %s（コマ %d）" % [r, hud.msg_rect(), hud.ship_rect(), i]
-		was_seen = vis
-	if over3 != "":
-		bad.append("よった まま：見えて いる しらせが かさなる：" + over3)
-	if spans > 1:
-		bad.append("よった まま：しらせが 出たり 消えたり した（%d 回）" % spans)
+		if not hud.chip_waiting():
+			not_waiting += 1
+	if seen > 0 or not_waiting > 0:
+		bad.append("よった まま：しらせが 見えた（%d コマ）・まって いない（%d コマ）" % [seen, not_waiting])
 	if gone_at < 0:
-		bad.append("よった まま %.1f 秒 たっても しらせが 消えない" % (float(frames) / 60.0))
-	var got := "%s: 船 %s、まった コマ %d / 45、もどって %d コマで 出た、よった まま：見えた コマ %d（%d 回）・%d コマで 消えた" % [where, ship, waited, shown_at, seen, spans, gone_at]
+		bad.append("よった まま 7.5 秒 たっても しらせが 消えない")
+	elif gone_at < 354 or gone_at > 366:
+		bad.append("よった まま：しらせが %d コマで 消えた（6 秒 ＝ 360 コマの はず）" % gone_at)
+	# --- 3b. 本当に 起きた 順：しらせが 見えて から、カメラが よって ふきだしが その 上に 来る。しらせは その コマで かくれ、
+	# カメラが もどると また 出る（見えて いる コマで ふきだしに かさならない）。もう じゅうぶん 見えた しらせ（のこり 1 秒より
+	# 少ない）は、かくさずに おわる
+	lvl.camera.set_physics_process(true)
+	hud._msg_timer = 0.01
+	for i in 60:
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	var covered := ""
+	for late in [false, true]:
+		var tag := "見えて すぐ" if not late else "のこり 1 秒より 少ない"
+		hud.show_card_chip(StageDB.card("mouth", "mushiba"), "mushiba", "mouth")
+		for i in (20 if not late else 100):
+			await get_tree().process_frame
+		var c0: Control = hud.card_chip()
+		if c0 == null or hud.chip_waiting() or c0.modulate.a < 0.99:
+			bad.append("かさなる 前（%s）：しらせが 見えて いない" % tag)
+			continue
+		var left0: float = hud._chip_timer
+		squeeze.call()
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		Game.say(say_text, 30.0, 30.0)
+		var vis_over := 0
+		var hidden_at := -1
+		var dropped_at := -1
+		for i in 30:
+			await get_tree().process_frame
+			var c1: Control = hud.card_chip()
+			if c1 == null:
+				dropped_at = i if dropped_at < 0 else dropped_at
+				continue
+			if c1.modulate.a > 0.05 and c1.get_global_rect().intersects(hud.msg_rect()):
+				vis_over += 1
+			if hidden_at < 0 and hud.chip_waiting() and c1.modulate.a <= 0.05:
+				hidden_at = i
+		if vis_over > 0:
+			bad.append("ふきだしが 上に 来た（%s）：見えて いる しらせが %d コマ かさなった" % [tag, vis_over])
+		if not late:
+			if hidden_at < 0 or dropped_at >= 0:
+				bad.append("ふきだしが 上に 来た（%s）：しらせが かくれて まって いない（かくれた コマ %d・消えた コマ %d）" % [tag, hidden_at, dropped_at])
+			lvl.camera.set_physics_process(true)
+			var back := -1
+			for i in 120:
+				await get_tree().physics_frame
+				await get_tree().process_frame
+				var c2: Control = hud.card_chip()
+				if c2 != null and not hud.chip_waiting() and c2.modulate.a > 0.5:
+					back = i
+					_check_chip(c2, where + " かくれた あと")
+					if absf(hud._chip_timer - left0) > 0.6:
+						bad.append("かくれた あと：のこりの 秒が %.2f → %.2f" % [left0, hud._chip_timer])
+					break
+			if back < 0:
+				bad.append("かくれた しらせが カメラが もどっても 出ない")
+			covered += "見えて すぐ：%d コマで かくれ、もどって %d コマで 出た。" % [hidden_at, back]
+		else:
+			if dropped_at < 0:
+				bad.append("ふきだしが 上に 来た（%s）：しらせが その まま おわらない" % tag)
+			covered += "のこり %.2f 秒：%d コマで おわった" % [left0, dropped_at]
+			lvl.camera.set_physics_process(true)
+		hud._msg_timer = 0.01
+		for i in 200:
+			await get_tree().physics_frame
+			await get_tree().process_frame
+			if hud.card_chip() == null and not hud.msg_rect().has_area():
+				break
+	# --- 4. よって いる あいだに カードが 2 まい つづけて 見つかる（Level の 列）：1 まいめが まって いる あいだ、2 まいめは
+	# 出さない。前は 3 秒で 入れかえて、1 まいめは 1 回も 見えなかった（音だけ 鳴った）。カメラが もどると 2 まいとも 見える
+	for i in 30:
+		await get_tree().process_frame
+	lvl._card_cd = 0.0
+	squeeze.call()
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	Game.say(say_text, 30.0, 30.0)
+	await get_tree().process_frame
+	var t1: String = StageDB.card("mouth", "saliva")["title"]
+	var t2: String = StageDB.card("mouth", "stage")["title"]
+	lvl._find_card_of("saliva")
+	lvl._find_card_of("stage")
+	var swapped := ""
+	for i in 216:   # 3.6 秒（Level の カードの あいだは 3 秒）
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		var chip: Control = hud.card_chip()
+		var tl: Label = chip.find_child("Title", true, false) if chip != null else null
+		if swapped == "" and (tl == null or tl.text != t1):
+			swapped = "%d コマめに %s" % [i, "しらせが 無い" if tl == null else "「%s」" % tl.text]
+	if swapped != "":
+		bad.append("2 まい：まって いる 1 まいめ「%s」が 見える 前に 入れかわった（%s）" % [t1, swapped])
+	lvl.camera.set_physics_process(true)
+	var seen_titles := {}
+	for i in 720:
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		var chip: Control = hud.card_chip()
+		if chip != null and not hud.chip_waiting() and chip.modulate.a > 0.5:
+			var tl: Label = chip.find_child("Title", true, false)
+			if tl != null and not seen_titles.has(tl.text):
+				seen_titles[tl.text] = i
+				_check_chip(chip, where + " 2 まい「%s」" % tl.text)
+		if seen_titles.size() >= 2 and chip == null:
+			break
+	if not seen_titles.has(t1) or not seen_titles.has(t2):
+		bad.append("2 まい：見えた しらせ %s（「%s」と「%s」の はず）" % [seen_titles.keys(), t1, t2])
+	var got := "%s: 船 %s、まった コマ %d / 45、もどって %d コマで 出た、よった まま：%d コマで 消えた（見えた %d コマ）、%s、2 まい：見えた %s" % [where, ship, waited, shown_at, gone_at, seen, covered, seen_titles]
 	if bad.is_empty():
 		_info(got)
 	else:

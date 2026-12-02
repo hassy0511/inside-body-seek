@@ -1709,14 +1709,20 @@ func _find_card_of(key: String) -> void:
 	_show_queued_card()
 
 
-## たまった カードを 1 まいずつ しらせる（しらせが 重ならない ように 3 秒 あける）
+## たまった カードを 1 まいずつ しらせる（しらせが 重ならない ように 3 秒 あける）。
+## 前の しらせが まだ ある あいだは 出さない：置く ところが 無くて まって いる しらせ（hud.gd の _chip_tick）は
+## 出る までに 6 秒まで かかり、3 秒で つぎを 出すと、見せる 前に 入れかえて しまう（音だけ 鳴って 何も 出ない）
 func _show_queued_card() -> void:
-	while not _card_queue.is_empty() and _card_cd <= 0.0 and elapsed >= 2.5:
+	while not _card_queue.is_empty() and _card_cd <= 0.0 and elapsed >= 2.5 and not _chip_up():
 		var key: String = _card_queue.pop_front()
 		if SaveData.card_seen(stage_id, key):
 			continue
 		_card_cd = 3.0      # しらせ（2.5 秒）が 重ならない
 		Game.find_card(stage_id, key)
+
+
+func _chip_up() -> bool:
+	return Game.hud != null and is_instance_valid(Game.hud) and Game.hud.card_chip() != null
 
 
 ## クリアの 前に、まだ しらせて いない カードを みつけた ことに する（しらせは 入れかわるが、

@@ -387,6 +387,11 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		SaveData.data["cards_seen"].erase(SaveData.card_key(parts[1], ck))   # とちゅうで もう みつけて いても もう一度
 		Game.find_card(parts[1], ck)
 		Game.hud._chip_timer = 1.0e9   # ソフトウェア描画は おそく、待つ あいだに 2.5 秒 すぎて 消える ので とめておく
+		Game.hud._chip_wait = -1.0e9   # 置く ところが 無くて まって いる しらせも すてない（6 秒で 消える）
+		for i in 3:   # ふきだしが よけて しらせが 出る まで（1 コマ）
+			await get_tree().process_frame
+		if Game.hud != null and Game.hud.chip_waiting():
+			push_error("chip: しらせを 置く ところが 無い（かくれて まって いる。絵には うつらない）")
 		if Game.level != null:
 			Game.level._card_cd = 1.0e9    # 撮る までに ほかの カードを みつけて 入れかわらない ように
 	elif mode == "clear":
