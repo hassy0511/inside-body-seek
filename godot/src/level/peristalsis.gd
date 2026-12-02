@@ -72,7 +72,11 @@ const EPI_CLOSE := [14.0, 6.0]   # ふたは わかれ道の この m 手前か�
 const DOOR_AFTER := 6.0      # なみが とびらを この m こえるまで とびらは ひらいて いる
 const DOOR_OPEN_K := 1.12    # ひらいた とびらの わの 大きさ
 const DOOR_SHUT_K := 0.6     # しまった とびらの わの 大きさ
-const GOAL_PAST := 4.0       # ゴールは とびらの この m 先
+const GOAL_PAST := 4.0       # ゴールの 輪は とびらの この m 先（輪の 当たりが FINISH_BEFORE より 手前に とどかない きょり。
+                             # 近づけると 輪の 当たりで とびらの ゲートの 前に おわり、ゲートが 数えられない）
+## おわり（ゴールの 面）と とびらの ゲート（ふちの はねかえりも）は とびらの この m 手前：船も カメラも とびらの 手前（しょくどうの がわ）に
+## いる うちに おわる。前は とびらの 2 m 先で おわり、カメラが とびらの まくの うしろに いて 船が 見えなかった
+const FINISH_BEFORE := 1.0
 const RIM_BACK := 3.5        # とびらの ふちに ぶつかった 船を もどす ところ（とびらの この m 手前。しまった とびらの かべより 前）
 const RIM_IN := 0.9          # ふちに ぶつかった 船を door_half より この m 内がわへ よせる
 const HEART_WALL := -1.0     # しんぞうの がわ（道の 右が ＋。ことばでは 言わない）
@@ -136,7 +140,9 @@ var _rings: Array[Dictionary] = []    # {node, prog, basis, t, glow, pinch, lit}
 var _cardia: Dictionary = {}
 var gates: Array[Dictionary] = []     # {prog, ring, lit, done, door}
 var _clean := true                    # 前の ゲートから ぶつかって いない
-var _gate_said := false
+var _gate_show := 0.0                 # 左上に「せまい ところ クリア！」を 出して いる のこりの 秒
+const GATE_SHOW_SEC := 1.6
+var gate_words := 0                   # よみだしに「せまい ところ クリア！」を 出した 回数（テストが 見る）
 var _fall_said := false
 var _flash_from := 0.0                # 光った ゲートの 道の m（その 先の わが ぱっと 光る）
 var _flash := 0.0                     # のこりの 光（1 → 0）
@@ -273,7 +279,7 @@ func _setup_gates() -> void:
 		best["pinch"] = GATE_PINCH
 		gates.append({"prog": float(best["prog"]), "ring": best, "lit": false, "done": false, "door": false})
 	if not _cardia.is_empty():
-		gates.append({"prog": float(_cardia["prog"]), "ring": _cardia, "lit": false, "done": false, "door": true})
+		gates.append({"prog": float(_cardia["prog"]) - FINISH_BEFORE, "ring": _cardia, "lit": false, "done": false, "door": true})
 		_make_door_plug()
 	if not gates.is_empty():
 		level._add_card_point("narrow", (gates[0]["ring"]["node"] as Node3D).global_position, null)
@@ -289,7 +295,7 @@ func _setup_goal() -> void:
 	if not _cardia.is_empty():
 		var gp := minf(float(_cardia["prog"]) + GOAL_PAST, path.total)
 		level.goal.global_position = (path.sample(gp)["position"] as Vector3) + Vector3.DOWN * 1.7
-		_goal_prog = minf(float(_cardia["prog"]) + 2.0, path.total)
+		_goal_prog = float(_cardia["prog"]) - FINISH_BEFORE
 	else:
 		_goal_prog = path.progress_at(level.goal.global_position)
 	# ゴールの 光の はしらは くだの 天井を つきぬけ、輪の うしろの だいだい色の 板に 見える：くだでは 輪だけ（雰囲気画）
@@ -460,9 +466,13 @@ func _physics_process(delta: float) -> void:
 	_check_gates(pp, player)
 	_last_prog = pp
 	_best_prog = maxf(_best_prog, pp)
-	# ゴールの 面を こえたら つき
-	if pp >= _goal_prog and level.goal != null and not level.goal.locked:
-		level.goal.on_player_touch(player)
+	# ゴールの 面を こえたら つき（とびらの ゲートと 同じ 面：先に ゲートを 数える。ふちで はねかえった コマは 船が もどって
+	# いるので、いまの 位置で 見る）
+	var gp_now := path.progress_at(player.global_position)
+	if gp_now >= _goal_prog and level.goal != null and not level.goal.locked:
+		_check_gates(gp_now, player)
+		if path.progress_at(player.global_position) >= _goal_prog:
+			level.goal.on_player_touch(player)
 	_boost = lerpf(_boost, 1.0 if on else 0.0, 1.0 - exp(-4.0 * delta))
 	if level.camera != null and "boost" in level.camera:
 		level.camera.boost = _boost
@@ -536,10 +546,11 @@ func _check_gates(pp: float, player: Player) -> void:
 			_flash_from = float(g["prog"])
 			_flash = 1.0
 			Sfx.play("gate_lit")
-			# はじめて 光った とき（HUD が ふさがって いて 言えなかったら つぎの ゲートで）
-			if not _gate_said and not Game.hud_busy():
-				_gate_said = true
-				Game.say_soft(GATE_SAY, 2.0)
+			# 左上の よみだしに 出す（ピコの ふきだしには 出さない：よみだしの わが みどりに なるのと 同じ ことを 2 か所で 言わない）。
+			# とびらの ゲートは 出さない：すぐ クリアで、ピコが「せまい ところ 3つ ぜんぶ…」と 言う（同じ しらせを 2 か所に 出さない）
+			if not g["door"]:
+				_gate_show = GATE_SHOW_SEC
+				gate_words += 1
 
 
 ## とびらの ふち（2 だんめ から）：まんなかから door_half m より 外を とおると ぶつかって とびらの 前へ もどる。おちる
@@ -801,8 +812,7 @@ func _use_saliva(away: float, o: Node3D) -> void:
 	_slide_dir = away
 	Sfx.play("slip")
 	_slip_show = 1.2
-	_pulse = 1.0
-	Game.say_soft(SLIP_SAY, 1.5)
+	_pulse = 1.0   #「つるん！」は 左上の よみだしだけ（前は ピコの ふきだしにも 出て 2 か所に 同じ ことば）
 	if o != null:
 		o.set("spent", 1.0)
 		if o.has_method("wobble"):
@@ -1147,6 +1157,7 @@ func _update_readout(delta: float) -> void:
 		return
 	_pulse = maxf(_pulse - delta * 2.0, 0.0)
 	_slip_show = maxf(_slip_show - delta, 0.0)
+	_gate_show = maxf(_gate_show - delta, 0.0)
 	_readout_label.text = readout_text()
 	_readout.add_theme_stylebox_override("panel", _box_on if riding else _box_off)
 	_readout.pivot_offset = _readout.size * 0.5
@@ -1162,6 +1173,8 @@ func _update_readout(delta: float) -> void:
 func readout_text() -> String:
 	if _slip_show > 0.0:
 		return SLIP_SAY
+	if _gate_show > 0.0:
+		return GATE_SAY
 	if not riding:
 		return WAIT_TEXT
 	if show_cm:

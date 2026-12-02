@@ -237,6 +237,7 @@ func _ready() -> void:
 					await _check_back_hold(id)
 			await _check_first_minute()
 			await _check_fair_play()
+		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
 		_info("hop " + h)
@@ -6490,6 +6491,9 @@ func _check_boss_arrow_clear() -> void:
 	var p = lvl.player
 	p.invulnerable = 9999.0
 	p.control_enabled = false
+	# ミッションの わくは ひらいた まま（たたむと 小さく なり、まわる ポーズで 矢印が 札を よけて うつる ところが なくなる。
+	# この しらべは ひらいた わくで 矢印の うつりかたを 見る）
+	Game.hud.open_missions(1.0e6)
 	var boss: Boss = null
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if e is Boss and lvl.is_ancestor_of(e):
@@ -8045,7 +8049,8 @@ func _check_intro_lines(place: String) -> void:
 		for i in 120:
 			await get_tree().process_frame
 			if Game.hud._msg_panel.visible and String(Game.hud._msg_label.text).replace("\u2060", "") == intro:
-				n = Game.hud._msg_label.get_line_count()
+				# いちばん ひろい はばで 何行か（ふきだしは 船を よける ときに せまく なって 行が ふえる。その ときは 船に かからない）
+				n = Game.hud.msg_lines(intro)
 				break
 		if n < 0:
 			_fail("%s intro: はじめの ひとことが 出ない" % place)
@@ -9281,7 +9286,7 @@ func _check_fm_goal_back() -> void:
 					turned_at = lvl.elapsed
 			if lines_n < 0 and Game.hud.is_busy() and String(Game.hud._msg_label.text).replace("\u2060", "") == line:
 				await get_tree().process_frame
-				lines_n = Game.hud._msg_label.get_line_count()
+				lines_n = Game.hud.msg_lines(line)   # いちばん ひろい はばで（船を よけて せまく した ときでは ない）
 		Input.action_release("move_up")
 		var says := 0
 		for s2 in _said:
@@ -9354,7 +9359,7 @@ func _check_fm_tube_end(id: String) -> void:
 				back = lvl.elapsed
 			if lines_n < 0 and Game.hud.is_busy() and String(Game.hud._msg_label.text).replace("\u2060", "") == Level.TUBE_END_TEXT:
 				await get_tree().process_frame
-				lines_n = Game.hud._msg_label.get_line_count()
+				lines_n = Game.hud.msg_lines(Level.TUBE_END_TEXT)   # いちばん ひろい はばで
 		Input.action_release("move_up")
 		var says := 0
 		for s2 in _said:
@@ -10332,3 +10337,581 @@ func _check_journey_overlap() -> void:
 					_fail("flow look: %s の とまった 船に ふだが かかる（船 %s・ふだ %s）" % [tag, body, (ch as Control).get_global_rect()])
 			n += 1
 	_info("journey overlap: ship above labels, clear of the next mark (%d screens)" % n)
+
+
+# ---------------------------------------------------------------- HUD が 絵を 子どもに のこす（2 回目の 見なおし 2 波め・pack 3）
+## 1. 1〜3 話の 場面ごとに 自動操縦：ピコの ふきだしが 船に かからない・クリアの「やったね！」が 見えて いる 船の 上・
+##    しょくどうの おわりで 船も カメラも とびらの 手前（船が 見える）・のる ことばは よみだしだけ（ふきだしに 出さない）
+## 2. 1〜3 話の 場面ごとに 何も おさない 子：8 びょうの HUD の おおう わりあい（ふきだし ぬき・こみ）
+## 3. うつ 行（てきが まえに いる ときだけ 光る・うったら おわる）と、むき・すすむの 行が たたむ・小さく なる・まよったら ひらく
+## 4. ミッションの わくが たたむ・数が かわると ひらいて ふくらむ・ポーズで ひらく
+## 5. ハートが へった とき（ハートが ふくらむ・ふちが 赤い・ピコが 場面に 1 かいだけ）
+## 6. hud_rects() に 見えて いる 部品が ぜんぶ ある（ポケット・よみだし・てびき・しらせ・ふきだし）、ふきだしの 大きさ
+const HP_COVER_PANELS := 0.16   # 8 びょうの ふきだし ぬきの いちばん 上（はかった ときは 9.9〜15.0 ％。前は 12.5〜34 ％。下の _info）
+const HP_COVER_TARGET := 0.23   # ふきだし こみの めあて（ふきだしが 1 行の とき。2 行 いじょうの 文は 文の 長さの せいなので しらせだけ）。
+                                # はかった ときは 1 話の 口の 8 びょう 22.0 ％（ひらいた そうじゅうの てびき ＋ 1 行の ヒント「← → で むきを かえて、↑ で すすもう！」。
+                                # てびきと 同じ ことを 言う ヒント：ことばの 仕事）。ほかは 9.7〜15.8 ％
+const HP_COVER_ALL := 0.30      # ながい 文でも これまで（はかった ときは いちばん 大きい しょうちょうの はじめの ひとこと 28.8 ％。前は 31〜41 ％）
+func _check_hud_leaves_picture() -> void:
+	var scenes: Array = []
+	for ep_id in ["ep01", "ep02", "ep03"]:
+		if _only_ep != "" and _only_ep != ep_id:
+			continue
+		var ep := EpisodeDB.get_episode(ep_id)
+		for i in ep["scenes"].size():
+			var sid := String(EpisodeDB.scene_stage(ep, i)["id"])
+			if _only_place != "" and _only_place != sid:
+				continue
+			scenes.append([ep_id, i])
+	for sc in scenes:
+		await _hp_pilot(sc[0], sc[1])
+		await _hp_cover(sc[0], sc[1])
+	if (_only_place == "" and _only_ep in ["", "ep01"]) or _only_place == "mouth":
+		await _hp_fire_row(false)
+		await _hp_fire_row(true)
+	if (_only_place == "" and _only_ep in ["", "ep02"]) or _only_place == "stomach":
+		await _hp_missions()
+		await _hp_hearts()
+	if (_only_place == "" and _only_ep in ["", "ep03"]) or _only_place == "intestine":
+		await _hp_rects("ep03", 3)
+	if (_only_place == "" and _only_ep in ["", "ep02"]) or _only_place == "esophagus":
+		await _hp_rects("ep02", 1)
+	for sc in scenes:
+		await _hp_still(sc[0], sc[1], false)
+	for sc in scenes:
+		if [sc[0], sc[1]] in [["ep01", 0], ["ep03", 3]]:   # 1 話の 口・しょうちょうの はじめ（ながい ひとこと）を タッチでも
+			await _hp_still(sc[0], sc[1], true)
+	if (_only_place == "" and _only_ep in ["", "ep02"]) or _only_place == "stomach":
+		await _hp_pool_hurt()
+
+
+func _hp_start(ep_id: String, i: int, guide_seen := true, touch := false) -> Level:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "on" if touch else "off")
+	SaveData.data["steer_guide_seen"] = guide_seen
+	if ep_id == "ep03":
+		SaveData.data["tube_skills"] = ["slide"]
+	seed(7)
+	Game.start_episode(ep_id, "scene", i)
+	var lvl: Level = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	_said.clear()
+	return lvl
+
+
+## HUD の 四角の 和が 画面の 何 ％ か（4 px の ます目で 数える。タッチの ボタンは 入れない）
+func _hp_cover_of(rects: Dictionary, skip: Array) -> float:
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var w := int(view.size.x) / 4
+	var h := int(view.size.y) / 4
+	var grid := PackedByteArray()
+	grid.resize(w * h)
+	for k in rects:
+		if k in skip or String(k).begins_with("sparkle"):
+			continue
+		var r: Rect2 = (rects[k] as Rect2).intersection(view)
+		if not r.has_area():
+			continue
+		for y in range(int(r.position.y) / 4, mini(h, int(ceil(r.end.y / 4.0)))):
+			for x in range(int(r.position.x) / 4, mini(w, int(ceil(r.end.x / 4.0)))):
+				grid[y * w + x] = 1
+	var n := 0
+	for v in grid:
+		n += v
+	return float(n) / float(w * h)
+
+
+## 1.
+func _hp_pilot(ep_id: String, i: int) -> void:
+	var lvl := await _hp_start(ep_id, i, not (ep_id == "ep01" and i == 0))
+	var where := "hud pilot %s:%d %s" % [ep_id, i, lvl.stage_id]
+	var hud = Game.hud
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var over := 0
+	var t := 0.0
+	var after := -1
+	var ride_said := []
+	while t < 60.0 and is_instance_valid(lvl) and lvl == Game.level:
+		await get_tree().physics_frame
+		if not is_instance_valid(lvl) or lvl != Game.level:
+			break
+		if lvl.finished:
+			after += 1
+			if after == 3:
+				break
+			continue
+		Autopilot.drive(lvl, get_tree())
+		t += get_physics_process_delta_time()
+		_hp_lines_tick(hud)
+		var ship: Rect2 = hud.ship_rect()
+		var mr: Rect2 = hud.msg_rect()
+		if ship.has_area() and mr.has_area() and mr.intersects(ship.grow(-10.0)):
+			over += 1
+			if over == 1:
+				_info("%s: ふきだし %s が 船 %s に かかった（t=%.2f「%s」）" % [where, mr, ship, t, hud._msg_label.text.replace("\u2060", "")])
+	if over > 0:
+		_fail("%s: ピコの ふきだしが 船に かかった コマが %d" % [where, over])
+	_hp_lines_report(where, hud)
+	if lvl.peristalsis != null:
+		for sd in _said:
+			if String(sd[1]) in [lvl.peristalsis.SLIP_SAY, lvl.peristalsis.GATE_SAY]:
+				ride_said.append(sd[1])
+		if not ride_said.is_empty():
+			_fail("%s: のる ことば %s が ピコの ふきだしに 出た（左上の よみだしだけ）" % [where, ride_said])
+		var lit_mid := 0   # とびらの 手前の ゲート（とびらの ゲートは クリアの ひとことが 言う）
+		for gt in lvl.peristalsis.gates:
+			if gt["lit"] and not gt["door"]:
+				lit_mid += 1
+		if lit_mid > 0 and lvl.peristalsis.gate_words == 0:
+			_fail("%s: せまい ところが 光ったのに よみだしに「%s」が 出ない" % [where, lvl.peristalsis.GATE_SAY])
+	if not is_instance_valid(lvl) or not lvl.finished:
+		_info("%s: 60 びょうで おわらない（クリアは 見ない）" % where)
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	var ship: Rect2 = hud.ship_rect()
+	if not ship.has_area() or not view.encloses(ship):
+		_fail("%s: クリアの とき 船が 画面に いない（%s）" % [where, ship])
+	if lvl.peristalsis != null and not lvl.peristalsis._cardia.is_empty():
+		var cp := float(lvl.peristalsis._cardia["prog"])
+		var cam := get_viewport().get_camera_3d()
+		var sp: float = lvl.path.progress_at(lvl.player.global_position) - cp
+		var cpp: float = lvl.path.progress_at(cam.global_position) - cp
+		_info("%s: おわりの 船 %.1f m・カメラ %.1f m（とびらから）" % [where, sp, cpp])
+		if sp > -0.2 or cpp > -0.5:
+			_fail("%s: しょくどうの おわりで 船（%.1f m）か カメラ（%.1f m）が とびらの まくの むこう（船が 見えない）" % [where, sp, cpp])
+	var b: Control = hud.clear_banner()
+	if lvl.is_pass():
+		pass
+	elif b == null:
+		_fail("%s: クリアの 札が ない" % where)
+	else:
+		var br := Rect2(hud.get_global_rect().position + b.position, b.size)
+		var above := br.end.y <= ship.position.y + 2.0 and br.position.x < ship.end.x and br.end.x > ship.position.x
+		_info("%s: やったね %s 船 %s %s" % [where, br, ship, "うえ" if above else "うえ で ない"])
+		if not above:
+			_fail("%s: 「やったね！」%s が 船 %s の 上に ない" % [where, br, ship])
+		if br.end.x > view.size.x - 200.0 and br.position.y < 200.0:
+			_fail("%s: 「やったね！」が 右上 %s" % [where, br])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 2.
+func _hp_cover(ep_id: String, i: int) -> void:
+	var lvl := await _hp_start(ep_id, i, not (ep_id == "ep01" and i == 0))
+	var where := "hud cover %s:%d %s" % [ep_id, i, lvl.stage_id]
+	var t := 0.0
+	var out := []
+	for at in [2.0, 8.0]:
+		while t < at and is_instance_valid(lvl) and lvl == Game.level and not lvl.finished:
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+		if not is_instance_valid(lvl) or lvl != Game.level or lvl.finished:
+			break
+		var rects: Dictionary = Game.hud.hud_rects()
+		var panels := _hp_cover_of(rects, ["pico", "stick", "action", "dash"])
+		var all := _hp_cover_of(rects, ["stick", "action", "dash"])
+		var ship: Rect2 = Game.hud.ship_rect()
+		out.append("%.0f s %.1f ％（ふきだし こみ %.1f ％）" % [at, panels * 100.0, all * 100.0])
+		for k in rects:
+			if ship.has_area() and not String(k).begins_with("sparkle") and (rects[k] as Rect2).intersects(ship.grow(-10.0)):
+				_fail("%s: %.0f びょうで HUD の %s %s が 船 %s に かかる" % [where, at, k, rects[k], ship])
+		if at >= 8.0:
+			if panels > HP_COVER_PANELS:
+				_fail("%s: 8 びょうで HUD が 画面の %.1f ％（%.0f ％ まで）%s" % [where, panels * 100.0, HP_COVER_PANELS * 100.0, rects.keys()])
+			# ふきだし こみ：20 ％ まで。2 行 いじょうの 文（データの ことば）が 出て いる ときは
+			# 文の 長さの せいなので しらせだけ（ことばの 見なおしの 仕事）。それでも HP_COVER_ALL を こえたら 失敗
+			var tx: String = Game.hud._msg_label.text.replace("\u2060", "") if Game.hud.is_busy() else ""
+			if all > HP_COVER_ALL:
+				_fail("%s: 8 びょうで HUD が ふきだし こみで 画面の %.1f ％（%.0f ％ まで）" % [where, all * 100.0, HP_COVER_ALL * 100.0])
+			elif all > HP_COVER_TARGET:
+				var nl: int = Game.hud.msg_lines(tx)
+				if nl >= 2:
+					_info("%s: 8 びょうで ふきだし こみ %.1f ％ ＞ %.0f ％：2 行 いじょうの 文（%d 行）「%s」（ことばを みじかく する 仕事）" % [where, all * 100.0, HP_COVER_TARGET * 100.0, nl, tx])
+				else:
+					_fail("%s: 8 びょうで HUD が ふきだし こみで 画面の %.1f ％（%.0f ％ まで。文「%s」）" % [where, all * 100.0, HP_COVER_TARGET * 100.0, tx])
+	_info("%s: %s" % [where, "、".join(PackedStringArray(out))])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 3. 1 話の 口（てびき あり）。↑ だけで てきが まえに くる → うつ 行が 光る。うつ → 光らない・行が たたむ。
+##    ↑ の 行は ↑ を おすと みどり → たたむ。← で むきの 行も → 小さい しるし。「はさまっちゃった」で ひらく → また 小さく
+func _hp_fire_row(touch: bool) -> void:
+	var lvl := await _hp_start("ep01", 0, false, touch)
+	var where := "hud fire row%s" % (" touch" if touch else "")
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	if g == null:
+		_fail("%s: そうじゅうの てびきが ない" % where)
+		Game.unload_level()
+		return
+	if not g.fire or not g.texts().has(g.fire_text()):
+		_fail("%s: てびきに うつ 行が ない（%s）" % [where, g.texts()])
+	for tx in g.texts():
+		for pr in EpisodeDB.text_problems(tx):
+			_fail("%s: 文「%s」: %s" % [where, tx, pr])
+	_check_texts(g, where)
+	# まだ 何も して いない：3 行 ぜんぶ。光って いない（てきが まえに いない）
+	await _sim_wait(0.3)
+	if JSON.stringify(g.open_rows()) != JSON.stringify(["turn", "forward", "fire"]):
+		_fail("%s: はじめの 行が %s" % [where, g.open_rows()])
+	var lit_wrong := 0
+	var lit_ok := 0
+	var t := 0.0
+	Input.action_press("move_up")
+	while t < 15.0 and not lvl.finished:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		var aim: bool = lvl._aim_now() != null
+		if g.fire_lit and not aim:
+			lit_wrong += 1
+		if g.fire_lit and aim:
+			lit_ok += 1
+		if touch and g.fire_lit and Game.touch_controls.glow <= 0.0:
+			lit_wrong += 1
+		if lit_ok > 20 and t > g.ROW_FOLD + 0.3:
+			break
+	Input.action_release("move_up")
+	_info("%s: ↑ だけ %.1f びょうで うつ 行が 光った（%d コマ、てきが いない のに %d）、行 %s" % [where, t, lit_ok, lit_wrong, g.open_rows()])
+	if lit_ok == 0:
+		_fail("%s: てきが まえに いても うつ 行が 光らない" % where)
+	if lit_wrong > 0:
+		_fail("%s: てきが まえに いない のに 光った（%d コマ）" % [where, lit_wrong])
+	if g.open_rows().has("forward"):
+		_fail("%s: ↑ を おしても すすむ 行が たたまない" % where)
+	if not g.open_rows().has("turn"):
+		_fail("%s: ← → を おして いない のに むきの 行が たたんだ" % where)
+	# うつ
+	Input.action_press("action")
+	await _sim_wait(0.3)
+	Input.action_release("action")
+	if lvl.shots == 0 or not g.fired or g.fire_lit:
+		_fail("%s: うっても うつ 行が おわらない（shots %d、fired %s、光 %s）" % [where, lvl.shots, g.fired, g.fire_lit])
+	await _sim_wait(1.2)
+	if g.open_rows().has("fire"):
+		_fail("%s: うった あと うつ 行が たたまない" % where)
+	if touch and Game.touch_controls.glow > 0.0:
+		_fail("%s: うった あとも タッチの ボタンが 光る" % where)
+	# むき
+	await _hold(["move_left"], 0.2)
+	await _sim_wait(1.2)
+	if not g.is_mini() or not g.is_closing():
+		_fail("%s: ぜんぶ やっても 小さく ならない（行 %s）" % [where, g.open_rows()])
+	var mini_r: Rect2 = Game.hud.hud_rects().get("guide", Rect2())
+	if mini_r.get_area() > 12000.0 or not mini_r.grow(0.5).encloses(g._panel.get_global_rect()):
+		_fail("%s: 小さい しるしの 四角 %s（hud_rects %s）" % [where, g.get_global_rect(), mini_r])
+	# まよった
+	Game.say("はさまっちゃった！ ちょっと もどるね。", 2.0)
+	await _sim_wait(0.2)
+	if g.is_mini() or not g.open_rows().has("turn"):
+		_fail("%s: 「はさまっちゃった」で てびきが ひらかない" % where)
+	if not Game.hud.hud_rects().get("guide", Rect2()).grow(0.5).encloses(g._panel.get_global_rect()):
+		_fail("%s: ひらいた てびきの 四角が hud_rects と ちがう" % where)
+	await _sim_wait(g.REOPEN_SEC + 1.5)
+	if not g.is_mini():
+		_fail("%s: ひらいた てびきが また 小さく ならない" % where)
+	_info("%s: 小さい しるし %s、まよって ひらいた %d かい" % [where, mini_r, g.reopens])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 4. 2 話の い（胃）（ミッション 3 つ）
+func _hp_missions() -> void:
+	var lvl := await _hp_start("ep02", 2)
+	var where := "hud missions"
+	var hud = Game.hud
+	if lvl.missions.size() < 2:
+		_fail("%s: ミッションが %d つ（たたむ ところが 見えない）" % [where, lvl.missions.size()])
+		Game.unload_level()
+		return
+	var p = lvl.player
+	await _sim_wait(1.0, p)
+	if hud.missions_folded():
+		_fail("%s: 場面の はじめに もう たたんで いる" % where)
+	var open_h: float = hud.hud_rects()["missions"].size.y
+	await _sim_wait(hud.MISSION_OPEN_START + 6.0, p)
+	if not hud.missions_folded():
+		_fail("%s: しずかな ままでも たたまない" % where)
+	var r: Rect2 = hud.hud_rects()["missions"]
+	var shown := 0
+	for row in hud._mission_box.get_children():
+		if row.visible:
+			shown += 1
+	if shown != 1 or r.size.y >= open_h - 20.0 or r != hud._mission_panel.get_global_rect():
+		_fail("%s: たたんだ わく %s（ひらいた 高さ %.0f）・見える 行 %d" % [where, r, open_h, shown])
+	if hud._mission_lead != lvl.missions.find(lvl.current_target_mission()):
+		_fail("%s: たたんだ 行が 矢印の ミッションで ない" % where)
+	# 数が かわる
+	var pops: int = hud.mission_pops
+	var m: Mission = null
+	for mm in lvl.missions:
+		if not mm.done and not mm.is_reach() and mm.count > 1:
+			m = mm
+	if m == null:
+		_fail("%s: 数の ある ミッションが ない" % where)
+	else:
+		m.add(1)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var mi := lvl.missions.find(m)
+		if hud.missions_folded() or hud.mission_pops <= pops or hud.row_pop(mi) <= 0.5:
+			_fail("%s: 数が かわっても ひらかない・ひかって ふくらまない（たたみ %s、pops %d → %d、帯 %.2f）" % [where, hud.missions_folded(), pops, hud.mission_pops, hud.row_pop(mi)])
+		for k in hud._row_pop:
+			if k != mi:
+				_fail("%s: かわって いない 行 %d も ひかった" % [where, k])
+	await _sim_wait(hud.MISSION_OPEN_POP + 1.0, p)
+	if not hud.missions_folded():
+		_fail("%s: 数の あと また たたまない" % where)
+	# ながい 物語の ひとこと：はじめは ひらく、MISSION_OPEN_SAY 秒 たてば 文が 出て いても たたむ（画面を ずっと ふさがない）
+	hud.say("ここは ためしの ながい ひとことだよ。ミッションの ことを はなして いるから、はじめは ミッションを ぜんぶ 見せるよ。", 20.0, 2.0)
+	await get_tree().process_frame
+	if hud.missions_folded():
+		_fail("%s: 物語の ひとことで ミッションが ひらかない" % where)
+	await _sim_wait(5.0, p)   # MISSION_OPEN_SAY（4 秒）＋ 1
+	if not hud.is_busy():
+		_fail("%s: ためしの ひとことが 5 びょうで きえた（しらべに ならない）" % where)
+	elif not hud.missions_folded():
+		_fail("%s: ながい ひとことの あいだ 5 びょう たっても ミッションが ひらいた まま" % where)
+	# ポーズ
+	Game.toggle_pause()
+	await get_tree().process_frame
+	if hud.missions_folded():
+		_fail("%s: ポーズの あいだ ミッションが たたんだ まま" % where)
+	var pm := Game.overlay_layer.get_node_or_null("PauseMenu")
+	var card: Control = null
+	if pm != null:
+		for c in pm.get_children():
+			if c is PanelContainer:
+				card = c
+	await get_tree().process_frame
+	if card == null:
+		_fail("%s: ポーズの カードが 見つからない" % where)
+	elif hud._mission_panel.get_global_rect().intersects(card.get_global_rect()):
+		_fail("%s: ポーズの あいだ ミッション %s が ポーズの カード %s の 下に かくれる" % [where, hud._mission_panel.get_global_rect(), card.get_global_rect()])
+	elif not Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).encloses(hud._mission_panel.get_global_rect()):
+		_fail("%s: ポーズの あいだ ミッション %s が 画面から はみ出す" % [where, hud._mission_panel.get_global_rect()])
+	Game.toggle_pause()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_equal_approx(hud._mission_panel.offset_left, hud.MISSION_LEFT):
+		_fail("%s: ポーズの あと ミッションの わくが もとの 場所に もどらない（%.0f）" % [where, hud._mission_panel.offset_left])
+	_info("%s: ひらいた 高さ %.0f → たたんだ %s、ふくらんだ 行 %d" % [where, open_h, r, hud.mission_pops])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 5.
+func _hp_hearts() -> void:
+	var lvl := await _hp_start("ep02", 2)
+	var where := "hud hearts"
+	var hud = Game.hud
+	var p = lvl.player
+	await _sim_wait(3.0, p)
+	var pops: int = hud.hurt_pops
+	p.hurt(p.global_position + Vector3(1.5, 0, 0))
+	await get_tree().process_frame
+	if hud.hurt_pops != pops + 1 or hud.hurt_phase() < 0.0 or not hud.edge_on():
+		_fail("%s: ハートが へっても ふくらまない・ふちが 赤く ならない" % where)
+	# なくなった ハートの まぼろしは 白い 板の 下から はみ出さない（ふくらむ いちばん 大きい とき）
+	var plate := Rect2()
+	var hc := Vector2.ZERO
+	var hi := 0
+	for hp in hud.heart_parts():
+		if hp.has("plate"):
+			plate = hp["plate"]
+		else:
+			if hi == hud._hurt_i:
+				hc = hp["center"]
+			hi += 1
+	var gmax: Rect2 = hud.ghost_rect(hc, 1.0 / 2.2)
+	if plate.has_area() and gmax.end.y > plate.end.y + 1.0:
+		_fail("%s: ハートの まぼろし %s が 白い 板 %s の 下から はみ出す" % [where, gmax, plate])
+	await _sim_wait(1.5, p)
+	if hud.edge_on() or hud.hurt_phase() >= 0.0:
+		_fail("%s: ふちの 赤が きえない" % where)
+	var said := []
+	for sd in _said:
+		if String(sd[1]).begins_with("いたっ！"):
+			said.append(sd[1])
+	if said.size() != 1:
+		_fail("%s: ピコの ひとことが %d かい（1 かいの はず）%s" % [where, said.size(), said])
+	for tx in [hud.HURT_SAY % "ピロリきん", hud.HURT_SAY_ANY]:
+		for pr in EpisodeDB.text_problems(tx):
+			_fail("%s: 文「%s」: %s" % [where, tx, pr])
+	await _sim_wait(4.0, p)
+	p.invulnerable = 0.0
+	p.hurt(p.global_position + Vector3(1.5, 0, 0))
+	await _sim_wait(2.0, p)
+	var n := 0
+	for sd in _said:
+		if String(sd[1]).begins_with("いたっ！"):
+			n += 1
+	if n != 1:
+		_fail("%s: 2 かいめの ハートでも ピコが 言った（%d かい）" % [where, n])
+	_info("%s: ふくらんだ %d かい、ピコ %s" % [where, hud.hurt_pops, said])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 6. 見えて いる HUD の 部品は どれも hud_rects() の どれかに 入る。ふきだしは 1 行なら ひくい
+func _hp_rects(ep_id: String, i: int) -> void:
+	var lvl := await _hp_start(ep_id, i, true)
+	var where := "hud rects %s:%d" % [ep_id, i]
+	var hud = Game.hud
+	if ep_id == "ep03":
+		lvl.player.inventory.append("nutrient")
+		lvl.player.inventory.append("nutrient")
+	Game.find_card(lvl.stage_id, "stage")
+	await _sim_wait(0.5)
+	hud.say("みじかい ひとこと", 3.0, 0.5)   # hold つき：はじめの ひとことの 上にも 出す
+	await get_tree().process_frame
+	var one: Rect2 = hud.msg_rect()
+	if one.size.y > 112.0 or one.size.x > 520.0:
+		_fail("%s: 1 行の ふきだしが %s（ひくく みじかい はず）" % [where, one])
+	hud.say("これは とても ながい ひとことの ためしだよ。ふきだしの はばが いっぱいに なって 2 ぎょうに なるかな？", 3.0, 0.5)
+	await get_tree().process_frame
+	var two: Rect2 = hud.msg_rect()
+	if two.size.y <= one.size.y + 20.0 or two.size.x > get_viewport().get_visible_rect().size.x - 2.0 * hud.MSG_EDGE + 1.0:   # ひろい はば（行を へらす）は 画面の はばまで
+		_fail("%s: ながい ふきだしが %s" % [where, two])
+	_check_layout(hud, where)
+	var rects: Dictionary = hud.hud_rects()
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var miss := []
+	for n in hud.get_children():
+		if not (n is Control) or not n.visible or n.is_queued_for_deletion() or n.name in ["HurtEdge", "ClearSparkles"]:
+			continue
+		var r: Rect2 = (n as Control).get_global_rect()
+		if not r.has_area() or r.encloses(view):
+			continue
+		var inside := false
+		for k in rects:
+			if (rects[k] as Rect2).grow(1.0).encloses(r):
+				inside = true
+		if not inside and n != hud.card_chip():
+			miss.append("%s %s" % [n.name, r])
+	if not miss.is_empty():
+		_fail("%s: hud_rects に ない 部品 %s（%s）" % [where, miss, rects.keys()])
+	if ep_id == "ep03" and not rects.has("pocket"):
+		_fail("%s: ポケットが hud_rects に ない" % where)
+	_info("%s: 1 行 %s・2 行 %s・部品 %s" % [where, one, two, rects.keys()])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## ふきだしの 行の 数：出て いる ふきだしは いちばん ひろい はばの 行（msg_lines）より 1 行まで 多い だけ
+## （船を よける ために せまく して、5〜8 行の ほそい 柱に しない）
+var _hp_lines_bad := 0
+var _hp_lines_max := 0
+var _hp_lines_note := ""
+func _hp_lines_tick(hud) -> void:
+	var live: int = hud.msg_live_lines()
+	if live <= 0:
+		return
+	var tx: String = hud._msg_label.text
+	var n0: int = hud.msg_lines(tx)
+	_hp_lines_max = maxi(_hp_lines_max, live)
+	if live > n0 + 1:
+		_hp_lines_bad += 1
+		if _hp_lines_note == "":
+			_hp_lines_note = "%d 行（ひろい はばで %d 行）「%s」" % [live, n0, tx.replace("\u2060", "")]
+
+
+func _hp_lines_report(where: String, _hud) -> void:
+	if _hp_lines_bad > 0:
+		_fail("%s: ふきだしが ほそく 背の 高い 柱に なった コマが %d（%s）" % [where, _hp_lines_bad, _hp_lines_note])
+	_hp_lines_bad = 0
+	_hp_lines_max = 0
+	_hp_lines_note = ""
+
+
+## 7. 場面の はじめ、何も おさない（船は スタートに いる）。キーボードと タッチ。12 びょう、ふきだしが 船に かからない・行が ふえすぎない
+func _hp_still(ep_id: String, i: int, touch: bool) -> void:
+	var lvl := await _hp_start(ep_id, i, not (ep_id == "ep01" and i == 0), touch)
+	var where := "hud still %s:%d %s%s" % [ep_id, i, lvl.stage_id, " touch" if touch else ""]
+	var hud = Game.hud
+	var over := 0
+	var t := 0.0
+	var seen := 0
+	while t < 12.0 and is_instance_valid(lvl) and lvl == Game.level and not lvl.finished:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		_hp_lines_tick(hud)
+		var ship: Rect2 = hud.ship_rect()
+		var mr: Rect2 = hud.msg_rect()
+		if mr.has_area():
+			seen += 1
+		if ship.has_area() and mr.has_area() and mr.intersects(ship.grow(-10.0)):
+			over += 1
+			if over == 1:
+				_info("%s: ふきだし %s が 船 %s に かかった（t=%.2f「%s」）" % [where, mr, ship, t, hud._msg_label.text.replace("\u2060", "")])
+	if over > 0:
+		_fail("%s: ピコの ふきだしが 船に かかった コマが %d" % [where, over])
+	_info("%s: ふきだしの 出た コマ %d、いちばん 多い 行 %d" % [where, seen, _hp_lines_max])
+	_hp_lines_report(where, hud)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 8. い（胃）の いえきの いけで ハートが へる：しらせ「いえきだ！…」は「いたっ！」に かわらない（にげかたが 消えない）。
+##    いけの 中に いる あいだ「いたっ！」は 言わない。あとで てきに ぶつかった ときは 1 回 言う
+func _hp_pool_hurt() -> void:
+	var lvl := await _hp_start("ep02", 2)
+	var where := "hud pool hurt"
+	var hud = Game.hud
+	var p = lvl.player
+	var pool: Node3D = null
+	for n in get_tree().get_nodes_in_group("hazard") + lvl.find_children("*", "Area3D", true, false):
+		if n is HazardPool:
+			pool = n
+			break
+	if pool == null:
+		_fail("%s: いえきの いけが ない" % where)
+		Game.unload_level()
+		return
+	await _sim_wait(7.0, p)   # はじめの ひとこと（hold）の あと
+	var hearts: int = p.hearts
+	var start: Vector3 = p.global_position
+	var t := 0.0
+	var lost_at := -1.0
+	var replaced := 0
+	var hurt_in_pool := 0
+	var warned_at := -1.0
+	while t < 4.0:
+		p.global_position = Vector3(pool.global_position.x, p.global_position.y, pool.global_position.z)
+		p.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		var tx: String = hud._msg_label.text.replace("\u2060", "") if hud.is_busy() else ""
+		if tx == HazardPool.WARN_TEXT and warned_at < 0.0:
+			warned_at = t
+		if lost_at < 0.0 and p.hearts < hearts:
+			lost_at = t
+		if tx.begins_with("いたっ！"):
+			hurt_in_pool += 1
+		# しらせが 出て から 2.5 びょう（しらせの 時間）の あいだは しらせの まま
+		if warned_at >= 0.0 and t < warned_at + 2.4 and tx != HazardPool.WARN_TEXT:
+			replaced += 1
+	if lost_at < 0.0:
+		_fail("%s: いけに 4 びょう いても ハートが へらない（しらべに ならない）" % where)
+	if replaced > 0:
+		_fail("%s: いけの しらせが ほかの 文に かわった コマが %d" % [where, replaced])
+	if hurt_in_pool > 0:
+		_fail("%s: いけの 中で「いたっ！」が 出た（%d コマ）" % [where, hurt_in_pool])
+	# いけを 出る → てきに ぶつかる：こんどは 言う
+	p.global_position = start
+	await _sim_wait(4.0, p)
+	p.invulnerable = 0.0
+	p.hurt(p.global_position + Vector3(1.5, 0, 0))
+	await _sim_wait(1.5, p)
+	var n := 0
+	for sd in _said:
+		if String(sd[1]).begins_with("いたっ！"):
+			n += 1
+	if n != 1:
+		_fail("%s: いけの あとの てきで「いたっ！」が %d かい（1 かいの はず）" % [where, n])
+	_info("%s: しらせ %.2f s、ハート %.2f s、いたっ！ %d かい" % [where, warned_at, lost_at, n])
+	Game.unload_level()
+	await get_tree().process_frame

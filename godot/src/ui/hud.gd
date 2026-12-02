@@ -33,7 +33,62 @@ var _msg_panel: PanelContainer
 var _msg_label: Label
 var _msg_timer := 0.0
 var _msg_hold := 0.0     # 物語の ひとことが 出てから、ほかの 文に 上書きさせない 残り時間
-var _pocket: Label
+var _msg_name: Label
+var _msg_rank := -1      # いま ふきだしを 置いて いる ところ（_msg_tiers() の 番号 × 100 ＋ _msg_spots() の 番号。−1 は きまって いない）
+var _msg_tiers_cache := {}
+var _msg_sizes := {}
+var _msg_tween: Tween = null
+## ふきだしの 大きさ：はばは 文の 長さ（MSG_MAX_W まで。タッチの ときは ボタンの あいだに 入る MSG_MAX_W_TOUCH まで）、
+## 高さは 行の 数。ピコの 顔は MSG_FACE（前は 90 の 顔で いつも 860×174）
+const MSG_MAX_W := 860.0     # 前の ふきだしと 同じ はば（文の 行の 数を かえない：場所の intro 2 行・1 行の しらせ）
+const MSG_MAX_W_TOUCH := 720.0
+const MSG_FACE := 72.0
+const MSG_SEP := 14
+const MSG_TEXT := 30
+const MSG_EDGE := 26.0       # 画面の 下・よこの すきま
+const MSG_SHIP_PAD := 8.0    # 船の 四角（船の まわり 1.4 m の はこ。かげまで 入る）から これだけ はなす。大きく すると 下の まんなかが すぐ ふさがり、せまく 背の 高い ふきだしに なる
+const MSG_MOVE_SEC := 0.12
+const MSG_STAY_SEC := 1.5    # よけた あと、あいて いる かぎり この 秒は その ままに する
+var _msg_since_move := 0.0
+## 船を よける ところが ない とき：はばを せまく して（行を ふやして）よこへ よける
+const MSG_NARROW := [760.0, 640.0, 580.0, 520.0, 470.0, 420.0]
+var _msg_narrow := 0.0
+var _pocket: PanelContainer
+var _pocket_pic: Control
+var _pocket_label: Label
+var _pocket_n := 0
+const POCKET_POS := Vector2(24, 84)
+const POCKET_PIC := 34.0
+var _mission_more: Control
+const MORE_H := 22.0
+const MORE_DOT := 18.0   # かくれた 行の しるしの 1 辺（ミッションの しるしの 絵。前は 8 px の まるで、よごれに 見えた）
+## ミッションの わく：しずかな ときは「いま やる 行」（矢印が さす もの）だけに たたむ。
+## ひらく とき：場面の はじめ（MISSION_OPEN_START 秒）・数が かわった とき（MISSION_OPEN_POP 秒。かわった 行が ぽんと ふくらむ）・
+## ピコが 物語の ひとこと（ミッションの こと）を 言って いる あいだ・ポーズの あいだ
+const MISSION_OPEN_START := 6.0
+const MISSION_OPEN_POP := 3.0
+const MISSION_OPEN_SAY := 4.0   # ピコが 物語の ひとことを 言う とき ひらく 秒（ながい 文の あいだ ずっと ひらくと 画面を ふさぐ）
+const MISSION_POP := 1.25
+var _mission_open := MISSION_OPEN_START
+var _mission_folded := false
+var _mission_lead := -1        # たたんだ ときに 見せる 行（level.missions の 番号）
+var _mission_counts: Array = []
+var _mission_lead_check := 0.0
+## ハートが へった とき：へった ハートが ふくらんで ゆれながら おちる（HURT_SEC）・画面の ふちが うすく 赤く（EDGE_SEC）・
+## 場面に 1 かいだけ ピコが なにに ぶつかったかを やさしく 言う
+const HURT_SEC := 0.5
+const EDGE_SEC := 0.45
+const EDGE_W := 90.0
+const EDGE_ALPHA := 0.55
+const EDGE_HOLD := 0.15
+const EDGE_COLOR := Color(0.45, 0.02, 0.1)
+var _edge: Control
+var _hurt_t := -1.0
+var _hurt_i := -1
+var _hurt_said := false
+var _hurt_say_wait := -1.0
+var _hurt_text := ""
+var hurt_pops := 0            # ハートが へって ふくらんだ 回数（テストが 見る）
 var _stage_label: Label
 var _title_face: Control
 var _pause_btn: Button
@@ -68,8 +123,8 @@ func _ready() -> void:
 	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	top.anchor_left = 0.5
 	top.anchor_right = 0.5
-	top.offset_left = -350
-	top.offset_right = 350
+	top.offset_left = -TITLE_WIDTH * 0.5
+	top.offset_right = TITLE_WIDTH * 0.5
 	top.offset_top = 14
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_theme_stylebox_override("panel", T.rounded(Color(1, 1, 1, 0.8), 20, 0))
@@ -92,16 +147,33 @@ func _ready() -> void:
 	mp.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	mp.anchor_left = 1.0
 	mp.anchor_right = 1.0
-	mp.offset_left = -520
+	mp.offset_left = MISSION_LEFT
 	mp.offset_right = -24
 	mp.offset_top = 110
 	mp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mp.add_theme_stylebox_override("panel", T.rounded(Color(1, 1, 1, 0.82), 20, 0))
+	var msb := T.rounded(Color(1, 1, 1, 0.82), 20, 0)
+	msb.content_margin_top = 8
+	msb.content_margin_bottom = 8
+	mp.add_theme_stylebox_override("panel", msb)
+	var mvb := VBoxContainer.new()
+	mvb.add_theme_constant_override("separation", 2)
+	mvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mp.add_child(mvb)
 	_mission_box = VBoxContainer.new()
 	_mission_box.add_theme_constant_override("separation", 6)
-	mp.add_child(_mission_box)
+	mvb.add_child(_mission_box)
+	# たたんだ ときの「ほかにも ある」しるし（かくれた 行の 数だけ 小さい まる。おわった 行は みどり）
+	_mission_more = Control.new()
+	_mission_more.name = "MissionMore"
+	_mission_more.custom_minimum_size = Vector2(0, MORE_H)
+	_mission_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mission_more.visible = false
+	_mission_more.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # しるしの 絵を ちぢめて 描く
+	_mission_more.draw.connect(_draw_mission_more)
+	mvb.add_child(_mission_more)
 	add_child(mp)
 	_mission_panel = mp
+	mp.draw.connect(_draw_mission_pops)
 
 	_pause_btn = T.button("", 30)
 	_pause_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -137,38 +209,65 @@ func _ready() -> void:
 		bar.offset_bottom = 16.0
 		_pause_btn.add_child(bar)
 
-	_pocket = T.label("", 24, T.INK)
-	_pocket.position = Vector2(24, 86)
+	# ポケット（しょうちょうの えいよう）：ハートの 下の 小さい 札。えいようの カードの 絵 ＋「× 2」（字の「ポケット：えいよう」は 出さない）
+	_pocket = PanelContainer.new()
+	_pocket.name = "Pocket"
+	_pocket.position = POCKET_POS
+	_pocket.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var psb := T.rounded(HEART_PLATE_COLOR, 18, 0)
+	psb.content_margin_left = 10
+	psb.content_margin_right = 14
+	psb.content_margin_top = 4
+	psb.content_margin_bottom = 4
+	_pocket.add_theme_stylebox_override("panel", psb)
+	var phb := HBoxContainer.new()
+	phb.add_theme_constant_override("separation", 6)
+	phb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pocket.add_child(phb)
+	_pocket_pic = Control.new()
+	_pocket_pic.custom_minimum_size = Vector2(POCKET_PIC, POCKET_PIC)
+	_pocket_pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	phb.add_child(_pocket_pic)
+	_pocket_label = T.label("", 26, T.INK)
+	_pocket_label.name = "Count"
+	phb.add_child(_pocket_label)
+	_pocket.visible = false
 	add_child(_pocket)
 
+	# ピコの ふきだし：文の 大きさ（1 行なら ひくい 箱。はばも 文に 合わせる）。船に かかる ときは よける（_place_msg）
 	_msg_panel = PanelContainer.new()
-	_msg_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_msg_panel.anchor_left = 0.5
-	_msg_panel.anchor_right = 0.5
-	_msg_panel.anchor_top = 1.0
-	_msg_panel.anchor_bottom = 1.0
-	_msg_panel.offset_left = -430
-	_msg_panel.offset_right = 430
-	_msg_panel.offset_top = -200
-	_msg_panel.offset_bottom = -26
-	_msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_msg_panel.name = "PicoBubble"
 	_msg_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_msg_panel.add_theme_stylebox_override("panel", T.slice("bubble_9", T.rounded(Color(1, 1, 1, 0.92), 26, 4, T.SKY)))
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 16)
+	hb.add_theme_constant_override("separation", MSG_SEP)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# 納品された顔（ui/pico_face_normal.png）があれば それ、なければ コードで描く仮の顔
-	hb.add_child(T.portrait("pico", "normal", Vector2(90, 90), EpisodeDB.PICO["color"]))
+	var face := T.portrait("pico", "normal", Vector2(MSG_FACE, MSG_FACE), EpisodeDB.PICO["color"])
+	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(face)
 	var vb := VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_child(T.label("ドクター・ピコ", 18, Color(0.3, 0.5, 0.7)))
-	_msg_label = T.label("", 30)
+	vb.add_theme_constant_override("separation", 0)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_msg_name = T.label("ドクター・ピコ", 18, Color(0.3, 0.5, 0.7))
+	vb.add_child(_msg_name)
+	_msg_label = T.label("", MSG_TEXT)
 	_msg_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_msg_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_child(_msg_label)
 	hb.add_child(vb)
 	_msg_panel.add_child(hb)
 	_msg_panel.visible = false
 	add_child(_msg_panel)
+
+	# ハートが へった ときの 画面の ふち（うすい 赤。いちばん うしろ）
+	_edge = Control.new()
+	_edge.name = "HurtEdge"
+	_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_edge.draw.connect(_draw_edge)
+	add_child(_edge)
+	move_child(_edge, 0)
 
 
 func bind_level(l: Node) -> void:
@@ -180,8 +279,68 @@ func bind_level(l: Node) -> void:
 		_title_face.add_child(T.portrait(ep["patient"], "sick", Vector2(TITLE_FACE, TITLE_FACE), who["color"]))
 		_title_face.visible = true
 	l.missions_changed.connect(_refresh_missions)
-	l.hearts_changed.connect(func(h): _hearts = h; _heart_box.queue_redraw())
+	l.hearts_changed.connect(_on_hearts)
 	_refresh_missions()
+	_fit_title()
+
+
+## 題の 札は 字の はばに 合わせる（前は いつも 700 px。ながい 題でも TITLE_WIDTH まで）
+func _fit_title() -> void:
+	_top.reset_size()
+	var w := clampf(_top.get_combined_minimum_size().x, 0.0, TITLE_WIDTH)
+	_top.offset_left = -ceilf(w * 0.5)
+	_top.offset_right = ceilf(w * 0.5)
+
+
+## ハートの 数が かわった（へった ときは ふくらんで おちる・ふちが 赤く・はじめての ときは ピコの ひとこと）
+func _on_hearts(h: int) -> void:
+	var lost := h < _hearts
+	_hearts = h
+	_heart_box.queue_redraw()
+	if not lost:
+		return
+	_hurt_i = h
+	_hurt_t = 0.0
+	hurt_pops += 1
+	# いえきの いけで へった：いけの しらせ（「いえきだ！ はやく いけから でよう！」）が なにかを 言って いる。
+	# その 上に「いたっ！」を 言わない（にげかたが 消える）。1 回の ひとことは つぎの てきの ために とっておく
+	if _in_hazard():
+		return
+	if not _hurt_said:
+		_hurt_said = true
+		_hurt_text = hurt_text()
+		_hurt_say_wait = 0.0
+
+
+## 船が いま いえきの いけの 中か（player.gd の pool_time）
+func _in_hazard() -> bool:
+	return level != null and level.player != null and float(level.player.get("pool_time")) > 0.0
+
+
+## いま ふきだしが にげかたを 言って いるか（いけの しらせ）。この 文の 上には「いたっ！」を 言わない
+func _escape_line_up() -> bool:
+	return is_busy() and _msg_label.text == T.nobreak(HazardPool.WARN_TEXT)
+
+
+## ハートが へった わけ（船の 近くの てき。いなければ ふつうの ことば）
+const HURT_SAY := "いたっ！ %sに ぶつかったよ。よけて すすもう！"
+const HURT_SAY_ANY := "いたっ！ ハートが へったよ。きを つけて すすもう！"
+func hurt_text() -> String:
+	if level == null or level.player == null:
+		return HURT_SAY_ANY
+	var best: Node3D = null
+	var bd := 4.5
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Node3D and level.is_ancestor_of(e) and e.get("alive") != false:
+			var d: float = (e as Node3D).global_position.distance_to(level.player.global_position)
+			if d < bd:
+				bd = d
+				best = e
+	if best == null:
+		return HURT_SAY_ANY
+	var card := StageDB.card(level.stage_id, String(best.get("kind")))
+	var name := String(card.get("title", ""))
+	return HURT_SAY % name if name != "" else HURT_SAY_ANY
 
 
 ## 上の 題：カルテの 場面は「おとうさんの しょくどう（食道）」（だれの からだか。2 話の しょくどうを
@@ -207,11 +366,27 @@ func title_label() -> Label:
 
 
 func _refresh_missions() -> void:
-	for c in _mission_box.get_children():
-		c.queue_free()
-	_mission_labels.clear()
 	if level == null:
 		return
+	# 数・おわったが かわった 行（ひらいて ぽんと ふくらませる）。はじめて ならべる ときは ふくらませない
+	var counts: Array = []
+	for m in level.missions:
+		counts.append([m.current, m.count, m.done])
+	if counts == _mission_counts and _mission_labels.size() == counts.size():
+		return   # なにも かわって いない（ひろった だけ など）：ならべなおさない（ふくらんで いる 行を こわさない）
+	var popped: Array[int] = []
+	if _mission_counts.size() == counts.size():
+		for i in counts.size():
+			if counts[i] != _mission_counts[i]:
+				popped.append(i)
+	_mission_counts = counts
+	if not popped.is_empty():
+		_mission_open = maxf(_mission_open, MISSION_OPEN_POP)
+		mission_pops += popped.size()
+	for c in _mission_box.get_children():
+		c.visible = false   # 消えるのは フレームの おわり：わくの 大きさに 入れない
+		c.queue_free()
+	_mission_labels.clear()
 	for m in level.missions:
 		# 1 行 ＝ しるし（○／●）の ラベル ＋ 折りかえす 文の ラベル。2 行めは しるしの 下で なく 文の 下から はじまる。
 		# 数（0 / 6）は さいごの ことばと 同じ 行に（数だけが 下の 行に のこらない）
@@ -242,6 +417,114 @@ func _refresh_missions() -> void:
 		row.add_child(l)
 		_mission_box.add_child(row)
 		_mission_labels.append(l)
+		if popped.has(_mission_labels.size() - 1):
+			_pop_row(_mission_labels.size() - 1, row)
+	_apply_fold()
+
+
+var mission_pops := 0   # 数が かわって ふくらんだ 行の 数（テストが 見る）
+
+
+## 数が かわった 行：うしろに 黄色い 帯が ぱっと 出て うすく なり（POP_SEC）、しるしの 絵が ぽんと ふくらむ。
+## 行の 箱は 動かさない（コンテナの 子の scale は ならべなおす たびに 1 に もどるので、帯は わくが 描き、ふくらむのは しるしの 絵）
+const POP_SEC := 0.9
+var _row_pop: Dictionary = {}   # 行の 番号 → たった 秒
+func _pop_row(i: int, row: Control) -> void:
+	_row_pop[i] = 0.0
+	_mission_panel.queue_redraw()
+	var pic := row.get_node_or_null("Mark/MarkArt") as Control
+	if pic != null:
+		pic.pivot_offset = Vector2(MISSION_ART, MISSION_ART) * 0.5
+		pic.scale = Vector2.ONE * 1.7
+		var t := pic.create_tween()
+		t.tween_property(pic, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## 行 i の 帯の のこり（0〜1。出て いなければ 0。テストが 見る）
+func row_pop(i: int) -> float:
+	return 1.0 - clampf(float(_row_pop[i]) / POP_SEC, 0.0, 1.0) if _row_pop.has(i) else 0.0
+
+
+func _draw_mission_pops() -> void:
+	var rows := _mission_box.get_children().filter(func(k): return not k.is_queued_for_deletion())
+	for i in _row_pop:
+		if i >= rows.size() or not (rows[i] as Control).visible:
+			continue
+		var a := row_pop(i)
+		var r := Rect2((rows[i] as Control).global_position - _mission_panel.global_position, (rows[i] as Control).size).grow_individual(10.0, 3.0, 10.0, 3.0)
+		_mission_panel.draw_style_box(T.rounded(Color(T.YELLOW, 0.75 * a), 12, 0), r)
+
+
+## いま 矢印が つれて いく ミッション（level.missions の 番号。わからなければ さいしょの まだの 行）
+func _lead_index() -> int:
+	if level == null:
+		return -1
+	var m = level.current_target_mission() if level.has_method("current_target_mission") else null
+	if m != null:
+		return level.missions.find(m)
+	for i in level.missions.size():
+		if not level.missions[i].done:
+			return i
+	return -1
+
+
+## ひらく・たたむ。たたむ ときは いま やる 行だけ（ほかの 行は 下の 小さい まるの 数で 見せる）
+func _apply_fold() -> void:
+	var rows := _mission_box.get_children().filter(func(k): return not k.is_queued_for_deletion())
+	var fold := _mission_open <= 0.0 and rows.size() > 1 and not get_tree().paused
+	var lead := _lead_index()
+	if fold and (lead < 0 or lead >= rows.size()):
+		fold = false
+	for i in rows.size():
+		(rows[i] as Control).visible = not fold or i == lead
+	_mission_more.visible = fold
+	_mission_more.queue_redraw()
+	_mission_folded = fold
+	_mission_lead = lead if fold else -1
+	# 高さだけ 中身に 合わせる（はばは 右に よせた 496 px の まま）
+	_mission_panel.size = Vector2(_mission_panel.size.x, 0.0)
+
+
+## ミッションの わくが いま たたんで あるか（テストが 見る）
+func missions_folded() -> bool:
+	return _mission_folded
+
+
+## ミッションの わくを sec 秒 ひらく（ピコが ミッションの ことを 言う とき など）
+func open_missions(sec: float) -> void:
+	_mission_open = maxf(_mission_open, sec)
+	if _mission_folded:
+		_apply_fold()
+
+
+## たたんだ ときの かくれた 行の しるし：右よせの うすい 札に、かくれた 行の ぶんの ミッションの しるし（18 px の 絵。
+## おわった 行は おわりの 絵）。かさなった 札の ように 見せる。絵が 無ければ コードの まる
+var _more_art: Array[Texture2D] = []
+func _draw_mission_more() -> void:
+	if level == null or not _mission_folded:
+		return
+	if _more_art.is_empty() and T.art("mission_dot_todo") != null and T.art("mission_dot_done") != null:
+		_more_art = [T.art("mission_dot_todo"), T.art("mission_dot_done")]
+	var n: int = level.missions.size() - 1
+	if n <= 0:
+		return
+	var step := MORE_DOT + 4.0
+	var tab_w := n * step + 12.0
+	var tab := Rect2(_mission_more.size.x - tab_w, 0.0, tab_w, MORE_H)
+	_mission_more.draw_style_box(T.rounded(Color(T.INK, 0.08), 10, 0), tab)
+	var x := _mission_more.size.x - 6.0 - MORE_DOT
+	for i in range(level.missions.size() - 1, -1, -1):
+		if i == _mission_lead:
+			continue
+		var done: bool = level.missions[i].done
+		var r := Rect2(x, (MORE_H - MORE_DOT) * 0.5, MORE_DOT, MORE_DOT)
+		if _more_art.size() == 2:
+			_mission_more.draw_texture_rect(_more_art[1 if done else 0], r, false)
+		else:
+			var c := r.get_center()
+			_mission_more.draw_circle(c, MORE_DOT * 0.4, Color(0.45, 0.7, 0.5) if done else Color(1, 1, 1, 0.9))
+			_mission_more.draw_arc(c, MORE_DOT * 0.4, 0.0, TAU, 20, Color(0.45, 0.7, 0.5) if done else Color(T.INK, 0.55), 2.0, true)
+		x -= step
 
 
 const MISSION_SIZE := 24
@@ -259,6 +542,8 @@ func _process(delta: float) -> void:
 		_sparkles.queue_redraw()
 	if _chip != null and is_instance_valid(_chip):
 		_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
+		if _msg_panel.visible and _chip.get_global_rect().intersects(msg_rect()):
+			_place_chip(_chip)
 		_chip_timer -= delta
 		if _chip_timer <= 0.0:
 			_chip.queue_free()
@@ -269,12 +554,94 @@ func _process(delta: float) -> void:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
 			_msg_panel.visible = false
+	if _msg_panel.visible:
+		_place_msg(false)
 	if level and level.player:
 		var n := 0
 		for it in level.player.inventory:
 			if it == "nutrient":
 				n += 1
-		_pocket.text = ("ポケット：えいよう × %d" % n) if n > 0 else ""
+		_set_pocket(n)
+	# ミッションの わく：ひらいて いる のこりの 秒。ピコが 物語の ひとことを 言って いる あいだは ひらいた まま
+	if _msg_hold > 0.0 and is_busy():
+		_mission_open = maxf(_mission_open, 0.5)
+	var was_open := _mission_open > 0.0
+	_mission_open = maxf(_mission_open - delta, 0.0)
+	_mission_lead_check -= delta
+	if (was_open and _mission_open <= 0.0) or (_mission_open <= 0.0 and _mission_lead_check <= 0.0):
+		_mission_lead_check = 0.3   # 矢印の 行き先が かわったら たたんだ 行も かわる
+		_apply_fold()
+	# ミッションの わくの 高さを 中身に 合わせる（折りかえす 行の 高さは ならべた あとで きまるので 毎コマ 見る）
+	if _mission_panel.visible and absf(_mission_panel.size.y - _mission_panel.get_combined_minimum_size().y) > 0.5:
+		_mission_panel.size = Vector2(_mission_panel.size.x, 0.0)
+	if not _row_pop.is_empty():
+		for i in _row_pop.keys():
+			_row_pop[i] = float(_row_pop[i]) + delta
+			if float(_row_pop[i]) > POP_SEC:
+				_row_pop.erase(i)
+		_mission_panel.queue_redraw()
+	# ハートが へった あと
+	if _hurt_t >= 0.0:
+		_hurt_t += delta
+		_heart_box.queue_redraw()
+		_edge.queue_redraw()
+		if _hurt_t > maxf(HURT_SEC, EDGE_SEC):
+			_hurt_t = -1.0
+			_heart_box.queue_redraw()
+			_edge.queue_redraw()
+	if _hurt_say_wait >= 0.0:
+		_hurt_say_wait += delta
+		# ヒントや とっさの ひとことの 上には 言う（物語の ひとことが 出て すぐの あいだ（hold）は まつ）
+		if _escape_line_up():
+			pass   # にげかたを 言って いる 文は けさない（まつ。4 秒で すてる）
+		elif level != null and not level.finished and (not is_busy() or _msg_hold <= 0.0):
+			Game.say(_hurt_text, 3.0)
+			_hurt_say_wait = -1.0
+		elif _hurt_say_wait > 4.0:
+			_hurt_say_wait = -1.0   # ほかの 文が つづいた：もう 言わない（おそすぎると なんの ことか わからない）
+
+
+func _notification(what: int) -> void:
+	# ポーズの あいだは ミッションを ぜんぶ 見せる（HUD は とまるので ここで ひらく）
+	if what == NOTIFICATION_PAUSED and _mission_box != null:
+		_mission_beside_pause(true)
+		_apply_fold()
+	elif what == NOTIFICATION_UNPAUSED and _mission_box != null:
+		_mission_beside_pause(false)
+		_mission_open = maxf(_mission_open, 1.0)
+		_apply_fold()
+
+
+## ポーズの あいだは ミッションの わくを ポーズの カード（pause.gd：まんなか、はば 520）の みぎに よせる
+## （前は ひだり半分が カードの 下に かくれて「…んを やっつけよう 4/4」だけ 見えた）。はばが せまい ぶん 行は 折りかえす
+const PAUSE_CARD_HALF := 260.0
+const MISSION_LEFT := -520.0
+func _mission_beside_pause(on: bool) -> void:
+	var view := get_viewport().get_visible_rect().size
+	var left := MISSION_LEFT
+	if on:
+		left = -(view.x * 0.5 - PAUSE_CARD_HALF - 16.0)
+	_mission_panel.offset_left = left
+	_mission_panel.size = Vector2(_mission_panel.offset_right - left, 0.0)
+
+
+## ポケットの 札（えいようの 数。0 なら かくす）
+func _set_pocket(n: int) -> void:
+	if n == _pocket_n:
+		return
+	var up := n > _pocket_n
+	_pocket_n = n
+	_pocket.visible = n > 0
+	if n <= 0:
+		return
+	if _pocket_pic.get_child_count() == 0 and level != null:
+		_pocket_pic.add_child(CardPopup.picture("nutrient", level.stage_id, Vector2(POCKET_PIC, POCKET_PIC)))
+	_pocket_label.text = "× %d" % n
+	_pocket.reset_size()
+	if up:
+		_pocket.pivot_offset = Vector2(POCKET_PIC * 0.5 + 10.0, _pocket.size.y * 0.5)
+		_pocket.scale = Vector2.ONE * 1.2
+		_pocket.create_tween().tween_property(_pocket, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func is_busy() -> bool:
@@ -287,18 +654,248 @@ func say(text: String, seconds := 4.0, hold := 0.0) -> bool:
 	if hold <= 0.0 and _msg_hold > 0.0 and is_busy():
 		return false
 	_msg_hold = hold
-	_msg_label.text = T.nobreak(text)   # ことばの 途中で 折らない
+	var nt := T.nobreak(text)   # ことばの 途中で 折らない
+	var was := _msg_panel.visible
+	if not was or nt != _msg_label.text:
+		_msg_rank = -1   # あたらしく 出す ときは いちばん よい ところから（文が かわると ためす はばも かわる）
+	_msg_label.text = nt
+	_fit_msg(_msg_narrow if was else 0.0)
 	_msg_panel.visible = true
-	# タッチ操作のボタンと重ならないように、タッチのときは少し細くする
-	var touch_on: bool = Game.touch_controls != null and is_instance_valid(Game.touch_controls) and Game.touch_controls.visible
-	_msg_panel.offset_left = -360 if touch_on else -430
-	_msg_panel.offset_right = 360 if touch_on else 430
+	_place_msg(true)
 	_msg_timer = seconds
+	if hold > 0.0:
+		open_missions(minf(seconds, MISSION_OPEN_SAY))   # 物語の ひとこと（ミッションの こと）：ミッションを ぜんぶ 見せる（ながい 文でも はじめの 数秒）
 	_msg_panel.scale = Vector2(0.9, 0.9)
 	_msg_panel.pivot_offset = _msg_panel.size * 0.5
 	var t := create_tween()
 	t.tween_property(_msg_panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	return true
+
+
+func _touch_on() -> bool:
+	return Game.touch_controls != null and is_instance_valid(Game.touch_controls) and Game.touch_controls.visible
+
+
+## ふきだしを 文の 大きさに する：1 行に 入れば その はば、入らなければ w（0 は ふつうの いちばん ひろい はば 860・タッチ 720）で 折りかえす。
+## w は ふつうより せまくも（船を よける）ひろくも（行を へらす。画面の はばまで）できる
+func _fit_msg(w := 0.0) -> void:
+	var sb := _msg_panel.get_theme_stylebox("panel")
+	var max_w := _msg_width(w)
+	_msg_narrow = w
+	var inner := max_w - sb.get_margin(SIDE_LEFT) - sb.get_margin(SIDE_RIGHT) - MSG_FACE - MSG_SEP
+	var f: Font = _msg_label.get_theme_font("font")
+	var one := f.get_string_size(_msg_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, MSG_TEXT).x
+	var name_w := _msg_name.get_combined_minimum_size().x
+	var lw := ceilf(maxf(minf(one + 4.0, inner), name_w))
+	var h := f.get_multiline_string_size(_msg_label.text, HORIZONTAL_ALIGNMENT_LEFT, lw, MSG_TEXT).y
+	_msg_label.custom_minimum_size = Vector2(lw, ceilf(h))
+	_msg_label.size = Vector2(lw, ceilf(h))   # 折りかえす 文の 高さは いまの はばで きまる（0 の ままだと 1 字ずつの 行に なる）
+	_msg_label.update_minimum_size()          # 親の 小さい 大きさの おぼえを すぐ 消す（つぎの コマを またない）
+	_msg_panel.size = Vector2.ZERO
+	_msg_panel.reset_size()
+
+
+## はば w（0 は ふつう）の ふきだしの そとの はば
+func _msg_width(w: float) -> float:
+	var base := MSG_MAX_W_TOUCH if _touch_on() else MSG_MAX_W
+	if w <= 0.0:
+		return base
+	return minf(w, get_viewport().get_visible_rect().size.x - 2.0 * MSG_EDGE)
+
+
+## 文が はば w（0 は ふつう）の ふきだしで 何行に なるか
+func _lines_at(text: String, w: float) -> int:
+	var sb := _msg_panel.get_theme_stylebox("panel")
+	var inner := _msg_width(w) - sb.get_margin(SIDE_LEFT) - sb.get_margin(SIDE_RIGHT) - MSG_FACE - MSG_SEP
+	var f: Font = _msg_label.get_theme_font("font")
+	var h := f.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, inner, MSG_TEXT).y
+	return int(ceil(h / f.get_height(MSG_TEXT) - 0.01))
+
+
+## 文が ふきだしの ふつうの いちばん ひろい はばで 何行に なるか（場所の intro の 2 行の きまり。
+## 出て いる ふきだしは これより 1 行まで 多く なる ことが ある：船を よける ため。テストが 見る）
+func msg_lines(text: String) -> int:
+	return _lines_at(T.nobreak(text), 0.0)
+
+
+## いま 出て いる ふきだしの 行の 数（テストが msg_lines と くらべる）
+func msg_live_lines() -> int:
+	if not _msg_panel.visible:
+		return 0
+	var f: Font = _msg_label.get_theme_font("font")
+	var h := f.get_multiline_string_size(_msg_label.text, HORIZONTAL_ALIGNMENT_LEFT, _msg_label.size.x, MSG_TEXT).y
+	return int(ceil(h / f.get_height(MSG_TEXT) - 0.01))
+
+
+## ふきだしを 置ける ところ（この 順に えらぶ）：下の まんなか・下の ひだり・下の みぎ・上の まんなか・上の ひだり・上の みぎ・
+## ひだりの まんなか・みぎの まんなか（上は 題と ポーズの ボタンの 下）
+func _msg_spots(s: Vector2) -> Array[Vector2]:
+	var view := get_viewport().get_visible_rect().size
+	var low := view.y - MSG_EDGE - s.y
+	var mid := clampf(view.y * 0.5 - s.y * 0.5, 0.0, low)
+	var top := maxf(_top.get_global_rect().end.y, _pause_btn.get_global_rect().end.y) + 10.0
+	var cx := roundf((view.x - s.x) * 0.5)
+	# タッチの とき：スティックと ボタンの あいだに ぴったり（下の まんなかより すこし ずれる）
+	var bl := Vector2(-1, -1)
+	var tc: Control = Game.touch_controls
+	if tc != null and is_instance_valid(tc) and tc.visible:
+		var br: Dictionary = tc.button_rects()
+		var lo: float = (br["stick"] as Rect2).end.x + 6.0
+		var hi: float = (br["action"] as Rect2).position.x - 6.0
+		if hi - lo >= s.x:
+			bl = Vector2(roundf(clampf(cx, lo, hi - s.x)), low)
+	return [Vector2(cx, low), bl, Vector2(MSG_EDGE, low), Vector2(view.x - MSG_EDGE - s.x, low),
+		Vector2(cx, top), Vector2(MSG_EDGE, top), Vector2(view.x - MSG_EDGE - s.x, top),
+		Vector2(MSG_EDGE, mid), Vector2(view.x - MSG_EDGE - s.x, mid)]
+
+
+## ためす はばと よける ものの 段（この 順。前ほど よい）：
+##  段 0：HUD の 部品 ぜんぶを よける。ふつうの はば → ひろい はば（行が へる ときだけ）→ せまい はば（3 行まで）
+##  段 1：船・クリアの 札・タッチの ボタン・ハート・題・ポーズ・そうじゅうの てびき・カードの しらせ だけ よける
+##        （ミッション・よみだし・ポケットの 上には 数秒 かさなって よい）。
+##        ふつうの はば → ひろい はば → せまい はば（ふつうより 1 行 多い まで）
+##  段 2：船と クリアの 札だけ よける。
+## どこにも 入らない ときだけ、船に いちばん かからない ところ（テストが 見る：まず おきない）
+const MSG_WIDE := [800.0, 840.0, 860.0, 960.0, 1040.0, 1228.0]   # ふつうより ひろい はば（タッチの ふつうは 720 なので 860 も ある）。行が へる ときだけ ためす
+func _msg_tiers() -> Array:
+	var tx := _msg_label.text
+	if _msg_tiers_cache.has(tx):
+		return _msg_tiers_cache[tx]
+	var n0 := _lines_at(tx, 0.0)
+	var cap1 := maxi(n0, mini(3, n0 + 1))
+	var cap2 := n0 + 1
+	var base := _msg_width(0.0)
+	var wide: Array = []
+	for w in MSG_WIDE:
+		if w > base and _lines_at(tx, w) < n0:
+			wide.append(w)
+	var out: Array = []
+	for lvl in 3:
+		var cap := cap1 if lvl == 0 else cap2
+		var ws: Array = [0.0] + wide
+		for w in MSG_NARROW:
+			if w < base and _lines_at(tx, w) <= cap:
+				ws.append(w)
+		for w in ws:
+			out.append([w, lvl])
+	_msg_tiers_cache = {tx: out}
+	return out
+
+
+func _msg_size(w: float) -> Vector2:
+	var key := "%s|%.0f" % [_msg_label.text, w]
+	if not _msg_sizes.has(key):
+		if _msg_sizes.size() > 64:
+			_msg_sizes.clear()
+		_fit_msg(w)
+		_msg_sizes[key] = _msg_panel.size
+	return _msg_sizes[key]
+
+
+## ふきだしを 船（と クリアの 札・ほかの HUD の 部品・タッチの ボタン）に かからない ところへ。
+## いまの ところが あいて いれば しばらく 動かない（ちらちら しない）。船の 上には ぜったいに 置かない
+func _place_msg(instant: bool) -> void:
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var ship := _ship_rect()
+	var sets: Array = [[], [], []]   # 段ごとの よける もの
+	if ship.has_area():
+		for lvl in 3:
+			sets[lvl].append(ship.grow(MSG_SHIP_PAD))
+	var hr := hud_rects()
+	for k in hr:
+		# ほしは とんで いく とちゅう：よけると ふきだしが ちらちら 動く（ほしは ふきだしを よけて 出る）
+		if k == "pico" or String(k).begins_with("sparkle"):
+			continue
+		sets[0].append(hr[k])
+		if k in ["clear"]:
+			sets[1].append(hr[k])
+			sets[2].append(hr[k])
+		elif k in ["hearts", "title", "pause", "stick", "action", "dash", "guide"]:
+			sets[1].append(hr[k])
+	var chip := card_chip()
+	if chip != null:
+		sets[0].append(chip.get_global_rect())
+		sets[1].append(chip.get_global_rect())
+	# いまの ところが あいて いる あいだは、よけた ところから すぐには もどらない（船が 見えたり かくれたり する ときに
+	# ふきだしが いったり きたり しない）。船が 画面に いない ときも 動かない
+	_msg_since_move += get_process_delta_time()
+	var tiers := _msg_tiers()
+	if not instant and _msg_panel.visible and _msg_rank >= 0 and (_msg_since_move < MSG_STAY_SEC or not ship.has_area()):
+		var cur := Rect2(_msg_panel.position, _msg_panel.size)
+		var lvl_now: int = tiers[_msg_rank / 100][1] if _msg_rank / 100 < tiers.size() else 2
+		if _rect_free(cur, sets[lvl_now], view):
+			return
+	# よい じゅんに ためす。いまより よい ところへ うつる ときは よゆう（16 px）を 見る（いったり きたり しない）
+	var pick := -1
+	var pick_w := 0.0
+	var pick_pos := Vector2.ZERO
+	for ti in tiers.size():
+		var w: float = tiers[ti][0]
+		var lvl: int = tiers[ti][1]
+		var s := _msg_size(w)
+		var spots := _msg_spots(s)
+		for si in spots.size():
+			var rank := ti * 100 + si
+			var r := Rect2(spots[si], s)
+			var better := _msg_rank < 0 or rank < _msg_rank
+			if _rect_free(r.grow(16.0) if better and _msg_rank >= 0 else r, sets[lvl], view, r):
+				pick = rank
+				pick_w = w
+				pick_pos = spots[si]
+				break
+		if pick >= 0:
+			break
+	if pick < 0:
+		# どこも あいて いない（船が とても 大きく うつる など）：船に いちばん かからない ところ
+		var best := INF
+		for ti in tiers.size():
+			var w: float = tiers[ti][0]
+			var s := _msg_size(w)
+			for p in _msg_spots(s):
+				var r := Rect2(p, s)
+				if not view.encloses(r):
+					continue
+				# 船に かかる ぶんを いちばん おもく、つぎに てびき・カードの しらせ・ボタン など（段 1 の もの）
+				var a := r.intersection(ship.grow(MSG_SHIP_PAD)).get_area() * 1000.0 if ship.has_area() else 0.0
+				for h in sets[1]:
+					a += r.intersection(h).get_area()
+				if a < best - 0.5:
+					best = a
+					pick_w = w
+					pick_pos = p
+		pick = -1
+	# 測る ために はばを かえた ときも、さいごに えらんだ はばに もどす
+	if not is_equal_approx(pick_w, _msg_narrow):
+		_fit_msg(pick_w)
+	_msg_rank = pick
+	var to := pick_pos
+	if (to - _msg_panel.position).length() > 1.0:
+		_msg_since_move = 0.0
+		# すべらせない（とちゅうで 船の 上を とおる）：その 場で うつして、ふわっと 出す
+		_msg_panel.position = to
+		if _msg_panel.visible and not instant:
+			_msg_panel.modulate.a = 0.35
+			if _msg_tween != null and _msg_tween.is_valid():
+				_msg_tween.kill()
+			_msg_tween = create_tween()
+			_msg_tween.tween_property(_msg_panel, "modulate:a", 1.0, MSG_MOVE_SEC)
+
+
+## r（view の 中）が avoid の どれにも かからないか。test は ためす 四角（よゆうを つけた もの）、r は 画面に 入るか 見る 四角
+func _rect_free(test: Rect2, avoid: Array, view: Rect2, r := Rect2()) -> bool:
+	if not view.encloses(r if r.has_area() else test):
+		return false
+	for a in avoid:
+		if test.intersects(a):
+			return false
+	return true
+
+
+## ふきだしの いまの 四角（うごいて いる とちゅうなら 行き先。テストが 船と くらべる）
+func msg_rect() -> Rect2:
+	if not _msg_panel.visible:
+		return Rect2()
+	return _msg_panel.get_global_rect()
 
 
 ## いま 出て いる ひとことが text なら、のこりを seconds 秒までに みじかく する（もう いらなく なった ヒント。Level が よぶ）
@@ -363,9 +960,12 @@ func _place_party() -> void:
 	block.erase("missions")   # ミッションの わくは いま 消える
 	if ship.has_area():
 		block["ship"] = ship
+	# カードの しらせは すぐ 消す（札を おしのけない・札の 下に のこらない。前は きえかけの しらせが まんなかを ふさぎ、札が 右上へ
+	# いった。クリアで みつけた 場所の カードは つぎの「みつけた ものしりカード」の 画面で 見る）
 	var chip := card_chip()
 	if chip != null:
-		block["chip"] = chip.get_global_rect()
+		chip.queue_free()
+		_chip = null
 	var view := get_viewport().get_visible_rect()
 	# 札
 	var b := PanelContainer.new()
@@ -392,13 +992,9 @@ func _place_party() -> void:
 			b.draw_colored_polygon(T.star_points(Vector2(sx, h), 13.0), T.YELLOW_DARK))
 	add_child(b)
 	b.reset_size()
-	# 置く ところ：まんなか（船の 上。CLEAR_BANNER_Y〜CLEAR_BANNER_Y_MAX）。船が 画面の 上の ほうに いて 入らない ときは、
-	# 右上（ミッションの わくの あと）
-	var w := view.size.x if view.size.x > 0.0 else 1280.0
-	var y := CLEAR_BANNER_Y_MAX
-	if ship.has_area():
-		y = clampf(ship.position.y - 8.0 - b.size.y, CLEAR_BANNER_Y, CLEAR_BANNER_Y_MAX)
-	var spots: Array[Vector2] = [Vector2((w - b.size.x) * 0.5, y), Vector2(w - 24.0 - b.size.x, 110.0)]
+	# 置く ところ：船の すぐ 上（船の まんなかの 上。よこは 画面に 入る ように）。ほかの 部品に かかる ときは 少しずつ 上へ・まんなかへ。
+	# 船が 見えない ときは 題の 下の まんなか。右上（ミッションの 字の 上）には 置かない
+	var spots := party_spots(ship, b.size, view.size)
 	b.position = spots[0]
 	for at in spots:
 		var r := Rect2(get_global_rect().position + at, b.size)
@@ -440,7 +1036,36 @@ func _place_party() -> void:
 	_sparkle_t = 0.0
 
 
+## 「やったね！」の 札を 置く ところの 候補（この 順に ためす。テストも 使う）：船の 上で、船に ちかい ほうから 題の 下まで。
+## よこは 船の まんなか → 画面の まんなかへ よせた ところ
+const CLEAR_TOP := 92.0      # 題の 札（〜y 78）の 下
+func party_spots(ship: Rect2, bs: Vector2, view: Vector2) -> Array[Vector2]:
+	var w := view.x if view.x > 0.0 else 1280.0
+	var out: Array[Vector2] = []
+	if not ship.has_area():
+		out.append(Vector2(roundf((w - bs.x) * 0.5), CLEAR_BANNER_Y_MAX))
+		out.append(Vector2(roundf((w - bs.x) * 0.5), CLEAR_TOP))
+		return out
+	var cx := clampf(ship.get_center().x - bs.x * 0.5, 24.0, w - 24.0 - bs.x)
+	var mx := roundf((w - bs.x) * 0.5)
+	var y0 := ship.position.y - 8.0 - bs.y
+	var y := minf(y0, CLEAR_BANNER_Y_MAX)
+	while y >= CLEAR_TOP - 0.1:
+		for k in 3:
+			out.append(Vector2(roundf(lerpf(cx, mx, k / 2.0)), roundf(y)))
+		y -= 24.0
+	if out.is_empty():
+		# 船が 画面の いちばん 上：船の 下
+		out.append(Vector2(roundf(cx), ship.end.y + 8.0))
+	out.append(Vector2(mx, CLEAR_TOP))
+	return out
+
+
 ## 船が 画面に うつる 四角（船の まわり 1.4 m の はこを うつす。カメラが 無ければ 空）
+func ship_rect() -> Rect2:
+	return _ship_rect()
+
+
 func _ship_rect() -> Rect2:
 	var cam := get_viewport().get_camera_3d()
 	if level == null or level.player == null or cam == null:
@@ -449,7 +1074,8 @@ func _ship_rect() -> Rect2:
 	var out := Rect2()
 	var first := true
 	for i in 8:
-		var q := c + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.5, 0.7 if i & 4 else -0.7)
+		# 下は -0.7（うしろの プロペラの はしが カメラの 近くで 下に はみ出す：-0.5 では ふきだしが はしに かかった）
+		var q := c + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.7, 0.7 if i & 4 else -0.7)
 		if cam.is_position_behind(q):
 			return Rect2()
 		var pp := cam.unproject_position(q)
@@ -550,10 +1176,55 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 		title.add_theme_font_size_override("font_size", size)
 	chip.reset_size()
 	_chip = chip
+	_chip_home = chip.position
+	_place_chip(chip)
 	_chip_timer = CHIP_SECONDS
 	chip.modulate.a = 0.0
 	var t := chip.create_tween()
 	t.tween_property(chip, "modulate:a", 1.0, 0.15)
+
+
+## しらせを ほかの HUD の 部品（ピコの ふきだしも）と 船に かからない ところへ：いつもの ところ → ふきだしの 下 →
+## てびきの 下 → 左の まんなか。ふきだしが 上に ある とき（タッチで 下が ボタンで ふさがる など）に 使う
+var _chip_home := Vector2.ZERO
+func _place_chip(chip: Control) -> void:
+	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	var s := chip.size
+	var hr := hud_rects()
+	var avoid: Array = []
+	for k in hr:
+		if not String(k).begins_with("sparkle"):
+			avoid.append(hr[k])
+	var ship := _ship_rect()
+	if ship.has_area():
+		avoid.append(ship.grow(8.0))
+	var cands: Array[Vector2] = [_chip_home]
+	var mr := msg_rect()
+	if mr.has_area():
+		cands.append(Vector2(_chip_home.x, mr.end.y + 8.0))
+		cands.append(Vector2(CHIP_POS.x, mr.end.y + 8.0))
+	if hr.has("guide"):
+		cands.append(Vector2(CHIP_POS.x, (hr["guide"] as Rect2).end.y + 8.0))
+	cands.append(Vector2(CHIP_POS.x, view.size.y * 0.5 - s.y * 0.5))
+	var rx := view.size.x - 24.0 - s.x
+	if hr.has("missions"):
+		cands.append(Vector2(rx, (hr["missions"] as Rect2).end.y + 8.0))
+	if mr.has_area():
+		cands.append(Vector2(rx, mr.end.y + 8.0))
+	cands.append(Vector2(rx, view.size.y * 0.5 - s.y * 0.5))
+	for c in cands:
+		var r := Rect2(c, s)
+		if not view.encloses(r):
+			continue
+		var free := true
+		for a in avoid:
+			if r.intersects(a):
+				free = false
+				break
+		if free:
+			chip.position = c
+			return
+	chip.position = _chip_home
 
 
 ## しょくどうの よみだし（peristalsis.gd が HUD に 足す。2 だん）が あれば しらせを その 下へ（ふくらむ 1.12 ばいも よける）。
@@ -582,7 +1253,7 @@ func hud_rects() -> Dictionary:
 	var out := {"hearts": _heart_box.get_global_rect(), "title": _top.get_global_rect(), "pause": _pause_btn.get_global_rect()}
 	if _mission_box.get_child_count() > 0 and _mission_panel.visible:
 		out["missions"] = _mission_panel.get_global_rect()
-	if _pocket.text != "":
+	if _pocket.visible:
 		out["pocket"] = _pocket.get_global_rect()
 	if _msg_panel.visible:
 		out["pico"] = _msg_panel.get_global_rect()
@@ -636,13 +1307,67 @@ var _heart_plate_box: StyleBoxFlat = null
 
 
 func _draw_hearts() -> void:
+	var i := -1
 	for p in heart_parts():
 		if p.has("plate"):
 			if _heart_plate_box == null:
 				_heart_plate_box = T.rounded(p["color"], 20, 0)
 			_heart_box.draw_style_box(_heart_plate_box, p["plate"])
-		elif p.has("tex"):
-			T.draw_pic(_heart_box, p["tex"], p["rect"])
+			continue
+		i += 1
+		# へった ばかりの ハート：ゆれる（その 場の から の ハート）
+		var shake := Vector2.ZERO
+		var k := hurt_phase()
+		if i == _hurt_i and k >= 0.0:
+			shake = Vector2(sin(k * 38.0) * 5.0 * (1.0 - k), 0.0)
+		if p.has("tex"):
+			T.draw_pic(_heart_box, p["tex"], Rect2((p["rect"] as Rect2).position + shake, (p["rect"] as Rect2).size))
 		else:
-			T.draw_heart(_heart_box, p["center"] + Vector2(2, 3), 22, p["shadow"])
-			T.draw_heart(_heart_box, p["center"], 22, p["color"])
+			T.draw_heart(_heart_box, p["center"] + shake + Vector2(2, 3), 22, p["shadow"])
+			T.draw_heart(_heart_box, p["center"] + shake, 22, p["color"])
+		# なくなった ハートの まぼろし：下の はしを そのままに 上へ 1.5 ばいに ふくらんで、その 場で きえる
+		# （前は 下へ おちて 白い 板の 下の かどから はみ出した）
+		if i == _hurt_i and k >= 0.0:
+			var a := 1.0 - maxf(k - 0.45, 0.0) / 0.55
+			var gr := ghost_rect(p["center"] + shake, k)
+			if p.has("tex") and _heart_art.size() == 2:
+				_heart_box.draw_texture_rect(_heart_art[0], gr, false, Color(1, 1, 1, a))
+			else:
+				T.draw_heart(_heart_box, gr.get_center(), 22.0 * gr.size.x / HEART_ART, Color(1.0, 0.35, 0.45, a))
+
+
+## なくなった ハートの まぼろしの 四角（_heart_box の 中。center は ハートの まんなか、k は hurt_phase()）。
+## 下の はしは ハートと 同じ：白い 板の 下から はみ出さない（テストが 見る）
+func ghost_rect(center: Vector2, k: float) -> Rect2:
+	var sc := 1.0 + 0.5 * sin(minf(k * 2.2, 1.0) * PI * 0.5)
+	var sz := Vector2(HEART_ART, HEART_ART) * sc
+	var c := center - Vector2(0, (sc - 1.0) * HEART_ART * 0.5)
+	return Rect2(c - sz * 0.5, sz)
+
+
+## ハートが へってからの すすみ（0〜1。へって いなければ −1）
+func hurt_phase() -> float:
+	return clampf(_hurt_t / HURT_SEC, 0.0, 1.0) if _hurt_t >= 0.0 and _hurt_t <= HURT_SEC else -1.0
+
+
+## 画面の ふちの うすい 赤（ハートが へった とき EDGE_SEC 秒。まんなかは すきとおった まま）
+func _draw_edge() -> void:
+	if _hurt_t < 0.0 or _hurt_t > EDGE_SEC:
+		return
+	# こい 赤（くらい くれない）：赤・だいだいの 場所（口・しょくどう・い）でも ふちが くらく なって 見える。
+	# はじめの EDGE_HOLD 秒は こい まま、それから うすく なる
+	var k := clampf((_hurt_t - EDGE_HOLD) / (EDGE_SEC - EDGE_HOLD), 0.0, 1.0)
+	var a := EDGE_ALPHA * (1.0 - k) * minf(_hurt_t / 0.05, 1.0)
+	var sz := _edge.size
+	var out_c := Color(EDGE_COLOR, a)
+	var in_c := Color(EDGE_COLOR, 0.0)
+	var o := [Vector2.ZERO, Vector2(sz.x, 0), sz, Vector2(0, sz.y)]
+	var n := [Vector2(EDGE_W, EDGE_W), Vector2(sz.x - EDGE_W, EDGE_W), sz - Vector2(EDGE_W, EDGE_W), Vector2(EDGE_W, sz.y - EDGE_W)]
+	for j in 4:
+		var j2 := (j + 1) % 4
+		_edge.draw_polygon(PackedVector2Array([o[j], o[j2], n[j2], n[j]]), PackedColorArray([out_c, out_c, in_c, in_c]))
+
+
+## いま ふちが 赤い か（テストが 見る）
+func edge_on() -> bool:
+	return _hurt_t >= 0.0 and _hurt_t <= EDGE_SEC

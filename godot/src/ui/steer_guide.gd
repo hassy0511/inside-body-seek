@@ -2,8 +2,12 @@ extends Control
 ## はじめての そうじゅうの てびき。HUD の ひだり（ハートの 下）に 小さく 出す。ピコの ふきだしにも ミクロごうにも かからない。
 ## キーは 字の やじるしで なく 形で えがく（ブラウザ版の フォントに 無い 字は 四角に 化ける）。タッチの ときは タッチの 絵。
 ## 2 つの 形：
-##  ひろい 場所（mode "wide"）：「むきを かえる」（ひだり／みぎ）と「すすむ」（うえ）を どちらも やったら 消えて、
-##    セーブに「見た」と 書く（steer_guide_seen。もう 出さない）。絵は まわる 弧。
+##  ひろい 場所（mode "wide"）：行は「むきを かえる」（ひだり／みぎ）・「まえへ すすむ」（うえ）・「うつ」（スペース／タッチの ボタン。
+##    うてる てきが いる 場所だけ）。キーの 絵 ＋ みじかい 文の 行。やった 行は みどりに なって、すこし あとで たたむ。
+##    「うつ」の 行は てきが 船の まえに いて うてば あたる とき（Level._aim_now()）に 光る（タッチは 本物の ボタンの まわりも）。
+##    はじめて うつまで。ぜんぶ やったら 小さい しるし（キーの 絵 だけ。MINI）に なって のこる。「はさまっちゃった」
+##    （まよって いる）と、また ひらく（REOPEN_SEC 秒）。むきと すすむを やったら セーブに「見た」と 書く
+##    （steer_guide_seen。つぎの 場面からは 出さない）。
 ##  くだの 場所（mode "tube"）：船は みちに そって はこばれ、ひだり・みぎは よこへ ずれる だけ（まわらない）。
 ##    行は その 場所で できる ことだけ（SaveData.TUBE_SKILLS）："slide" ひだり・みぎ：よこへ うごく ／ "speed" うえ：はやく すすむ
 ##    （しょくどうの なみ（"waves"）では ↑ が きかないので "speed" の 行は 出さない）。
@@ -12,6 +16,7 @@ extends Control
 ##    絵は 上から 見た 船と くだの かべ 2 本、よこへ ずれた うすい 船（むきは そのまま）。
 
 const T := preload("res://src/ui/ui_theme.gd")
+const TouchControls := preload("res://src/ui/touch_controls.gd")
 const POS := Vector2(24, 132)
 const SIZE := Vector2(270, 196)   # 小さく、少し すける（ひだりの は（歯）や てきが うしろに 見える）
 const KEY := 38.0
@@ -33,6 +38,23 @@ var ticked := {}                # くだの ときの やった 行
 var _closing := false
 var _rows: Array[Label] = []
 var _art: Control
+var _panel: PanelContainer
+# ひろい 場所の 行
+const WIDE_W := 252.0
+const ROW_ICON := 92.0          # 行の キーの 絵の はば
+const ROW_FOLD := 0.9           # やった 行が みどりに なって から たたむ までの 秒
+const REOPEN_SEC := 6.0
+const MINI_KEY := 24.0
+const LIT := Color(1.0, 0.82, 0.25)
+var fire := false               # うつ 行が ある（うてる てきの いる 場所）
+var fired := false
+var fire_lit := false           # いま 光って いる（テストが 見る）
+var fire_lit_frames := 0        # 光った コマの 数（テストが 見る）
+var _wide_rows: Dictionary = {} # "turn"／"forward"／"fire" → {"box": HBox, "icon": Control, "label": Label, "done_t": 秒（−1 ＝ まだ）}
+var _mini: Control = null
+var _reopen := 0.0
+var reopens := 0                # まよって また ひらいた 回数（テストが 見る）
+var _glow_t := 0.0
 
 
 ## 出す ときか：ひろい 場所は まだ 見て いない とき。くだの 場所は まだ やって いない 行が ある とき
@@ -82,6 +104,11 @@ func _ready() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_theme_stylebox_override("panel", T.rounded(Color(1, 1, 1, 0.72), 20, 4, T.YELLOW))
 	add_child(panel)
+	_panel = panel
+	if mode == "wide":
+		_build_wide()
+		Game.said.connect(_on_said)
+		return
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	panel.add_child(vb)
@@ -117,9 +144,12 @@ func art_h() -> float:
 	return ART_H
 
 
-## くだの とき：行 r を 出して いるか（level.gd が「よこに うごかす」ヒントを 出さないか きめる）
+## 行 r を いま 出して いるか（level.gd が 同じ ことを ふきだしで 言わないか きめる："unless": "steered" の ヒント）。
+## くだ：r は "slide"／"speed"。ひろい 場所：r は "steer"（むき・すすむの 行の どちらかを まだ やって いない あいだ）
 func teaching(r: String) -> bool:
-	return mode == "tube" and rows.has(r) and not ticked.has(r) and not _closing
+	if mode == "tube":
+		return rows.has(r) and not ticked.has(r) and not _closing
+	return r == "steer" and not (turned and forward)
 
 
 ## 出す 文（テストが 文の きまりを 見る）
@@ -129,9 +159,15 @@ func texts() -> Array[String]:
 		for r in rows:
 			out.append(tube_text(r, touch))
 		return out
-	if touch:
-		return ["よこに ひく：むきを かえる", "うえに ひく：まえへ すすむ"]
-	return ["ひだり・みぎ：むきを かえる", "うえ：まえへ すすむ"]
+	var w: Array[String] = ["むきを かえる", "まえへ すすむ"]
+	if fire:
+		w.append(fire_text())
+	return w
+
+
+## うつ 行の 文（うつ ものの 名前は タッチの ボタンと 同じ：TouchControls.SHOT_WORD）
+static func fire_text() -> String:
+	return "%sを うつ" % TouchControls.SHOT_WORD
 
 
 func _process(delta: float) -> void:
@@ -147,18 +183,7 @@ func _process(delta: float) -> void:
 	if mode == "tube":
 		_process_tube()
 		return
-	var was := [turned, forward]
-	if Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right"):
-		turned = true
-	if Input.is_action_pressed("move_up"):
-		forward = true
-	if [turned, forward] != was:
-		_rows[0].add_theme_color_override("font_color", DONE if turned else T.INK)
-		_rows[1].add_theme_color_override("font_color", DONE if forward else T.INK)
-		_art.queue_redraw()
-	if turned and forward:
-		SaveData.mark_steer_guide_seen()
-		_closing = true
+	_process_wide(delta)
 
 
 static func tube_text(r: String, on_touch: bool) -> String:
@@ -187,35 +212,244 @@ func _process_tube() -> void:
 		_closing = true
 
 
+## くだ：ぜんぶ やって 消えて いく。ひろい 場所：むきと すすむを やった（もう 小さく なる。セーブに「見た」）
 func is_closing() -> bool:
-	return _closing
+	return _closing or (mode == "wide" and turned and forward)
+
+
+# ---------------------------------------------------------------- ひろい 場所（行の 形）
+## うてる てきが いる 場所か（いま Level に いる、うてる てき）
+func _has_targets() -> bool:
+	var lvl = Game.level
+	if lvl == null or not is_instance_valid(lvl):
+		return false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e.get("targetable") != false:
+			return true
+	return false
+
+
+func _build_wide() -> void:
+	fire = _has_targets()
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel.add_child(vb)
+	var tl := T.label(title(), 18, Color(0.55, 0.42, 0.1))
+	tl.name = "Title"
+	vb.add_child(tl)
+	var keys: Array[String] = ["turn", "forward"]
+	if fire:
+		keys.append("fire")
+	var tx := texts()
+	for i in keys.size():
+		var k := keys[i]
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ic := Control.new()
+		ic.custom_minimum_size = Vector2(ROW_ICON, KEY)
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.draw.connect(_draw_row_icon.bind(ic, k))
+		hb.add_child(ic)
+		var l := T.label(tx[i], 18, T.INK)
+		l.add_theme_font_override("font", Game.font_regular)
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(l)
+		vb.add_child(hb)
+		_rows.append(l)
+		_wide_rows[k] = {"box": hb, "icon": ic, "label": l, "done_t": -1.0}
+	# 小さい しるし（ぜんぶ やった あと）：キーの 絵 だけ
+	_mini = Control.new()
+	_mini.name = "Mini"
+	_mini.custom_minimum_size = Vector2(_mini_w(), MINI_KEY + 4.0)
+	_mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mini.visible = false
+	_mini.draw.connect(_draw_mini)
+	vb.add_child(_mini)
+	_fit_wide()
+
+
+## 行の かずで 大きさが かわる（パネルと この Control の 大きさを 中身に 合わせる。hud_rects が この 四角を 見る）
+func _fit_wide() -> void:
+	_panel.size = Vector2.ZERO
+	_panel.reset_size()
+	var min_w := WIDE_W if not is_mini() else 0.0
+	_panel.size = Vector2(maxf(_panel.get_combined_minimum_size().x, min_w), _panel.get_combined_minimum_size().y)
+	size = _panel.size
+
+
+func _row_done(k: String) -> bool:
+	match k:
+		"turn":
+			return turned
+		"forward":
+			return forward
+		"fire":
+			return fired
+	return true
+
+
+## 小さい しるしに なって いるか（テストが 見る）
+func is_mini() -> bool:
+	return _mini != null and _mini.visible
+
+
+## 見えて いる 行（テストが 見る）
+func open_rows() -> Array[String]:
+	var out: Array[String] = []
+	for k in _wide_rows:
+		if (_wide_rows[k]["box"] as Control).visible:
+			out.append(k)
+	return out
+
+
+func _process_wide(delta: float) -> void:
+	var was := [turned, forward, fired]
+	if Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right"):
+		turned = true
+	if Input.is_action_pressed("move_up"):
+		forward = true
+	var lvl = Game.level
+	if fire and lvl != null and is_instance_valid(lvl) and int(lvl.get("shots")) > 0:
+		fired = true
+	if turned and forward and not SaveData.steer_guide_seen():
+		SaveData.mark_steer_guide_seen()
+	# うつ 行の 光：てきが まえに いて、まだ うって いない
+	var lit := fire and not fired and lvl != null and is_instance_valid(lvl) and lvl.has_method("_aim_now") and lvl._aim_now() != null
+	if lit:
+		fire_lit_frames += 1
+		_glow_t += delta
+	if lit != fire_lit:
+		fire_lit = lit
+		if not lit:
+			_glow_t = 0.0
+	var tc: Control = Game.touch_controls
+	if tc != null and is_instance_valid(tc) and "glow" in tc:
+		tc.glow = (0.45 + 0.55 * absf(sin(_glow_t * 6.0))) if (lit and touch) else 0.0
+	var changed := [turned, forward, fired] != was
+	# やった 行：みどりに して ROW_FOLD 秒 あとに たたむ（また ひらいて いる あいだは たたまない）
+	var relayout := false
+	_reopen = maxf(_reopen - delta, 0.0)
+	for k in _wide_rows:
+		var r: Dictionary = _wide_rows[k]
+		var done := _row_done(k)
+		(r["label"] as Label).add_theme_color_override("font_color", DONE if done else T.INK)
+		if done and float(r["done_t"]) < 0.0:
+			r["done_t"] = 0.0
+		elif done:
+			r["done_t"] = float(r["done_t"]) + delta
+		var show := not done or float(r["done_t"]) < ROW_FOLD or _reopen > 0.0
+		if (r["box"] as Control).visible != show:
+			(r["box"] as Control).visible = show
+			relayout = true
+		(r["icon"] as Control).queue_redraw()
+	var mini := open_rows().is_empty()
+	if mini != _mini.visible:
+		_mini.visible = mini
+		(_panel.get_child(0).get_node("Title") as Control).visible = not mini
+		relayout = true
+	if mini:
+		_mini.queue_redraw()
+	if relayout or changed:
+		_fit_wide()
+
+
+## まよって いる（はさまった）：また ぜんぶ の 行を ひらく
+func _on_said(text: String) -> void:
+	if text.begins_with("はさまっちゃった") or text.begins_with("あれ？ ぬけられない"):
+		_reopen = REOPEN_SEC
+		reopens += 1
+
+
+func _mini_w() -> float:
+	return (MINI_KEY + 4.0) * (4.0 if fire else 3.0) + (MINI_KEY if fire else 0.0) + 8.0
+
+
+## 行の キーの 絵
+func _draw_row_icon(ic: Control, k: String) -> void:
+	var done := _row_done(k)
+	var h := ic.size.y
+	if touch:
+		_draw_row_touch(ic, k, done)
+		return
+	match k:
+		"turn":
+			_key_on(ic, Vector2(4, (h - KEY) * 0.5), Vector2.LEFT, done, KEY)
+			_key_on(ic, Vector2(ROW_ICON - KEY - 4, (h - KEY) * 0.5), Vector2.RIGHT, done, KEY)
+			# まわる しるし（まんなかの 弧）
+			var c := Vector2(ROW_ICON * 0.5, h * 0.5 + 2.0)
+			ic.draw_arc(c, 8.0, PI * 0.8, PI * 2.2, 14, EDGE, 2.5, true)
+		"forward":
+			_key_on(ic, Vector2((ROW_ICON - KEY) * 0.5, (h - KEY) * 0.5), Vector2.UP, done, KEY)
+		"fire":
+			var r := Rect2(Vector2(5, (h - KEY) * 0.5 + 2.0), Vector2(ROW_ICON - 10, KEY - 4.0))
+			# 光る：キーが 黄色く なり、まわりが ちかちか（いま おせば あたる）
+			if fire_lit:
+				var a := 0.45 + 0.55 * absf(sin(_glow_t * 6.0))
+				ic.draw_style_box(T.rounded(Color(LIT, a), 14, 0), r.grow(5.0))
+			ic.draw_style_box(T.rounded(LIT if fire_lit else Color.WHITE, 10, 4, DONE if done else EDGE), r)
+			var f: Font = Game.font_bold
+			var w := f.get_string_size("スペース", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+			ic.draw_string(f, Vector2(r.get_center().x - w * 0.5, r.get_center().y + 6.0), "スペース", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, DONE if done else EDGE)
+
+
+## タッチの 行の 絵：スティックの まる と やじるし、うつ ボタンの まる
+func _draw_row_touch(ic: Control, k: String, done: bool) -> void:
+	var h := ic.size.y
+	var col := DONE if done else EDGE
+	match k:
+		"turn", "forward":
+			var c := Vector2(ROW_ICON * 0.5, h * 0.5)
+			ic.draw_circle(c, 14.0, Color(1, 1, 1, 0.7))
+			ic.draw_arc(c, 14.0, 0, TAU, 24, col, 2.5, true)
+			ic.draw_circle(c, 6.0, Color(0.62, 0.86, 1.0))
+			if k == "turn":
+				for d in [Vector2.LEFT, Vector2.RIGHT]:
+					_arrow_on(ic, c + d * 30.0, d, col)
+			else:
+				_arrow_on(ic, c + Vector2(28, 2), Vector2.UP, col)
+		"fire":
+			var c := Vector2(ROW_ICON * 0.5, h * 0.5)
+			if fire_lit:
+				ic.draw_circle(c, 19.0, Color(LIT, 0.45 + 0.55 * absf(sin(_glow_t * 6.0))))
+			ic.draw_circle(c, 15.0, LIT if fire_lit else Color(0.6, 0.95, 1.0))
+			ic.draw_arc(c, 15.0, 0, TAU, 24, col, 2.5, true)
+
+
+func _key_on(ci: Control, pos: Vector2, dir: Vector2, done: bool, k: float) -> void:
+	var r := Rect2(pos, Vector2(k, k))
+	ci.draw_style_box(T.rounded(Color.WHITE, int(k * 0.26), 3 if k < 30.0 else 4, DONE if done else EDGE), r)
+	var c := r.get_center()
+	var a := dir * k * 0.3
+	var n := dir.orthogonal() * k * 0.26
+	ci.draw_colored_polygon(PackedVector2Array([c + a, c - a * 0.6 + n, c - a * 0.6 - n]), DONE if done else EDGE)
+
+
+func _arrow_on(ci: Control, at: Vector2, dir: Vector2, col: Color) -> void:
+	var n := dir.orthogonal()
+	ci.draw_line(at - dir * 8.0, at + dir * 1.0, col, 4.0, true)
+	ci.draw_colored_polygon(PackedVector2Array([at + dir * 9.0, at + n * 7.0, at - n * 7.0]), col)
+
+
+## 小さい しるし：← ↑ → （と スペース）の 小さい キー
+func _draw_mini() -> void:
+	var y := 2.0
+	var x := 4.0
+	for d in [Vector2.LEFT, Vector2.UP, Vector2.RIGHT]:
+		_key_on(_mini, Vector2(x, y), d, true, MINI_KEY)
+		x += MINI_KEY + 4.0
+	if fire:
+		x += 6.0
+		var r := Rect2(Vector2(x, y), Vector2(MINI_KEY * 2.0, MINI_KEY))
+		_mini.draw_style_box(T.rounded(Color.WHITE, 6, 3, DONE), r)
 
 
 func _draw_art() -> void:
-	if mode == "tube":
-		if touch:
-			_draw_tube_touch()
-		else:
-			_draw_tube_keys()
-	elif touch:
-		_draw_touch()
+	if touch:
+		_draw_tube_touch()
 	else:
-		_draw_keys()
-
-
-## キーボード：← → ↑ の キーの 形（やじるしは 三角）。やった ほうは みどりの ふち
-func _draw_keys() -> void:
-	var w := _art.size.x
-	var mid := w * 0.5
-	var low := ART_H - KEY - 4.0
-	_key(Vector2(mid - KEY * 1.6 - KEY * 0.5, low), Vector2.LEFT, turned)
-	_key(Vector2(mid + KEY * 1.6 - KEY * 0.5, low), Vector2.RIGHT, turned)
-	_key(Vector2(mid - KEY * 0.5, low - KEY - 4.0), Vector2.UP, forward)
-	# まわる しるし（ミクロごうの 上から 見た 形 ＋ まわる 弧）
-	var c := Vector2(mid, low + KEY * 0.5)
-	_art.draw_arc(c, 18.0, PI * 0.75, PI * 2.25, 20, EDGE, 3.0, true)
-	_art.draw_colored_polygon(PackedVector2Array([c + Vector2(-7, -5), c + Vector2(0, -14), c + Vector2(7, -5)]), Color("#FCC738"))
-	_art.draw_polyline(PackedVector2Array([c + Vector2(-7, -5), c + Vector2(0, -14), c + Vector2(7, -5), c + Vector2(-7, -5)]), EDGE, 2.0, true)
+		_draw_tube_keys()
 
 
 func _key(pos: Vector2, dir: Vector2, done: bool) -> void:
@@ -225,18 +459,6 @@ func _key(pos: Vector2, dir: Vector2, done: bool) -> void:
 	var a := dir * 12.0
 	var n := dir.orthogonal() * 10.0
 	_art.draw_colored_polygon(PackedVector2Array([c + a, c - a * 0.6 + n, c - a * 0.6 - n]), DONE if done else EDGE)
-
-
-## タッチ：ひだりの まる（スティック）と、よこ・うえへ ひく やじるしの 形
-func _draw_touch() -> void:
-	var c := Vector2(_art.size.x * 0.5, ART_H - 40.0)
-	_art.draw_circle(c, 36.0, Color(1, 1, 1, 0.6))
-	_art.draw_arc(c, 36.0, 0, TAU, 40, EDGE, 3.0, true)
-	_art.draw_circle(c, 16.0, Color(0.62, 0.86, 1.0))
-	_art.draw_arc(c, 16.0, 0, TAU, 24, EDGE, 3.0, true)
-	for d in [Vector2.LEFT, Vector2.RIGHT]:
-		_arrow(c + d * 54.0, d, turned)
-	_arrow(c + Vector2.UP * 30.0, Vector2.UP, forward)
 
 
 func _arrow(at: Vector2, dir: Vector2, done: bool) -> void:

@@ -3,6 +3,8 @@ extends Control
 ## Input.action_press を使うので、プレイヤー側はキーボードと同じ扱いになる。
 
 const T := preload("res://src/ui/ui_theme.gd")
+## うつ ものの 名前（ボタンの 字と、そうじゅうの てびきの「うつ」の 行が 使う。名前を かえる ときは ここ だけ）
+const SHOT_WORD := "おくすり"
 const STICK_R := 90.0
 const KNOB_R := 40.0
 
@@ -11,6 +13,12 @@ var _stick_center := Vector2.ZERO
 var _knob := Vector2.ZERO
 var _action_touch := -1
 var _dash_touch := -1
+## うつ ボタンの まわりの 黄色い わ（0〜1。そうじゅうの てびきが「いま うてるよ」の ときに つける）
+var glow := 0.0:
+	set(v):
+		if not is_equal_approx(v, glow):
+			glow = v
+			queue_redraw()
 
 
 func _ready() -> void:
@@ -133,7 +141,10 @@ func _draw() -> void:
 	var ac := _action_center()
 	draw_circle(ac, 75, Color(0.6, 0.95, 1.0, 0.75 if _action_touch >= 0 else 0.45))
 	draw_arc(ac, 75, 0, TAU, 48, Color(1, 1, 1, 0.7), 3)
-	draw_string(Game.font_bold, ac + Vector2(-46, 10), "おくすり", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, T.INK)
+	if glow > 0.0:
+		draw_arc(ac, 80, 0, TAU, 48, Color(1.0, 0.82, 0.25, 0.9 * glow), 7, true)
+	var sw := Game.font_bold.get_string_size(SHOT_WORD, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	draw_string(Game.font_bold, ac + Vector2(-roundf(sw * 0.5) + 2.0, 10), SHOT_WORD, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, T.INK)
 	var dc := _dash_center()
 	draw_circle(dc, 50, Color(1.0, 0.85, 0.4, 0.75 if _dash_touch >= 0 else 0.45))
 	draw_arc(dc, 50, 0, TAU, 40, Color(1, 1, 1, 0.7), 3)

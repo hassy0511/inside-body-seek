@@ -1167,6 +1167,49 @@ func current_target_position() -> Vector3:
 	return Vector3.INF
 
 
+## いま 矢印が つれて いく ミッション（current_target_position と 同じ えらびかた。読むだけ。HUD の たたんだ ミッションの 行）。
+## 無ければ null
+func current_target_mission() -> Mission:
+	if player == null:
+		return null
+	if stage.get("arrow", "") == "nearest":
+		var near := _nearest_open_target()
+		if near != Vector3.INF:
+			for m in missions:
+				if not m.done and m.type in ["defeat", "cheer", "collect", "deliver"]:
+					var d := _mission_target(m)
+					if d != Vector3.INF and d.is_equal_approx(near):
+						return m
+	for m in missions:
+		if not m.done:
+			return _deliver_or(m)
+	return null
+
+
+## あつめる ミッションで ポケットに もう ある とき、矢印は とどけ先：とどける 行を 見せる
+func _deliver_or(m: Mission) -> Mission:
+	if m.type == "collect" and player.inventory.size() > 0:
+		var dm := _mission("deliver")
+		if dm != null and not dm.done:
+			return dm
+	return m
+
+
+## ミッション m の いちばん 近い 相手（_nearest_open_target と 同じ）
+func _mission_target(m: Mission) -> Vector3:
+	match m.type:
+		"defeat":
+			return _nearest_in_group("enemy", func(n): return n.get("kind") == m.target and n.get("alive"))
+		"cheer":
+			return _nearest_in_group("friend", func(n): return n.get("kind") == m.target and not n.get("is_cheered"))
+		"collect":
+			return _nearest_in_group("pickup", func(n): return n.get("kind") == m.target)
+		"deliver":
+			if player.inventory.size() > 0:
+				return _nearest_in_group("deliver", func(_n): return true)
+	return Vector3.INF
+
+
 ## "arrow": "nearest" の 場面：開いている ミッションの 相手の うち、いちばん 近い ものを 指す
 ## （リストの 順だと、あとの ミッションの 相手を 通りすぎてから もどる ことに なる 場面で 使う）
 func _nearest_open_target() -> Vector3:
@@ -1286,7 +1329,8 @@ func hint_dropped(h: Dictionary) -> bool:
 			if _steered >= STEERED_ENOUGH:
 				return true
 			var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
-			return g != null and g.has_method("teaching") and g.teaching("slide")
+			# てびきが 同じ ことを 言って いる あいだ（くだ：「よこ」の 行。ひろい 場所：むき・すすむの 行）は 出さない
+			return g != null and g.has_method("teaching") and (g.teaching("slide") or g.teaching("steer"))
 		"cheered":
 			if _sped >= STEERED_ENOUGH:
 				return true
