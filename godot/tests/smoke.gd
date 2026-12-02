@@ -8094,7 +8094,7 @@ func _check_episode_guide(sid: String) -> void:
 const UI2_ART: Array[String] = ["heart_full", "heart_empty", "star_full", "star_empty", "mission_dot_todo", "mission_dot_done",
 	"icon_pause", "ribbon_card", "icon_lock", "icon_karte", "guess_marker_pink", "guess_marker_mint", "guess_marker_yellow",
 	"guess_marker_done", "karte_clip", "stamp_pattern_a", "stamp_pattern_b", "stamp_pattern_c", "stamp_pattern_d",
-	"stamp_pattern_e", "stamp_pattern_f", "stamp_kansei"]
+	"stamp_pattern_e", "stamp_pattern_f", "stamp_kansei", "result_banner"]
 var _ui_art_seen: Dictionary = {}   # 絵の 名前 -> 受け口で 出た 回数（絵の ある ほうの 走り）
 
 
@@ -10027,6 +10027,7 @@ func _check_flow_look() -> void:
 	await _check_journey_ship()
 	await _check_journey_overlap()
 	await _check_all_done()
+	await _check_chart_pages()
 	Game.show_title()
 	await get_tree().process_frame
 	SaveData.reset()
@@ -10984,3 +10985,384 @@ func _hp_pool_hurt() -> void:
 	_info("%s: しらせ %.2f s、ハート %.2f s、いたっ！ %d かい" % [where, warned_at, lost_at, n])
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+# ------------------------------------------------------------------ カルテの さいごの ページ（3 回目の 見なおし、パック 6）
+## ほしの 段・「ぜんぶ かいけつ」の 段・カルテえらびの 右の パネル・ポップアップの うしろの 幕。
+## - ほしの 段（どの 話も：せいかいで ほし 3 つ／はずれで ハートも へった いちばん 長い 表／読みかえし）と「ぜんぶ かいけつ」：
+##   おいわいの かざり（result_banner）は 絵が あれば 出て、無くても 箱は 1 px も 動かない。かざりは ファイルより 大きく 描かず、
+##   見出しの 字の 上は すきとおった ところ（絵の アルファ）、ボタンにも 紙の 外にも かからない。
+##   ほしが いちばん 大きい もの。はなまるは カルテの ページ（パネル）の 右上の かどに 先生が 押す ように（かたむけた かどまで ページの 中）、字・かざり・ボタンに かからない。
+##   段の 中に 大きな あき（CHART_BAND_MAX）が ない。フォーカスは 押せる ボタン、時間では 進まない、1280×720 に 入る
+## - カルテえらび：ボタンが 1 つ・2 つ・3 つの どれでも、右の パネルの 中に 大きな あきが ない。主ボタンの 場所は
+##   ボタンが 1 つの ときは どの 話でも 同じ、つづきからの ときも どの 話でも 同じ
+## - ポップアップ（みつけた カード・ずかんの カード・ずかんの カルテ・ポーズ・タイトルの かくにん）の 幕は T.popup_dim()：
+##   かけ算で くらく する 同じ 色（色を まぜる 幕は へやを 茶色く にごらせた）
+const CHART_BAND_MAX := 60.0
+func _check_chart_pages() -> void:
+	_info("=== chart pages ===")
+	var shown := 0
+	for id in EpisodeDB.ids():
+		for case in ["right", "wrong_hurt", "review"]:
+			var boxes := []
+			for off in [false, true]:
+				if off:
+					T.art_off.assign(["result_banner"])
+				var k = await _chart_stars_open(id, case)
+				T.art_off.clear()
+				var tag := "%s %s%s" % [id, case, "（かざり なし）" if off else ""]
+				boxes.append(_chart_boxes(k))
+				shown += await _chart_page_checks(k, tag, off, "StarsHead")
+				# 時間では 進まない（10 秒ぶん まっても 段も 画面も 同じ）
+				if not off:
+					for i in 600:
+						await get_tree().process_frame
+					if Game.screen() != k or k.step != 3:
+						_fail("chart pages: %s ほしの 段が 時間で 進んだ" % tag)
+			if str(boxes[0]) != str(boxes[1]):
+				_fail("chart pages: %s %s の 箱が かざりで 動いた（%s → %s）" % [id, case, boxes[1], boxes[0]])
+	# ぜんぶ かいけつ（いまの さいごの カルテ）
+	var last: String = EpisodeDB.ids()[-1]
+	if not EpisodeDB.SEASON_COMPLETE:
+		var boxes := []
+		for off in [false, true]:
+			if off:
+				T.art_off.assign(["result_banner"])
+			var k = await _chart_stars_open(last, "right")
+			k._go(4)
+			k = await _ui_art_unlocked()
+			for i in 3:
+				await get_tree().process_frame
+			T.art_off.clear()
+			boxes.append(_chart_boxes(k))
+			shown += await _chart_page_checks(k, "ぜんぶ かいけつ%s" % ("（かざり なし）" if off else ""), off, "AllDoneHead")
+		if str(boxes[0]) != str(boxes[1]):
+			_fail("chart pages: ぜんぶ かいけつ の 箱が かざりで 動いた（%s → %s）" % [boxes[1], boxes[0]])
+	# かいけつの 段（段 0）には かざりを 出さない
+	var k0 = await _chart_stars_open("ep01", "right", 0)
+	if k0.find_child("BannerArt", true, false) != null:
+		_fail("chart pages: かいけつの 段に かざりが 出た（リボンと 全身が ある 段には 出さない）")
+	await _check_select_band()
+	await _check_popup_dim()
+	_info("chart pages: banner shown on %d pages, same boxes without it" % shown)
+	Game.show_title()
+	await get_tree().process_frame
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+## ほしの 段を 開く（case：right ＝ ぜんぶ とった、wrong_hurt ＝ クイズ はずれ・ハートが へった 場面 あり、review ＝ 読みかえし）。
+## to_step を 3 いがいに すると その 段で 止める
+func _chart_stars_open(id: String, case: String, to_step := 3) -> Control:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	for e in EpisodeDB.ids():
+		if e != id:
+			SaveData.record_clear(e)
+	var hs := SaveData.heart_scenes(id)
+	for i in hs.size():
+		SaveData.record_scene(id, hs[i], not (case == "wrong_hurt" and i == mini(1, hs.size() - 1)))
+	if case == "review":
+		SaveData.record_clear(id)
+		SaveData.record_quiz(id, true)
+		Game.review_karte(id)
+	else:
+		Game.start_episode(id, "karte", 0)
+	var k = await _ui_art_unlocked()
+	if to_step == 3:
+		k._go(2)
+		k = await _ui_art_unlocked()
+		var pick: int = k.quiz_answer if case != "wrong_hurt" else (k.quiz_answer + 1) % k.quiz_buttons.size()
+		k.quiz_buttons[pick].pressed.emit()
+		k = await _ui_art_unlocked()
+	for i in 45:   # はなまるの ぽんと 押す 動きが おわる まで
+		await get_tree().process_frame
+	return k
+
+
+## くらべる 箱：パネルの 中身の 大きさ・段の 行と ボタンの 四角
+func _chart_boxes(k: Control) -> Array:
+	var out: Array = [k.panel.get_combined_minimum_size()]
+	for c in k._vb.find_children("*", "Control", true, false):
+		var ctl := c as Control
+		if ctl.is_visible_in_tree() and (ctl is Label or ctl is BaseButton or ctl is PanelContainer) and ctl.name != "BannerArt":
+			out.append([ctl.get_class(), ctl.get_global_rect()])
+	return out
+
+
+## 1 つの 段の しらべ（かざり・はなまる・ほしの 大きさ・あき・フォーカス・画面に 入る）。かざりを 出したら 1 を 返す
+func _chart_page_checks(k: Control, tag: String, off: bool, head_name: String) -> int:
+	_flow_focus_fit(k, "chart " + tag)
+	if not k.fits():
+		_fail("chart pages: %s が パネルに 入らない（%s）" % [tag, k.panel.get_combined_minimum_size()])
+	var head: Label = k.find_child(head_name, true, false)
+	if head == null:
+		_fail("chart pages: %s に 見出し %s が ない" % [tag, head_name])
+		return 0
+	var ban: TextureRect = k.find_child("BannerArt", true, false)
+	var n := 0
+	if off and ban != null:
+		_fail("chart pages: %s かざりの 絵が 無いのに 出て いる" % tag)
+	elif not off:
+		if ban == null:
+			_fail("chart pages: %s に かざり（result_banner）が ない" % tag)
+		else:
+			n = 1
+			_ui_art_sizes(k)
+			var br := ban.get_global_rect()
+			if not k.panel.get_global_rect().grow(-4.0).encloses(br):
+				_fail("chart pages: %s かざりが カードの 外（%s）" % [tag, br])
+			for b in k.find_children("*", "BaseButton", true, false):
+				if (b as Control).is_visible_in_tree() and (b as Control).get_global_rect().intersects(br):
+					_fail("chart pages: %s かざりが ボタン「%s」に かかる" % [tag, (b as Button).text])
+			var hit := _banner_ink_on_text(ban, head)
+			if hit > 0.0:
+				_fail("chart pages: %s かざりの 絵が 見出しの 字に かかる（アルファ %.2f）" % [tag, hit])
+			# 見出しの 上の 小さい 行（ぜんぶ かいけつ の「いまの カルテは」）にも かからない
+			var lead: Label = k.find_child("AllDoneLead", true, false)
+			if lead != null and lead.is_visible_in_tree():
+				var hit2 := _banner_ink_on_text(ban, lead)
+				if hit2 > 0.0:
+					_fail("chart pages: %s かざりの 絵が 上の 行「%s」に かかる（アルファ %.2f）" % [tag, lead.text, hit2])
+	if head_name == "StarsHead":
+		_chart_stars_checks(k, tag)
+	# 段の 中の いちばん 大きな あき（見える 行の あいだ。かざりの 上の あきは のぞく）
+	var ys: Array = []
+	for c in k._vb.get_children():
+		var ctl := c as Control
+		if ctl.is_visible_in_tree() and ctl.get_class() != "Control":   # あき（ただの Control）と かざりの 上の あきは 数えない
+			ys.append(ctl.get_global_rect())
+	for i in range(1, ys.size()):
+		var gap: float = (ys[i] as Rect2).position.y - (ys[i - 1] as Rect2).end.y
+		if gap > CHART_BAND_MAX:
+			_fail("chart pages: %s に %.0f px の あき（%.0f px まで）" % [tag, gap, CHART_BAND_MAX])
+	return n
+
+
+## ほしの 段：ほしが いちばん 大きい・はなまるは ほしの 紙の 中で 字に かからない
+func _chart_stars_checks(k: Control, tag: String) -> void:
+	var sheet: Control = k.find_child("StarsSheet", true, false)
+	var stars: Control = k.find_child("StarsArt", true, false)
+	if sheet == null or stars == null:
+		_fail("chart pages: %s に ほしの 紙か ほしの 絵が ない" % tag)
+		return
+	var side: float = k.STARS_R * T.STAR_ART
+	for l in k.find_children("*", "Label", true, false):
+		if (l as Label).is_visible_in_tree() and (l as Label).get_theme_font_size("font_size") * 2.0 > side:
+			_fail("chart pages: %s ほし（%.0f px）より 大きい 字が ある（%s）" % [tag, side, (l as Label).text.left(10)])
+	var st: TextureRect = k.find_child("KanseiArt", true, false)
+	if SaveData.star_flags(k.ep["id"])[0] and st == null:
+		_fail("chart pages: %s はなまるが ない" % tag)
+	if st == null:
+		return
+	if side < st.size.x * 1.1:
+		_fail("chart pages: %s はなまる（%.0f）が ほし（%.0f）より 目立つ" % [tag, st.size.x, side])
+	# はなまるは カルテの ページ（パネル）の 中：かたむけた かどまで、ページの ふちの 内がわ
+	var xf := st.get_global_transform()
+	var pts := [xf * Vector2.ZERO, xf * Vector2(st.size.x, 0), xf * st.size, xf * Vector2(0, st.size.y)]
+	var bb := Rect2(pts[0], Vector2.ZERO)
+	var page: Rect2 = k.panel.get_global_rect().grow(-8.0)
+	for p in pts:
+		bb = bb.expand(p)
+		if not page.has_point(p):
+			_fail("chart pages: %s はなまるの かど %s が ページ %s の 外" % [tag, p, page])
+			break
+	_ui_art_clear(bb, k.panel, "chart %s はなまる" % tag)
+	var ban: TextureRect = k.find_child("BannerArt", true, false)
+	if ban != null and ban.get_global_rect().intersects(bb):
+		_fail("chart pages: %s はなまるが かざりに かさなる" % tag)
+	for b in k.find_children("*", "BaseButton", true, false):
+		if (b as Control).is_visible_in_tree() and (b as Control).get_global_rect().intersects(bb):
+			_fail("chart pages: %s はなまるが ボタンに かかる" % tag)
+
+
+## かざりの 絵の、見出しの 字（1 行目。2 行目は べつに）の 四角の 中の いちばん こい アルファ（0 ＝ かからない）
+func _banner_ink_on_text(ban: TextureRect, head: Label) -> float:
+	var img := ban.texture.get_image()
+	if img.is_compressed():
+		img.decompress()
+	var br := ban.get_global_rect()
+	var font := head.get_theme_font("font")
+	var fs := head.get_theme_font_size("font_size")
+	var lines := head.text.split("\n")
+	var lh := head.size.y / maxf(lines.size(), 1)
+	var worst := 0.0
+	for i in lines.size():
+		var w := font.get_string_size(lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var asc := font.get_ascent(fs)
+		var top := head.get_global_rect().position.y + lh * i + (lh - font.get_height(fs)) * 0.5
+		# 字の 四角：字の はば × アセントの 上 8 ％ から ベースラインまで（かなの 高さ）
+		var tr := Rect2(head.get_global_rect().position.x + (head.size.x - w) * 0.5, top + asc * 0.08, w, asc * 0.92)
+		var cut := tr.intersection(br)
+		if not cut.has_area():
+			continue
+		var sx := img.get_width() / br.size.x
+		var sy := img.get_height() / br.size.y
+		for y in range(int((cut.position.y - br.position.y) * sy), int((cut.end.y - br.position.y) * sy), 2):
+			for x in range(int((cut.position.x - br.position.x) * sx), int((cut.end.x - br.position.x) * sx), 2):
+				worst = maxf(worst, img.get_pixel(clampi(x, 0, img.get_width() - 1), clampi(y, 0, img.get_height() - 1)).a)
+	return worst
+
+
+## カルテえらびの 右の パネル：ボタンが 1 つ（はじめて・2 話）・2 つ（つづき）・3 つ（つづき ＋ クイズ）の どれでも
+## 見える 部品の あいだに CHART_BAND_MAX より 大きな あきが ない。主ボタンの 場所は ボタンが 1 つの ときは どの 話でも 同じ、
+## つづきからの ときも 同じ。どれも フォーカスが 主ボタンで、パネルに 入る
+func _check_select_band() -> void:
+	var main_at := {}
+	var cases := [["new", "ep01"], ["open", "ep02"], ["open", "ep03"], ["resume", "ep02"], ["resume", "ep03"], ["resume_quiz", "ep02"]]
+	for c in cases:
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		var id: String = c[1]
+		for e in EpisodeDB.ids():
+			if e == id:
+				break
+			SaveData.record_clear(e)
+		if c[0] == "resume_quiz":
+			SaveData.record_clear(id)   # クイズの ほしは まだ：「クイズに もういちど」も 出る
+		if c[0].begins_with("resume"):
+			SaveData.set_resume(id, 1, "")
+		Game.show_episode_select()
+		var s = await _ui_art_unlocked()
+		s._select(id, true)
+		s = await _ui_art_unlocked()
+		for i in 4:
+			await get_tree().process_frame
+		var tag := "カルテえらび %s %s" % c
+		_flow_focus_fit(s, tag)
+		var want_btns: int = {"new": 1, "open": 1, "resume": 2, "resume_quiz": 3}[c[0]]
+		var btns: Array = s._right.find_children("*", "Button", true, false)
+		if btns.size() != want_btns:
+			_fail("chart pages: %s の ボタンが %d こ（%d この はず）" % [tag, btns.size(), want_btns])
+		var key: String = "resume" if s.main_is_resume else "start"
+		var mr: Rect2 = s.main_btn.get_global_rect()
+		if main_at.has(key) and not (main_at[key] as Rect2).is_equal_approx(mr):
+			_fail("chart pages: %s の 主ボタンが 動いた（%s → %s）" % [tag, main_at[key], mr])
+		main_at[key] = mr
+		var parts: Array = []
+		var body: Control = s._right.find_child("PatientBody", true, false)
+		for ch in s._right.get_children():
+			var ctl := ch as Control
+			if ctl.is_visible_in_tree() and ctl.get_combined_minimum_size().y > 0.0:
+				if body != null and ctl.is_ancestor_of(body):
+					# 上の 行は 箱で なく 見える もので はかる：字の 列 ＋ 全身の 絵の 描かれた ところ（すきとおった よはくを 入れない）
+					var seen := _chart_drawn_rect(body)
+					for c2 in ctl.get_children():
+						if c2 is VBoxContainer:
+							# 字の 列の 箱は 行の 高さ いっぱい：中の 字と ふだ だけ
+							for c3 in (c2 as Control).get_children():
+								if (c3 as Control).is_visible_in_tree():
+									seen = seen.merge((c3 as Control).get_global_rect())
+					parts.append(seen)
+				else:
+					parts.append(ctl.get_global_rect())
+		var inner: Rect2 = s._panel.get_global_rect().grow(-12.0)
+		parts.push_front(Rect2(inner.position, Vector2(inner.size.x, 0)))
+		parts.append(Rect2(Vector2(inner.position.x, inner.end.y), Vector2(inner.size.x, 0)))
+		for i in range(1, parts.size()):
+			var gap: float = (parts[i] as Rect2).position.y - (parts[i - 1] as Rect2).end.y
+			if gap > CHART_BAND_MAX:
+				_fail("chart pages: %s の 右の パネルに %.0f px の あき（%.0f px まで）" % [tag, gap, CHART_BAND_MAX])
+
+
+## ポップアップの うしろの 幕：どれも T.popup_dim()（かけ算・同じ 色・くらすぎない）
+func _check_popup_dim() -> void:
+	var seen := []
+	# みつけた ものしりカード
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	var cf = load("res://src/ui/cards_found.gd").new()
+	cf.setup("mouth", ["mushiba"])
+	Game._set_screen(cf)
+	cf = await _ui_art_unlocked()
+	cf.open(0)
+	for i in 10:
+		await get_tree().process_frame
+	seen.append(["みつけた カード", cf.popup])
+	_popup_dim_ok(seen[-1])
+	cf.popup.close()
+	for i in 20:
+		await get_tree().process_frame
+	# ずかんの カードと カルテ
+	for e in EpisodeDB.ids():
+		SaveData.record_clear(e)
+		SaveData.mark_card(e, "karte")
+	SaveData.mark_card("mouth", "mushiba")
+	Game.show_zukan()
+	var zk = await _ui_art_unlocked()
+	zk._open(StageDB.get_stage("mouth")["cards"]["mushiba"], "mushiba", "mouth")
+	for i in 10:
+		await get_tree().process_frame
+	_popup_dim_ok(["ずかんの カード", zk.popup])
+	zk.popup.close()
+	for i in 20:
+		await get_tree().process_frame
+	zk.karte_buttons["ep02"].pressed.emit()
+	for i in 10:
+		await get_tree().process_frame
+	_popup_dim_ok(["ずかんの カルテ", zk.popup])
+	zk.popup.close()
+	for i in 20:
+		await get_tree().process_frame
+	# タイトルの かくにん（はじめから）
+	Game.show_title()
+	var tt = await _ui_art_unlocked()
+	tt._confirm_reset()
+	await get_tree().process_frame
+	_popup_dim_ok(["タイトルの かくにん", tt.reset_dialog])
+	tt.reset_dialog.queue_free()
+	await get_tree().process_frame
+	# ポーズ
+	Game.start_stage("mouth")
+	var lvl = Game.level
+	var waited := 0
+	while not lvl.started and waited < 900:
+		await get_tree().process_frame
+		waited += 1
+	Game.toggle_pause()
+	await get_tree().process_frame
+	_popup_dim_ok(["ポーズ", Game.overlay_layer.get_node_or_null("PauseMenu")])
+	Game.toggle_pause()
+	await get_tree().process_frame
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+func _popup_dim_ok(c: Array) -> void:
+	var root: Node = c[1]
+	if root == null:
+		_fail("chart pages: %s が 開かない" % c[0])
+		return
+	var dims: Array = root.find_children("*", "ColorRect", true, false).filter(func(r): return (r as Control).get_global_rect().size.x >= 1279.0)
+	if dims.size() != 1:
+		_fail("chart pages: %s の 幕が %d まい" % [c[0], dims.size()])
+		return
+	var d := dims[0] as ColorRect
+	var mat := d.material as CanvasItemMaterial
+	if mat == null or mat.blend_mode != CanvasItemMaterial.BLEND_MODE_MUL or not d.color.is_equal_approx(T.POPUP_DIM):
+		_fail("chart pages: %s の 幕が T.popup_dim() で ない（色を まぜる 幕は へやを 茶色く にごらせる：%s）" % [c[0], d.color])
+	elif minf(minf(d.color.r, d.color.g), d.color.b) < 0.55:
+		_fail("chart pages: %s の 幕が くらすぎる（%s）" % [c[0], d.color])
+	if maxf(maxf(d.color.r, d.color.g), d.color.b) - minf(minf(d.color.r, d.color.g), d.color.b) > 0.04:
+		_fail("chart pages: %s の 幕に 色が ついて いる（%s。かけ算の 色が 灰色で ないと へやの 色あいが 変わる）" % [c[0], d.color])
+
+
+## 絵（TextureRect）の 中で 本当に 描かれて いる ところ（アルファが ある 四角）の 画面の 四角。絵で ない ノードは 箱の まま
+func _chart_drawn_rect(n: Control) -> Rect2:
+	var r := n.get_global_rect()
+	var tr := n as TextureRect
+	if tr == null or tr.texture == null:
+		return r
+	var img: Image
+	if tr.texture is AtlasTexture:
+		var at := tr.texture as AtlasTexture
+		img = at.atlas.get_image().get_region(Rect2i(at.region))
+	else:
+		img = tr.texture.get_image()
+	if img == null:
+		return r
+	var ts := Vector2(img.get_size())
+	var k := minf(r.size.x / ts.x, r.size.y / ts.y)
+	var origin := r.position + (r.size - ts * k) * 0.5
+	var used := T.ink_rect(img)   # 見える ところ（ほとんど 見えない もやは 入れない）
+	return Rect2(origin + used.position * k, used.size * k)

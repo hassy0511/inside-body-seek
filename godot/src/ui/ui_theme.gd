@@ -548,3 +548,51 @@ static func room_mask() -> ImageTexture:
 			img.set_pixel(x, y, Color(1, 1, 1, (1.0 - maxf(dx, dy)) * ROOM_CENTER))
 	_room_mask = ImageTexture.create_from_image(img)
 	return _room_mask
+
+
+## 絵の 見える ところ（アルファが INK_ALPHA より こい 画素の 四角。絵の 画素の 座標）。Image.get_used_rect() は
+## アルファ 1/255 でも 数えるので、ほとんど 見えない もや（はなちゃんの 全身の 絵は はば 1020 px。見える 人は 490 px）まで
+## 入る。8 分の 1 に 縮めて しらべ、1 マス ぶん そとへ ひろげる（見える ところを 切らない）。絵が 無ければ 空
+const INK_ALPHA := 0.06
+static func ink_rect(img: Image) -> Rect2:
+	if img == null or img.is_empty():
+		return Rect2()
+	var im: Image = img.duplicate()
+	if im.is_compressed():
+		im.decompress()
+	var step := 8
+	var w := maxi(im.get_width() / step, 1)
+	var h := maxi(im.get_height() / step, 1)
+	im.resize(w, h, Image.INTERPOLATE_BILINEAR)
+	var lo := Vector2i(w, h)
+	var hi := Vector2i(-1, -1)
+	for y in h:
+		for x in w:
+			if im.get_pixel(x, y).a > INK_ALPHA:
+				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+	if hi.x < 0:
+		return Rect2()
+	var k := Vector2(img.get_width(), img.get_height()) / Vector2(w, h)
+	var a := (Vector2(lo) - Vector2.ONE) * k
+	var b := (Vector2(hi) + Vector2(2, 2)) * k
+	a = a.clamp(Vector2.ZERO, Vector2(img.get_size()))
+	b = b.clamp(Vector2.ZERO, Vector2(img.get_size()))
+	return Rect2(a, b - a)
+
+
+## ポップアップ（ものしりカード・ずかんの カルテ・ポーズ・タイトルの かくにん）の うしろを くらく する 幕。
+## 色を まぜる（こい 茶色を 45 ％ かさねる）と クリーム色の へやが 茶色っぽい 灰色に にごった。かけ算で くらく すると
+## へやの 色（カーテンの 黄色・タイルの 赤）は 色の まま 少し くらく なる。かける 色は 灰色（r・g・b が 同じ）：
+## むらさきに よせた（0.70, 0.68, 0.78）ら クリームの へやが 青く なり、あざやかさが 半分に なった。
+## どの ポップアップも この 1 つ
+const POPUP_DIM := Color(0.72, 0.72, 0.72)
+static func popup_dim() -> ColorRect:
+	var dim := ColorRect.new()
+	dim.name = "PopupDim"
+	dim.color = POPUP_DIM
+	var m := CanvasItemMaterial.new()
+	m.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
+	dim.material = m
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return dim

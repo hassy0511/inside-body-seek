@@ -14,6 +14,8 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   select_new        カルテえらび（はじめて：ep01 だけ 開いて いる）
 ##   select            カルテえらび（ep01 クリアずみ・ep02 が 開いた 状態）
 ##   resume            カルテえらび（クリアずみの ep02 を 遊びなおして 場面 1 まで おえた 状態：ボタンが いちばん 多い）
+##   select3           カルテえらび（ep01・ep02 クリアずみ、ep03 を えらんだ 状態：いちばん 長い ひとこと）
+##   resume3           カルテえらび（ep03 を 場面 1 まで おえた つづき：いちばん 長い ひとこと ＋ つづきから）
 ##   opening           はじめての そうだん（OPENING の ページ）
 ##   consult:ep03      そうだん
 ##   guess:ep03        よそう
@@ -33,6 +35,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##                     クイズの 押せない あいだ（1 秒）は karte:ep01:2 を --frames=2 で）
 ##   review:ep02[:n]   クリアずみの カルテの 読みかえし（紙から。n ＝ 1 クイズ／2 ほし）
 ##   zukan_karte:ep02  ずかんで カルテを 開いた ところ
+##   zukan_card:mouth:mushiba  ずかんで ものしりカードを 開いた ところ（1〜3 話 クリア・カードは ぜんぶ 見た）
 ##   clear:ep01:0      場面 0 を クリアした しゅんかん（ミッションを ぜんぶ おえた ことに して Level.finish()。つぎの 画面へは 行かない。
 ##                     --frames= で 何コマ あとを 撮るか。＋ --play=秒 で 自動操縦してから。+t30 で おいわいの ほしを 30 ％ の 所で 止める）
 ##   ep03:1            3 話の 2 つめの 場面（＋ --play=秒。ep03:0 は くちの とおりみち、ep03:1 は しょくどうの とおりみち）
@@ -45,6 +48,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +tubeguide  くだの てびきを まだ 見て いない（ふだんの 撮影は 見た ことに する）。+slide と いっしょなら「よこ」だけ おえた
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
 ##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
+##   +nobanner  おいわいの かざり（result_banner）を 無い ことに して 撮る（絵が 無い ときの 形。T.art_off）
 ##   +hearts<N>／+mdone／+paused  場面・場所で：のこりの ハートを N こ／さいしょの ミッションを おえた ことに／ポーズ（mouth+hearts1+mdone）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
 
@@ -85,6 +89,7 @@ func _ready() -> void:
 		var stage := flags[0]
 		flags.remove_at(0)
 		_reset(touch or flags.has("touch"))
+		T_UI.art_off.assign(["result_banner"] if flags.has("nobanner") else [])
 		if not await _setup(stage, flags):
 			code = 1
 			continue
@@ -157,6 +162,7 @@ func _save_rects(path: String) -> void:
 
 
 const T_WJ := "\u2060"
+const T_UI := preload("res://src/ui/ui_theme.gd")
 
 
 ## カード・ポーズを とじる（次の 1 枚に のこさない）
@@ -192,7 +198,7 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 	var num := int(parts[1 if is_scene else 2]) if parts.size() > (1 if is_scene else 2) else 0
 	if flags.has("cleared") and EpisodeDB.ids().has(ep_id):
 		SaveData.record_clear(ep_id)
-	if not mode in ["model", "card", "guide", "chip", "cards"] and not EpisodeDB.ids().has(ep_id):
+	if not mode in ["model", "card", "guide", "chip", "cards", "zukan_card"] and not EpisodeDB.ids().has(ep_id):
 		push_error("unknown episode: %s" % ep_id)
 		return false
 	var page := 0
@@ -216,6 +222,12 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		SaveData.record_clear("ep01")
 		SaveData.record_clear("ep02")
 		SaveData.set_resume("ep02", 1, "stomach")
+		Game.show_episode_select()
+	elif stage == "select3" or stage == "resume3":
+		SaveData.record_clear("ep01")
+		SaveData.record_clear("ep02")
+		if stage == "resume3":
+			SaveData.set_resume("ep03", 2, "intestine")
 		Game.show_episode_select()
 	elif stage == "opening":
 		SaveData.data["opening_seen"] = false
@@ -295,9 +307,11 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 				k.quiz_buttons[pick].pressed.emit()
 			else:
 				await _press(1)
-	elif stage == "zukan" or mode == "zukan_karte":
+	elif stage == "zukan" or mode == "zukan_karte" or mode == "zukan_card":
 		# +fresh：はじめての セーブ（何も みつけて いない）。+all：1〜3 話を クリアして、その 場所の カードを ぜんぶ 見た。
 		# +bottom：さいごの ボタンに フォーカス（いちばん 下まで スクロール）
+		if mode == "zukan_card":
+			flags.append("all")
 		var eps: Array = [] if flags.has("fresh") else (["ep01", "ep02", "ep03"] if mode == "zukan_karte" or flags.has("all") else ["ep01", "ep02"])
 		for id in eps:
 			SaveData.record_clear(id)
@@ -318,6 +332,13 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 			var zp: Array = Game.screen().pills
 			if not zp.is_empty():
 				zp[zp.size() - 1].grab_focus()
+		if mode == "zukan_card":
+			# ずかんで ものしりカードを 開いた ところ（zukan_card:mouth:mushiba。カードの うしろの 幕を 見る）
+			await get_tree().process_frame
+			var zsid: String = parts[1] if parts.size() > 1 else "mouth"
+			var zkey: String = parts[2] if parts.size() > 2 else "mushiba"
+			Game.screen()._open(StageDB.get_stage(zsid)["cards"][zkey], zkey, zsid)
+			await get_tree().create_timer(0.9, true).timeout
 		if mode == "zukan_karte":
 			await get_tree().process_frame
 			Game.screen().karte_buttons[ep_id].pressed.emit()

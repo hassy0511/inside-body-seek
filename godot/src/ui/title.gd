@@ -169,10 +169,7 @@ func _confirm_reset() -> void:
 	_reset_prev = get_viewport().gui_get_focus_owner()
 	var ov := Control.new()
 	ov.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var dim := ColorRect.new()
-	dim.color = Color(0.2, 0.1, 0.15, 0.5)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ov.add_child(dim)
+	ov.add_child(T.popup_dim())
 	var panel := PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.anchor_left = 0.5

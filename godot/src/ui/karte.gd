@@ -450,10 +450,17 @@ func _answer(correct: bool) -> void:
 
 
 # ---------------------------------------------------------------- 段 3：ほし
+## ほしの 段：見出し（上に おいわいの かざり result_banner）・はずれの ときの こたえ・ピコの わけ・
+## まん中に カルテの 紙（ほし 3 つ ＋ ほしの わけの 表）・下に ボタン。ページの 右上の かどに はなまるの はんこ。
+## ほしが いちばん 大きい もの。紙は 段の まん中を うめる（前は ほしが 小さく、下半分が あき、はなまるが 表の よこに ういて いた）
 func _show_stars() -> void:
 	var id: String = ep["id"]
 	var flags := SaveData.star_flags(id)
-	_vb.add_child(T.label("せいかい！" if _correct else "おしい！", 44, Color(0.9, 0.35, 0.5) if _correct else Color(0.4, 0.5, 0.7), HORIZONTAL_ALIGNMENT_CENTER))
+	_banner_room()
+	var head := T.label("せいかい！" if _correct else "おしい！", 44, Color(0.9, 0.35, 0.5) if _correct else Color(0.4, 0.5, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
+	head.name = "StarsHead"
+	_vb.add_child(head)
+	_add_banner(head)
 	# はずれの ときは 正しい えらびを 見せる（わけの 上。せいかいの ときは 出さない）
 	if not _correct:
 		var q: Dictionary = ep["quiz"]
@@ -473,18 +480,24 @@ func _show_stars() -> void:
 	bubble.add_child(T.body(ep["quiz"].get("explain", ""), 24))
 	ex.add_child(bubble)
 	_vb.add_child(ex)
-	_spacer()
-	# ほし 3 つ ＋ ほしの わけ（横に ならべる）
+	# カルテの 紙：ほし 3 つ ＋ ほしの わけ（横に ならべる）
+	var sheet := PanelContainer.new()
+	sheet.name = "StarsSheet"
+	sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sheet.add_theme_stylebox_override("panel", _stars_sheet_style())
+	sheet.size_flags_vertical = Control.SIZE_EXPAND_FILL   # 段の あきは ぜんぶ 紙に（下が がらんと しない）
+	_vb.add_child(sheet)
 	var mid := HBoxContainer.new()
 	mid.alignment = BoxContainer.ALIGNMENT_CENTER
-	mid.add_theme_constant_override("separation", 36)
+	mid.add_theme_constant_override("separation", STARS_SEP)
+	sheet.add_child(mid)
 	var sv := VBoxContainer.new()
 	sv.alignment = BoxContainer.ALIGNMENT_CENTER
-	sv.add_theme_constant_override("separation", 4)
-	var stars := T.stars(flags, STARS_R, 16.0)
+	sv.add_theme_constant_override("separation", 2)
+	var stars := T.stars(flags, STARS_R, STARS_GAP)
 	stars.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	sv.add_child(stars)
-	sv.add_child(T.label("ほし %d こ！" % flags.count(true), 34, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
+	sv.add_child(T.label("ほし %d こ！" % flags.count(true), 36, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
 	mid.add_child(sv)
 	# まだの ほしは「どうすれば とれるか」を そえる（ハートは 場面ごと・回を またいで たまる）
 	# ハートの ほしは とおりみちを 数えない。まだの 場面は 場所の 名前で 書く（場面の 番号は とおりみちが 入ると わかりにくい）
@@ -496,12 +509,10 @@ func _show_stars() -> void:
 			miss.append(EpisodeDB.place_name(ep["scenes"][hs[i]]["place"]))
 	var heart_todo := "（また こんど！）" if sf.size() <= 1 else ""
 	var rows := VBoxContainer.new()
+	rows.name = "StarRows"
 	rows.alignment = BoxContainer.ALIGNMENT_CENTER
 	rows.add_theme_constant_override("separation", 6)
-	var done_row := _star_row(flags[0], "カルテ かんせい！", "")
-	rows.add_child(done_row)
-	if flags[0]:
-		_add_kansei(done_row)
+	rows.add_child(_star_row(flags[0], "カルテ かんせい！", ""))
 	rows.add_child(_star_row(flags[1], "ハートを へらさずに", heart_todo))
 	if not flags[1] and sf.size() > 1 and not miss.is_empty():
 		var todo := T.label("　　まだ： %s" % "・".join(PackedStringArray(miss)), 20, GREY)
@@ -509,8 +520,11 @@ func _show_stars() -> void:
 		rows.add_child(todo)
 	rows.add_child(_star_row(flags[2], "クイズに せいかい", "（また こんど！）"))
 	mid.add_child(rows)
-	_vb.add_child(mid)
-	_spacer()
+	if flags[0]:
+		_add_kansei(head)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 6)
+	_vb.add_child(gap)
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_END
 	hb.add_theme_constant_override("separation", 20)
@@ -531,6 +545,16 @@ func _show_stars() -> void:
 	create_tween().tween_property(stars, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+## ほしの 紙の 箱：カルテの 紙の 絵（karte_paper_9）。無ければ 白に 金の ふち。中身の 余白は どちらも 同じ（箱が 動かない）
+static func _stars_sheet_style() -> StyleBox:
+	var flat := T.rounded(Color.WHITE, 22, 3, PAPER_GOLD)
+	flat.content_margin_left = SHEET_PAD.x
+	flat.content_margin_right = SHEET_PAD.x
+	flat.content_margin_top = SHEET_PAD.y
+	flat.content_margin_bottom = SHEET_PAD.y
+	return T.slice("karte_paper_9", flat)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if opts.get("review", false) and not locked():
@@ -539,22 +563,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## はなまるの はんこ（stamp_kansei）：「カルテ かんせい！」の 行の 字の 右に、下を 行の 下に そろえて 押す
-## （上は ピコの ふきだしの 下の あき、下の 行には かからない）。行の ラベルの 子で、行の 大きさは 変えない。
-## ぽんと 押す 動き。絵が 無ければ 何も しない
-const KANSEI_SIZE := 104.0
-func _add_kansei(row: Label) -> void:
+## はなまるの はんこ（stamp_kansei）：カルテの ページの 右上の かどに、先生が プリントに 押す ように 少し かたむけて 押す
+## （見出しの 行の 右はし。かざりの 右の ひらいた ところ）。ページの 中で、字・かざり・ボタンに かからない。
+## 前は 表の 行の よこに ういて いた。見出しの 子で、見出しの 箱は 変えない。ぽんと 押す 動き。絵が 無ければ 何も しない
+const KANSEI_SIZE := 100.0
+const KANSEI_TILT := -12.0   # 度
+const KANSEI_AT := Vector2(14, -34)   # 見出しの 右はしから 左へ・見出しの 上から（かざりの まん中の 高さ）
+func _add_kansei(head: Label) -> void:
 	var st := T.icon_rect("stamp_kansei", Vector2(KANSEI_SIZE, KANSEI_SIZE))
 	if st == null:
 		return
 	st.name = "KanseiArt"
 	st.stretch_mode = TextureRect.STRETCH_SCALE
-	var tw := row.get_theme_font("font").get_string_size(row.text, HORIZONTAL_ALIGNMENT_LEFT, -1, row.get_theme_font_size("font_size")).x
-	row.add_child(st)
-	var place := func(): st.position = Vector2(tw + 12.0, row.size.y - KANSEI_SIZE)
-	row.resized.connect(place)
-	place.call()
+	head.add_child(st)
+	st.size = Vector2(KANSEI_SIZE, KANSEI_SIZE)
 	st.pivot_offset = Vector2(KANSEI_SIZE, KANSEI_SIZE) * 0.5
+	st.rotation_degrees = KANSEI_TILT
+	var place := func(): st.position = Vector2(head.size.x - KANSEI_AT.x - KANSEI_SIZE, KANSEI_AT.y)
+	head.resized.connect(place)
+	place.call()
 	st.scale = Vector2(1.4, 1.4)
 	st.modulate.a = 0.0
 	var tw2 := create_tween()
@@ -563,12 +590,53 @@ func _add_kansei(row: Label) -> void:
 	tw2.parallel().tween_property(st, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+## ほしの わけの 行（23 px：いちばん 長い 行「○ ハートを へらさずに（また こんど！）」が ほしの 紙に 入る 大きさ）
+const ROW_FONT := 23
 func _star_row(got: bool, text: String, todo: String) -> Label:
-	return T.label(("● " + text) if got else ("○ " + text + todo), 24, GREEN if got else GREY)
+	return T.label(("● " + text) if got else ("○ " + text + todo), ROW_FONT, GREEN if got else GREY)
 
 
-## ほしの 段の ほしの 半径（前は 38。さいごの 画面を ごほうびらしく 大きく）
-const STARS_R := 48.0
+## ほしの 段の ほしの 半径（前は 38、その 次は 48。さいごの 画面を ごほうびらしく いちばん 大きく。
+## 絵の 1 辺は 58 × T.STAR_ART ＝ 122 px で、ほしの 絵の ファイル（128 px）より 大きく しない）
+const STARS_R := 58.0
+const STARS_GAP := 8.0
+const STARS_SEP := 20          # ほしと 表の あいだ
+const SHEET_PAD := Vector2(16, 14)   # ほしの 紙の 中の 余白
+
+
+# ---------------------------------------------------------------- おいわいの かざり（result_banner）
+## ほしの 段と「ぜんぶ かいけつ」の 段の 見出しの 上（かいけつの 段には 出さない：リボンと 全身が ある）。
+## 絵（1200×200）を 600×100 で、見出しの 1 行目の 字が 絵の まん中の すきとおった ところ（x 103〜500・y 34 から 下）に 入る
+## 高さに 置く：見出しの ラベルの 上から BANNER_TOP。見出しの 子なので 箱は 動かない。絵が 無ければ 何も 出さない。
+## 見出しの 上の あき（BANNER_ROOM）は 絵が あっても 無くても 同じ（絵の 有無で 箱が 動かない）
+const BANNER_SIZE := Vector2(600, 100)
+const BANNER_TOP := -40.0
+const BANNER_ROOM := 26.0
+func _banner_room() -> void:
+	var sp := Control.new()
+	sp.name = "BannerRoom"
+	sp.custom_minimum_size = Vector2(0, BANNER_ROOM)
+	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vb.add_child(sp)
+
+
+func _add_banner(head: Label) -> void:
+	var b := T.icon_rect("result_banner", BANNER_SIZE)
+	if b == null:
+		return
+	b.name = "BannerArt"
+	b.stretch_mode = TextureRect.STRETCH_SCALE
+	b.show_behind_parent = true
+	head.add_child(b)
+	var place := func(): b.position = Vector2((head.size.x - BANNER_SIZE.x) * 0.5, BANNER_TOP); b.size = BANNER_SIZE
+	head.resized.connect(place)
+	place.call()
+	b.modulate.a = 0.0
+	b.pivot_offset = BANNER_SIZE * 0.5
+	b.scale = Vector2(0.9, 0.9)
+	var tw := create_tween()
+	tw.tween_property(b, "modulate:a", 1.0, 0.2)
+	tw.parallel().tween_property(b, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 # ---------------------------------------------------------------- 段 4：ぜんぶ かいけつ
@@ -584,9 +652,22 @@ const DONE_CARD := Vector2(160, 190)
 const DONE_SEP := 12
 func _show_all_done() -> void:
 	Sfx.play("jingle_karte")
-	var head := T.label("いまの カルテは ぜんぶ かいけつ！", 40, Color(0.9, 0.35, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
+	# かざりは 大事な ことば「ぜんぶ かいけつ！」を かこむ。「いまの カルテは」は その 上の 小さい 灰色の 行
+	# （1 行の まま 44 px だと 680 px で、かざりの まん中の あき 397 px に 入らない。2 行の 見出しに すると、かざりが
+	# 1 行目「いまの カルテは」を かこみ、だいじな 2 行目が かざりの 下に 出た）
+	var lead := T.label("いまの カルテは", 26, T.GREY, HORIZONTAL_ALIGNMENT_CENTER)
+	lead.name = "AllDoneLead"
+	_vb.add_child(lead)
+	# かざりの 上の はし（見出しの −BANNER_TOP 上）が 灰色の 行に かからない あき（絵が 無くても ある）
+	var sp := Control.new()
+	sp.name = "BannerRoom"
+	sp.custom_minimum_size = Vector2(0, -BANNER_TOP - 8.0)
+	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vb.add_child(sp)
+	var head := T.label("ぜんぶ かいけつ！", 44, Color(0.9, 0.35, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
 	head.name = "AllDoneHead"
 	_vb.add_child(head)
+	_add_banner(head)
 	_spacer()
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER

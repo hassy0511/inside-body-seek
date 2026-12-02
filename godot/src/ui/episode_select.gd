@@ -25,6 +25,7 @@ var _scroll: ScrollContainer
 var pointer: Control = null       # えらんだ 行から 右の パネルへの くさび（テストが 見る）
 var diff_chip: Control = null     # むずかしさの ふだ（テストが 見る）
 var stars_chip: Control = null    # この 話で あつめた ほしの ふだ（テストが 見る）
+var _body_aspect := FULL_BODY.x / FULL_BODY.y   # 患者の 全身の 箱の はば ÷ 高さ（絵は すきとおった よはくを 切った 形）
 
 
 func _ready() -> void:
@@ -308,22 +309,27 @@ func _select(id: String, go_to_start: bool) -> void:
 	head.add_theme_constant_override("separation", 16)
 	_right.add_child(head)
 	# 右は そうだんの ひとこと（こまって いる とき）なので、絵は いつも sick。げんきに なった 顔は 左の 行に 出る
+	# 絵の 列（あまった はばを ぜんぶ もらう。絵は まん中）と 字の 列（はば INFO_W で きまり。絵の 大きさで 字の 折りかたが 変わらない）
+	var body_col := CenterContainer.new()
+	body_col.name = "BodyColumn"
+	body_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(body_col)
 	var body := T.portrait(ep["patient"], "sick", FULL_BODY, col, true)
 	body.name = "PatientBody"
-	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(body)
+	_body_aspect = _trim_body(body)
+	body_col.add_child(body)
 	var hv := VBoxContainer.new()
-	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hv.custom_minimum_size = Vector2(INFO_W, 0)
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.add_theme_constant_override("separation", 2)
 	head.add_child(hv)
-	# 「カルテ 3」と 患者の 名前は 1 行（たての あきを へらす）
-	var meta := HBoxContainer.new()
-	meta.add_theme_constant_override("separation", 14)
-	meta.add_child(T.label("カルテ %d" % ep["no"], 20, T.GREY))
-	meta.add_child(T.label("かんじゃさん： %s" % who["name"], 20, col.darkened(0.45)))
-	hv.add_child(meta)
-	hv.add_child(T.body(ep["title"], 32 if String(ep["title"]).length() < 10 else 28, T.INK, false))
+	# 「カルテ 3」と 患者の 名前は 2 行（1 行だと 字の 列が ひろく なり、絵が 大きく なれなかった）
+	hv.add_child(T.label("カルテ %d" % ep["no"], 20, T.GREY))
+	hv.add_child(T.label("かんじゃさん： %s" % who["name"], 20, col.darkened(0.45)))
+	var title := T.body(ep["title"], 32 if String(ep["title"]).length() < 10 else 28, T.INK, false)
+	title.name = "Title"
+	hv.add_child(title)
 	# むずかしさ と あつめた ほし は べつの ふだ（ほしを むずかしさの 行に ならべると、ほしが むずかしさに 見えた）
 	diff_chip = _difficulty_chip(clampi(int(ep["difficulty"]), 1, 3))
 	hv.add_child(diff_chip)
@@ -334,10 +340,10 @@ func _select(id: String, go_to_start: bool) -> void:
 	var bubble := PanelContainer.new()
 	bubble.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 22, 4, EpisodeDB.speaker(line["who"])["color"]))
 	bubble.add_child(T.body(line["text"], 21))
+	# あきは ひとことの 上と 下に 半分ずつ（ひとことの 場所が あきを もらい、ひとことは その まん中。前は 下だけに
+	# あつめて、ひとことと ボタンの あいだが がらんと した）。主ボタンは いつも パネルの 下に そろう
+	bubble.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER
 	_right.add_child(bubble)
-	var sp := Control.new()
-	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right.add_child(sp)
 
 	var r := SaveData.resume()
 	main_is_resume = not r.is_empty() and r["ep"] == id
@@ -387,28 +393,59 @@ func _select(id: String, go_to_start: bool) -> void:
 		b.focus_neighbor_right = b.get_path_to(subs[i + 1]) if i + 1 < subs.size() else NodePath(".")
 	main_btn.focus_neighbor_bottom = main_btn.get_path_to(subs[0]) if not subs.is_empty() else NodePath(".")
 	focus_target = main_btn
-	_grow_body.call_deferred(body, id)
+	_grow_body(body, id)
 	if go_to_start:
 		main_btn.grab_focus()
 		lock()
 
 
-## 患者の 全身を、パネルに あきが ある だけ 大きく する（ひとことが みじかい 話・ボタンが 少ない ときに 下が がらんと しない）。
-## いちばん 窮屈な とき（3 話の ながい ひとこと ＋ つづきから）は FULL_BODY の まま。FULL_BODY_MAX まで
-const FULL_BODY_MAX := Vector2(200, 300)
+## 患者の 全身を、パネルに あきが ある だけ 大きく する（ひとことが みじかい 話・ボタンが 少ない ときに、ひとことと
+## ボタンの あいだが がらんと しない）。字の 列の はばは きまって いるので、絵を 大きく しても 字の 高さは 変わらない：
+## 1 コマ まって（折りかえした 字の 高さが きまって から）、パネルの あき ぶんだけ 上の 行を 高く する。
+## はばは 絵の 列（パネルの 中身 − 字の 列）まで、高さは FULL_BODY_MAX まで。いちばん 窮屈な とき（3 話の ながい
+## ひとこと ＋ つづきから）は 字の 列の 高さ（か FULL_BODY）の まま
+const FULL_BODY_MAX := Vector2(240, 360)
+const INFO_W := 320.0          # 字の 列の はば（むずかしさの ふだ 260 px と、3 話の だいめい 28 px が 1 行で 入る）
+const BODY_GAP := 40.0         # 大きく した あと ひとことと ボタンの あいだに のこす あき（ボタンが 1 つの とき）
+const BODY_GAP_RESUME := 8.0   # つづきからの とき（ボタンの 上に「〜まで おわっているよ」が あり、あきは もう ない）
 func _grow_body(body: Control, id: String) -> void:
+	await get_tree().process_frame
 	if not is_instance_valid(body) or id != selected_id:
 		return
-	var free := RIGHT_SIZE.y - _panel.get_combined_minimum_size().y - 6.0
-	if free <= 0.0:
-		return
-	var free_w := RIGHT_SIZE.x - _panel.get_combined_minimum_size().x   # よこも パネルから 出ない ぶんだけ
-	var h := minf(minf(FULL_BODY.y + free, FULL_BODY_MAX.y), (body.custom_minimum_size.x + maxf(free_w, 0.0)) * FULL_BODY.y / FULL_BODY.x)
+	var head: Control = body.get_parent().get_parent()
+	var free := RIGHT_SIZE.y - _panel.get_combined_minimum_size().y - (BODY_GAP_RESUME if main_is_resume else BODY_GAP)
+	var col_w: float = (body.get_parent() as Control).size.x
+	var h := minf(minf(head.get_combined_minimum_size().y + maxf(free, 0.0), FULL_BODY_MAX.y), col_w / _body_aspect)
 	if h <= body.custom_minimum_size.y:
 		return
-	body.custom_minimum_size = Vector2(h * FULL_BODY.x / FULL_BODY.y, h)
+	body.custom_minimum_size = Vector2(h * _body_aspect, h)
 	if pointer != null:
 		pointer.queue_redraw()
+
+
+## 全身の 絵（1200×1800）は 人の まわりに すきとおった よはくが 大きい（はば の 6 わり）。箱の まま 置くと、箱の
+## 高さを 字の 列に 合わせても 見える 人は 小さく、人の 下と ひとことの あいだが がらんと あいた（箱では あきが
+## 見えない）。絵の 見える ところ（アルファの ある 四角）だけを 切りだして 箱 ＝ 見える 人に する。
+## 返すのは 箱の はば ÷ 高さ（絵が 無い 仮の 人は FULL_BODY の まま）
+static var _trim_cache := {}
+static func _trim_body(body: Control) -> float:
+	var tr := body as TextureRect
+	if tr == null or tr.texture == null:
+		return FULL_BODY.x / FULL_BODY.y
+	var src: Texture2D = tr.texture
+	var key := src.resource_path
+	if not _trim_cache.has(key):
+		var used := T.ink_rect(src.get_image())
+		_trim_cache[key] = used if used.has_area() else Rect2(Vector2.ZERO, src.get_size())
+	var region: Rect2 = _trim_cache[key]
+	var at := AtlasTexture.new()
+	at.atlas = src
+	at.region = region
+	tr.texture = at
+	var aspect := region.size.x / region.size.y
+	tr.custom_minimum_size = Vector2(FULL_BODY.y * aspect, FULL_BODY.y)
+	tr.size = tr.custom_minimum_size
+	return aspect
 
 
 ## むずかしさの ふだ：「むずかしさ」＋ まるい 点 3 つ（むずかしさの 数だけ こい 青。ほしの 形を 使わない）＋ ことば
