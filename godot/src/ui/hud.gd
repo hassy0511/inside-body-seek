@@ -16,6 +16,7 @@ const CHIP_MAX_W_GUIDE := 440.0
 const CHIP_TITLE_SIZE := 26
 const CHIP_PIC := 64.0
 const CHIP_SECONDS := 2.5
+const CHIP_WAIT_MAX := 6.0   # 置く ところが 無い まま この 秒 たったら しらせを すてる（カードは 場面の あとの「みつけた ものしりカード」で 読める）
 const READOUT_PULSE := 0.12   # しょくどうの のった きょりの わくが なみに のった とき ふくらむ 分（peristalsis.gd と 同じ）
 ## 上の 題（だれの からだの どこか）：26 px、幅 TITLE_WIDTH まで（テストが 全部の 話と 場所で はかる）
 const TITLE_SIZE := 26
@@ -100,6 +101,11 @@ var _top: PanelContainer
 var _mission_panel: PanelContainer
 var _chip: PanelContainer = null
 var _chip_timer := 0.0
+var _chip_blocked := false   # しらせを 置く ところが 無い（カメラが かべで よって 船が 画面いっぱい など）：見せずに まつ（_chip_tick）
+var _chip_wait := 0.0        # かくれて まって いる 秒
+var _chip_claim := false     # かくれて いる しらせの いつもの ところが、ふきだし だけで ふさがって いる（ふきだしに よけて もらう）
+const CHIP_SEEN_ENOUGH := 1.0  # 出て いた しらせが ふさがれた とき、のこりが この 秒より 短ければ そのまま おわる（また 出して すぐ 消さない）
+var _chip_tween: Tween = null
 
 
 func _ready() -> void:
@@ -575,22 +581,15 @@ func _process(delta: float) -> void:
 	if _sparkles != null and _sparkle_t <= SPARKLE_SEC:
 		_sparkle_t += delta
 		_sparkles.queue_redraw()
-	if _chip != null and is_instance_valid(_chip):
-		_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
-		if _msg_panel.visible and _chip.get_global_rect().intersects(msg_rect()):
-			_place_chip(_chip)
-		_chip_timer -= delta
-		if _chip_timer <= 0.0:
-			_chip.queue_free()
-			_chip = null
-		elif _chip_timer < 0.3:
-			_chip.modulate.a = _chip_timer / 0.3
 	if _msg_timer > 0.0:
 		_msg_timer -= delta
 		if _msg_timer <= 0.0:
 			_msg_panel.visible = false
 	if _msg_panel.visible:
 		_place_msg(false)
+	# しらせは ふきだしの あと：ふきだしが うごいた その コマで よける／あいた ところへ 出る
+	if _chip != null and is_instance_valid(_chip):
+		_chip_tick(delta)
 	# ふきだしが ミッションの わくに かさなって いる あいだ（船が 画面の 下に 大きく うつって 上しか あいて いない とき）は
 	# わくを うすく 消す：ふきだしの 下から 行が はみ出して 見えると、こわれた 画面に 見える。
 	# クリアの おいわいが わくを 消して いる とき（celebrate）は さわらない
@@ -880,46 +879,38 @@ func _place_msg(instant: bool) -> void:
 		elif k in ["hearts", "title", "pause", "stick", "action", "dash", "guide"]:
 			sets[1].append(hr[k])
 	var chip := card_chip()
+	var tiers := _msg_tiers()
+	# かくれて まって いる しらせ（置く ところが 無かった。_chip_tick）：いつもの ところが ふきだし だけで ふさがって いる
+	# なら、見えて いる しらせと 同じに よける（ふきだしが どけば しらせを 出せる。前から：しらせを いつもの ところに 置くと
+	# ふきだしが つぎの コマで よけた）。ほかの もの（船 など）で ふさがって いる なら、無い ものと して えらぶ
+	var chip_hidden := chip != null and _chip_blocked
+	if chip_hidden and not _chip_claim:
+		chip = null
+		chip_hidden = false
+	var chip_rect := chip.get_global_rect() if chip != null else Rect2()
 	if chip != null:
-		sets[0].append(chip.get_global_rect())
-		sets[1].append(chip.get_global_rect())
-	# 札の すぐ 下の 置き場（_msg_spots が 使う）
-	_spot_under_r = (hr["missions"] as Rect2).end.y + MSG_UNDER_GAP if hr.has("missions") else -1.0
-	_spot_under_l = -1.0
-	for k in ["hearts", "pocket", "readout", "guide"]:
-		if hr.has(k):
-			_spot_under_l = maxf(_spot_under_l, (hr[k] as Rect2).end.y + MSG_UNDER_GAP)
-	if chip != null and chip.get_global_rect().position.x < view.size.x * 0.25:
-		_spot_under_l = maxf(_spot_under_l, chip.get_global_rect().end.y + MSG_UNDER_GAP)
+		sets[0].append(chip_rect)
+		sets[1].append(chip_rect)
+	_set_under_spots(hr, chip_rect, view)
 	# いまの ところが あいて いる あいだは、よけた ところから すぐには もどらない（船が 見えたり かくれたり する ときに
 	# ふきだしが いったり きたり しない）。船が 画面に いない ときも 動かない
 	_msg_since_move += get_process_delta_time()
-	var tiers := _msg_tiers()
 	if not instant and _msg_panel.visible and _msg_rank >= 0 and (_msg_since_move < MSG_STAY_SEC or not ship.has_area()):
 		var cur := Rect2(_msg_panel.position, _msg_panel.size)
 		var lvl_now: int = tiers[_msg_rank / 100][1] if _msg_rank / 100 < tiers.size() else 2
 		if _rect_free(cur, sets[lvl_now], view):
 			return
-	# よい じゅんに ためす。いまより よい ところへ うつる ときは よゆう（16 px）を 見る（いったり きたり しない）
-	var pick := -1
-	var pick_w := 0.0
-	var pick_pos := Vector2.ZERO
-	for ti in tiers.size():
-		var w: float = tiers[ti][0]
-		var lvl: int = tiers[ti][1]
-		var s := _msg_size(w)
-		var spots := _msg_spots(s)
-		for si in spots.size():
-			var rank := ti * 100 + si
-			var r := Rect2(spots[si], s)
-			var better := _msg_rank < 0 or rank < _msg_rank
-			if _rect_free(r.grow(16.0) if better and _msg_rank >= 0 else r, sets[lvl], view, r):
-				pick = rank
-				pick_w = w
-				pick_pos = spots[si]
-				break
-		if pick >= 0:
-			break
+	var got := _pick_msg(tiers, sets, view, 2)
+	if chip_hidden and (int(got[0]) < 0 or int(tiers[int(got[0]) / 100][1]) >= 2):
+		# かくれた しらせを よけると 段 0・1 に 置く ところが 無い（船が 画面いっぱい など）：しらせは 無い ものと して
+		# えらびなおす（しらせの ほうが まつ。前は ここで ふきだしと しらせが かさなった）
+		sets[0].erase(chip_rect)
+		sets[1].erase(chip_rect)
+		_set_under_spots(hr, Rect2(), view)
+		got = _pick_msg(tiers, sets, view, 2)
+	var pick := int(got[0])
+	var pick_w := float(got[1])
+	var pick_pos: Vector2 = got[2]
 	if pick < 0:
 		# どこも あいて いない（船が とても 大きく うつる など）：船に いちばん かからない ところ
 		var best := INF
@@ -939,6 +930,41 @@ func _place_msg(instant: bool) -> void:
 					pick_w = w
 					pick_pos = p
 		pick = -1
+	_move_msg(pick, pick_w, pick_pos, instant)
+
+
+## 札の すぐ 下の 置き場（_msg_spots が 使う）：ミッションの わくの 下と、ひだり上の 札（と ひだりに ある しらせ）の 下
+func _set_under_spots(hr: Dictionary, chip_rect: Rect2, view: Rect2) -> void:
+	_spot_under_r = (hr["missions"] as Rect2).end.y + MSG_UNDER_GAP if hr.has("missions") else -1.0
+	_spot_under_l = -1.0
+	for k in ["hearts", "pocket", "readout", "guide"]:
+		if hr.has(k):
+			_spot_under_l = maxf(_spot_under_l, (hr[k] as Rect2).end.y + MSG_UNDER_GAP)
+	if chip_rect.has_area() and chip_rect.position.x < view.size.x * 0.25:
+		_spot_under_l = maxf(_spot_under_l, chip_rect.end.y + MSG_UNDER_GAP)
+
+
+## よい じゅんに ためして、さいしょに あいて いた ところ：[rank（無ければ −1）, はば, 位置]。max_lvl より 上の 段は ためさない。
+## いまより よい ところへ うつる ときは よゆう（16 px）を 見る（いったり きたり しない）
+func _pick_msg(tiers: Array, sets: Array, view: Rect2, max_lvl: int) -> Array:
+	for ti in tiers.size():
+		var w: float = tiers[ti][0]
+		var lvl: int = tiers[ti][1]
+		if lvl > max_lvl:
+			continue
+		var s := _msg_size(w)
+		var spots := _msg_spots(s)
+		for si in spots.size():
+			var rank := ti * 100 + si
+			var r := Rect2(spots[si], s)
+			var better := _msg_rank < 0 or rank < _msg_rank
+			if _rect_free(r.grow(16.0) if better and _msg_rank >= 0 else r, sets[lvl], view, r):
+				return [rank, w, spots[si]]
+	return [-1, 0.0, Vector2.ZERO]
+
+
+## えらんだ はばと 位置に する（rank は おぼえる）
+func _move_msg(pick: int, pick_w: float, pick_pos: Vector2, instant: bool) -> void:
 	# 測る ために はばを かえた ときも、さいごに えらんだ はばに もどす
 	if not is_equal_approx(pick_w, _msg_narrow):
 		_fit_msg(pick_w)
@@ -1037,10 +1063,7 @@ func _place_party() -> void:
 		block["ship"] = ship
 	# カードの しらせは すぐ 消す（札を おしのけない・札の 下に のこらない。前は きえかけの しらせが まんなかを ふさぎ、札が 右上へ
 	# いった。クリアで みつけた 場所の カードは つぎの「みつけた ものしりカード」の 画面で 見る）
-	var chip := card_chip()
-	if chip != null:
-		chip.queue_free()
-		_chip = null
+	_drop_chip()
 	var view := get_viewport().get_visible_rect()
 	# 札
 	var b := PanelContainer.new()
@@ -1252,23 +1275,76 @@ func show_card_chip(card: Dictionary, key: String, stage_id: String) -> void:
 	chip.reset_size()
 	_chip = chip
 	_chip_home = chip.position
-	_place_chip(chip)
 	_chip_timer = CHIP_SECONDS
+	_chip_wait = 0.0
+	_chip_claim = false
 	chip.modulate.a = 0.0
-	var t := chip.create_tween()
-	t.tween_property(chip, "modulate:a", 1.0, 0.15)
+	_chip_blocked = not _place_chip(chip)
+	if not _chip_blocked:
+		_chip_fade_in(chip)
+
+
+func _chip_fade_in(chip: Control) -> void:
+	if _chip_tween != null and _chip_tween.is_valid():
+		_chip_tween.kill()
+	_chip_tween = chip.create_tween()
+	_chip_tween.tween_property(chip, "modulate:a", 1.0, 0.15)
+
+
+## しらせの 毎コマ：ふきだしが かさなったら よける。置く ところが 無ければ（船が 画面いっぱいに うつって いる など）
+## ふきだしの 上に 出さずに、見せないで まつ（のこりの 秒は へらさない）。あいたら そこへ 出す。
+## 前は 置く ところが 無いと いつもの ところへ もどし、ふきだしの 文の 上に 0.5 秒ほど かさなった
+## （1 話の はじめ、カメラが は（歯）の 手前で 船に よった とき）
+func _chip_tick(delta: float) -> void:
+	_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
+	if _chip_blocked or (_msg_panel.visible and _chip.get_global_rect().intersects(msg_rect())):
+		var was := _chip_blocked
+		_chip_blocked = not _place_chip(_chip)
+		if _chip_blocked and not was:
+			if _chip_timer < CHIP_SEEN_ENOUGH:
+				_drop_chip()   # もう じゅうぶん 見えた：かくして また 出すと、消える まぎわに ちかっと 光る
+				return
+			if _chip_tween != null and _chip_tween.is_valid():
+				_chip_tween.kill()
+			_chip.modulate.a = 0.0
+		elif was and not _chip_blocked:
+			_chip_fade_in(_chip)
+	if _chip_blocked:
+		_chip_wait += delta
+		if _chip_wait > CHIP_WAIT_MAX:
+			_drop_chip()
+		return
+	_chip_timer -= delta
+	if _chip_timer <= 0.0:
+		_drop_chip()
+	elif _chip_timer < 0.3:
+		_chip.modulate.a = _chip_timer / 0.3
+
+
+func _drop_chip() -> void:
+	if _chip != null and is_instance_valid(_chip):
+		_chip.queue_free()
+	_chip = null
+	_chip_blocked = false
+	_chip_claim = false
 
 
 ## しらせを ほかの HUD の 部品（ピコの ふきだしも）と 船に かからない ところへ：いつもの ところ → ふきだしの 下 →
-## てびきの 下 → 左の まんなか。ふきだしが 上に ある とき（タッチで 下が ボタンで ふさがる など）に 使う
+## てびきの 下 → 左の まんなか。ふきだしが 上に ある とき（タッチで 下が ボタンで ふさがる など）に 使う。
+## 置けたら true。どこも あいて いなければ いつもの ところに もどして false（よぶ がわが 見せずに まつ：_chip_tick）
 var _chip_home := Vector2.ZERO
-func _place_chip(chip: Control) -> void:
+func _place_chip(chip: Control) -> bool:
 	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
 	var s := chip.size
 	var hr := hud_rects()
-	var avoid: Array = []
+	var avoid: Array = []      # ふきだし いがい
+	var pico := Rect2()
 	for k in hr:
-		if not String(k).begins_with("sparkle"):
+		if String(k).begins_with("sparkle"):
+			continue
+		if k == "pico":
+			pico = hr[k]
+		else:
 			avoid.append(hr[k])
 	var ship := _ship_rect()
 	if ship.has_area():
@@ -1287,19 +1363,23 @@ func _place_chip(chip: Control) -> void:
 	if mr.has_area():
 		cands.append(Vector2(rx, mr.end.y + 8.0))
 	cands.append(Vector2(rx, view.size.y * 0.5 - s.y * 0.5))
+	var free_of := func(r: Rect2, list: Array) -> bool:
+		if not view.encloses(r):
+			return false
+		for a in list:
+			if r.intersects(a):
+				return false
+		return true
 	for c in cands:
 		var r := Rect2(c, s)
-		if not view.encloses(r):
-			continue
-		var free := true
-		for a in avoid:
-			if r.intersects(a):
-				free = false
-				break
-		if free:
+		if free_of.call(r, avoid) and not (pico.has_area() and r.intersects(pico)):
 			chip.position = c
-			return
+			_chip_claim = false
+			return true
 	chip.position = _chip_home
+	# いつもの ところが ふきだし だけで ふさがって いる：ふきだしに よけて もらう（_place_msg が 見る）
+	_chip_claim = free_of.call(Rect2(_chip_home, s), avoid)
+	return false
 
 
 ## しょくどうの よみだし（peristalsis.gd が HUD に 足す。2 だん）が あれば しらせを その 下へ（ふくらむ 1.12 ばいも よける）。
@@ -1312,7 +1392,12 @@ func _chip_below_readout(chip: Control) -> void:
 	chip.position.y = maxf(chip.position.y, ro.position.y + h * (1.0 + READOUT_PULSE * 0.5) + 8.0)
 
 
-## いま 出て いる しらせ（無ければ null。テストが 重なりを 見る）
+## しらせが 置く ところが 無くて かくれて まって いる（テストが 見る）
+func chip_waiting() -> bool:
+	return _chip_blocked and card_chip() != null
+
+
+## いま 出て いる しらせ（無ければ null。テストが 重なりを 見る。かくれて まって いる あいだも 返す：chip_waiting()）
 func card_chip() -> Control:
 	return _chip if _chip != null and is_instance_valid(_chip) and not _chip.is_queued_for_deletion() else null
 

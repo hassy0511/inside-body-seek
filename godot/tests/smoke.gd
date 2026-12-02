@@ -242,6 +242,7 @@ func _ready() -> void:
 			await _check_first_minute()
 			await _check_fair_play()
 			await _check_tooth_pack()
+			await _check_chip_wait()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -1688,6 +1689,8 @@ func _watch_cards(lvl, where: String) -> void:
 func _check_chip(chip: Control, where: String) -> void:
 	var r := chip.get_global_rect()
 	var view := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	if Game.hud.chip_waiting():
+		_fail("%s: カードの しらせが かくれて まって いる（置く ところが 無い。船 %s）" % [where, Game.hud.ship_rect()])
 	if not view.encloses(r):
 		_fail("%s: カードの しらせが 画面の 外（%s）" % [where, r])
 	var rects: Dictionary = Game.hud.hud_rects()
@@ -12001,3 +12004,141 @@ func _check_eso_bubble_fade() -> void:
 	else:
 		_fail(got + "：" + "、".join(bad))
 	Game.unload_level()
+
+
+## カードの しらせは、置く ところが 無い とき ふきだしの 上に 出ない（見せずに まつ）。
+## 1 話の 口の はじめ、カメラが は（歯）の 手前で 船の すぐ うしろ（2.2 m）まで よると、船の 四角が 画面の まんなかを
+## ほとんど ふさぐ。前は しらせが いつもの ところへ もどって、ピコの ふきだしの 文の 上に 0.5 秒ほど かさなった
+## （全テストが 数十回に 1 回 落ちた：話の 走りは 乱数を 決めて いない）。
+## ここでは カメラを 手で 船の うしろ 2.2 m に 置いて 同じ ようすを 作る：
+##  1. よって いる あいだ：しらせは かくれて まつ（見えて いる コマで ふきだし・船に かさならない）。のこりの 秒は へらない
+##  2. カメラが もどる：しらせが 出る。HUD の 部品に かさならない。のこりの 秒は はじめから
+##  3. よった まま CHIP_WAIT_MAX 秒：しらせは 見えない まま 消える
+func _check_chip_wait() -> void:
+	var lvl := await _fm_start_ep01(1000)   # はじめての セーブ：そうじゅうの てびきが 出て いる・カードは まだ 見つけて いない
+	for i in 30:
+		await get_tree().process_frame
+	var hud = Game.hud
+	var where := "chip wait"
+	var p = lvl.player
+	var c3: Camera3D = lvl.camera.camera()
+	var bad: Array[String] = []
+	# てきは とめる（しらべの あいだに ふれて ハートが へると、ハートの ひとことが ふきだしを 入れかえる）
+	for e in get_tree().get_nodes_in_group("enemy"):
+		e.set_physics_process(false)
+	var say_text := "おくの は（歯）に むしばきんが いるよ。やっつけよう！"
+	# カメラが かべで よった ときと 同じ 形：見おろす 角を ふやして、うでを ちぢめる（follow_camera.gd が かべの 手前で する こと）。
+	# 本当に 起きた とき（乱数 25 の 自動操縦、2.75〜4.25 秒）は 船から 2.2 m で、船の 四角が よこ 720 px・上の はしが y 165〜260：
+	# ふきだしも しらせも 置く ところが 無い。その 大きさに なる まで
+	var pitch0: float = lvl.camera.rotation.x
+	var set_cam := func(k: int, arm: float) -> Rect2:
+		lvl.camera.rotation.x = pitch0 - deg_to_rad(2.0 * k)
+		lvl.camera._arm.spring_length = arm
+		c3.position = Vector3(0, 0, arm)
+		lvl.camera.force_update_transform()
+		c3.force_update_transform()
+		return hud.ship_rect()
+	# 角（2° きざみ）と うでの 長さ（0.1 m きざみ）の 中で、船の 四角が よこ 700 px いじょう・上の はしが y 240 より 上で、いちばん 小さい もの
+	var squeeze := func() -> void:
+		lvl.camera.set_physics_process(false)
+		var best_w := INF
+		var best := [0, 2.2]
+		for k in 21:
+			for j in 13:
+				var arm := 2.2 - 0.1 * j
+				var sr: Rect2 = set_cam.call(k, arm)
+				if sr.size.x >= 700.0 and sr.position.y <= 240.0 and sr.size.x < best_w:
+					best_w = sr.size.x
+					best = [k, arm]
+		set_cam.call(best[0], best[1])
+	# --- 1. よって いる あいだ
+	squeeze.call()
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	var ship: Rect2 = hud.ship_rect()
+	if ship.size.x < 700.0 or ship.position.y > 240.0:
+		_fail("%s: 船の 四角が 小さい（%s。しらべに ならない）" % [where, ship])
+	Game.say(say_text, 30.0)
+	await get_tree().process_frame
+	Game.find_card("mouth", "mushiba")
+	var waited := 0
+	var seen_over := ""
+	for i in 45:
+		await get_tree().process_frame
+		var chip: Control = hud.card_chip()
+		if chip == null:
+			bad.append("よって いる あいだに しらせが 消えた（%d コマ）" % i)
+			break
+		if hud.chip_waiting():
+			waited += 1
+		if chip.modulate.a > 0.05 and seen_over == "":
+			var r := chip.get_global_rect()
+			if r.intersects(hud.msg_rect()):
+				seen_over = "ふきだし %s に しらせ %s（コマ %d）" % [hud.msg_rect(), r, i]
+			elif r.intersects(hud.ship_rect()):
+				seen_over = "船 %s に しらせ %s（コマ %d）" % [hud.ship_rect(), r, i]
+	if seen_over != "":
+		bad.append("見えて いる しらせが かさなる：" + seen_over)
+	if waited < 40:
+		bad.append("しらせが まって いない（まった コマ %d / 45。しらべの 前提：置く ところが 無い）" % waited)
+	var left: float = hud._chip_timer
+	if left < Game.HudScene.CHIP_SECONDS - 0.01:
+		bad.append("まって いる あいだに のこりの 秒が へった（%.2f）" % left)
+	# --- 2. カメラが もどる
+	lvl.camera.set_physics_process(true)
+	var shown_at := -1
+	for i in 120:
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		var chip: Control = hud.card_chip()
+		if chip != null and not hud.chip_waiting() and chip.modulate.a > 0.5:
+			shown_at = i
+			_check_chip(chip, where + " もどった あと")
+			if hud._chip_timer < Game.HudScene.CHIP_SECONDS - 0.5:
+				bad.append("出た とき のこりが %.2f 秒（%.1f 秒の はず）" % [hud._chip_timer, Game.HudScene.CHIP_SECONDS])
+			break
+	if shown_at < 0:
+		bad.append("カメラが もどっても しらせが 出ない（船 %s、ふきだし %s）" % [hud.ship_rect(), hud.msg_rect()])
+	# --- 3. よった まま 長く：しらせは 見えて いる あいだ ふきだしにも 船にも かさならず、出たり 消えたり しない
+	# （見える あいだは 1 回まで）。まつ 秒（CHIP_WAIT_MAX）＋ 出て いる 秒（CHIP_SECONDS）で かならず 消える
+	squeeze.call()
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	Game.say(say_text, 30.0)
+	await get_tree().process_frame
+	Game.find_card("mouth", "tooth")
+	var frames := int((Game.HudScene.CHIP_WAIT_MAX + Game.HudScene.CHIP_SECONDS + 0.5) * 60.0)
+	var seen := 0
+	var spans := 0
+	var was_seen := false
+	var gone_at := -1
+	var over3 := ""
+	for i in frames:
+		await get_tree().process_frame
+		var chip: Control = hud.card_chip()
+		if chip == null:
+			gone_at = i
+			break
+		var vis: bool = chip.modulate.a > 0.05
+		if vis:
+			seen += 1
+			if not was_seen:
+				spans += 1
+			var r := chip.get_global_rect()
+			if over3 == "" and (r.intersects(hud.msg_rect()) or r.intersects(hud.ship_rect())):
+				over3 = "しらせ %s、ふきだし %s、船 %s（コマ %d）" % [r, hud.msg_rect(), hud.ship_rect(), i]
+		was_seen = vis
+	if over3 != "":
+		bad.append("よった まま：見えて いる しらせが かさなる：" + over3)
+	if spans > 1:
+		bad.append("よった まま：しらせが 出たり 消えたり した（%d 回）" % spans)
+	if gone_at < 0:
+		bad.append("よった まま %.1f 秒 たっても しらせが 消えない" % (float(frames) / 60.0))
+	var got := "%s: 船 %s、まった コマ %d / 45、もどって %d コマで 出た、よった まま：見えた コマ %d（%d 回）・%d コマで 消えた" % [where, ship, waited, shown_at, seen, spans, gone_at]
+	if bad.is_empty():
+		_info(got)
+	else:
+		_fail(got + "：" + "、".join(bad))
+	lvl.camera.set_physics_process(true)
+	Game.unload_level()
+	await get_tree().process_frame
