@@ -101,6 +101,7 @@ Codex に下のプロンプトをそのまま貼り付けて使う。リポジ�
 | `W2_04_カルテのてきとなかま.md` | `art/w2-episodes` | `art/concepts/W2_episodes/` | `art: W2-04 episode enemies and friends (1)` など |
 | `W3_01_からだのぶたい.md`（順 1 ＝ 口だけ を 先に） | `art/w3-stages` | `art/concepts/W3_stages/` | `art: W3-01 stages (1)` など |
 | `W4_01_UI.md` | `art/w4-ui` | `art/concepts/W4_ui/` | `art: W4-01 ui (1)` など |
+| `W4_03_流れの画面の背景と小さい絵.md` | `art/w4-flow` | `art/concepts/W4_flow/` | `art: W4-03 flow (1)` など |
 | `W4_02_ものしりカードの挿絵.md` の **Part A**（`<順>` は 順の名前 `A2` を書く） | `art/w4-cards` | `art/concepts/W4_cards/` | `art: W4-02 cards A (1)` など |
 | `W4_02_ものしりカードの挿絵.md` の **Part B**（`<順>` は 順の名前 `B2`・`B3`・`B4` を書く。`次` とは書かない：先にそろっていない順へ進んでしまう。W1-02・W2-03・W2-04 の納品のあと。そろった順から出せる：発注書 8 章の「先にそろっていること」） | `art/w4-cards` | `art/concepts/W4_cards/` | `art: W4-02 cards B (1)` など |
 
@@ -156,7 +157,7 @@ Codex に下のプロンプトをそのまま貼り付けて使う。リポジ�
    - art/w2-friends：art/concepts/W2_friends/（なかま 6 体）
      git fetch origin art/w2-friends
      git worktree add ../inside-body-seek-w2f origin/art/w2-friends
-   どの絵を見るかは、発注書の冒頭の「納品ずみの絵に合わせる」に書いてある。発注書がほかのブランチ（art/w1-patients、art/w2-items、art/w2-episodes）を挙げているときは、それも同じやり方で取り出す。そのブランチが見つからないときは、発注書の指示に従う（想像で描かずに報告する）。
+   どの絵を見るかは、発注書の冒頭の「納品ずみの絵に合わせる」に書いてある。発注書がほかのブランチ（art/w1-patients、art/w2-items、art/w2-episodes、art/w4-ui、art/w4-cards）を挙げているときは、それも同じやり方で取り出す。そのブランチが見つからないときは、発注書の指示に従う（想像で描かずに報告する）。
 6. 文章の正本：godot/src/autoload/stage_db.gd（ものしりカードの題名・本文）、godot/src/autoload/episode_db.gd（カルテの文）、docs/story.md（物語と 10 話の筋）。絵の内容を合わせる。
 
 【作業】

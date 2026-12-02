@@ -29,7 +29,8 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##                     guide:intestine）は くだの てびき。+slide で「よこへ うごく」を もう やった 子（「はやく すすむ」の 行だけ）
 ##   bodymaps          4 人の からだの地図を ならべる（絵が 無い 人は コードで 描く 仮の 地図）
 ##   after:ep03:0      場面 0 の あとの はなし
-##   karte:ep03[:n]    カルテ画面の 段 0（n ＝ 1 紙／2 クイズ／3 ほし）
+##   karte:ep03[:n]    カルテ画面の 段 0（n ＝ 1 紙／2 クイズ／3 ほし／4 ぜんぶ かいけつ（いまの さいごの カルテ）。+allclear で ほかの 話も クリアずみ。
+##                     クイズの 押せない あいだ（1 秒）は karte:ep01:2 を --frames=2 で）
 ##   review:ep02[:n]   クリアずみの カルテの 読みかえし（紙から。n ＝ 1 クイズ／2 ほし）
 ##   zukan_karte:ep02  ずかんで カルテを 開いた ところ
 ##   clear:ep01:0      場面 0 を クリアした しゅんかん（ミッションを ぜんぶ おえた ことに して Level.finish()。つぎの 画面へは 行かない。
@@ -271,6 +272,12 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		Game.start_episode(ep_id, "after", num, guess)
 		await _press(page)
 	elif mode == "karte" or mode == "review":
+		if flags.has("allclear"):
+			# +allclear：ほかの 話も クリアずみ（さいごの カルテの「ぜんぶ かいけつ」の 段で はなまるが ならぶ）
+			for id in EpisodeDB.ids():
+				if id != ep_id:
+					SaveData.record_clear(id)
+					SaveData.record_quiz(id, true)
 		var hs := SaveData.heart_scenes(ep_id)
 		for k in hs.size():
 			SaveData.record_scene(ep_id, hs[k], not (flags.has("hurt") and k == mini(1, hs.size() - 1)))

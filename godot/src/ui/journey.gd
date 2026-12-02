@@ -29,7 +29,13 @@ const ROUTE_Y := 170.0                     # exit の「とおった みち」�
 const EXIT_BUBBLE_Y := 306.0
 const RouteLine := preload("res://src/ui/route_line.gd")
 const BUBBLE_SIZE := Vector2(580, 270)
-const BIG := 1.8         # 外での ミクロごうの 大きさ（かけ算）
+const BIG := 1.8         # 外での ミクロごうの 大きさ（かけ算。コードで 描く 仮の 船）
+const BIG_PIC := 0.8     # 外での 大きさ（船の 絵の とき。絵は 仮の 船より 背が 高いので、からだの 顔と 同じくらいに）
+## 船の 絵（ship_side：真横、ship_three_quarter：ななめ前。pod の 3D モデルを 撮った もの）の 1 辺 ＝ SHIP_PIC × k（px）
+## からだの 中（k ＝ SMALL）で 72 px：パイロットの 顔が わかり、地図の くだより 少し 大きい
+const SHIP_PIC := 144.0
+## 絵を かたむける 角の 上限（rad）：たての 道で 船が 立ちあがると パイロットが よこ倒しに 見える
+const PIC_TILT := 0.45
 const SMALL := 0.5       # からだの 中での 大きさ
 const SPEED := 190.0     # からだの 中を すすむ 速さ（px／秒）
 const YELLOW := Color(1.0, 0.86, 0.35)
@@ -43,6 +49,7 @@ var route: Control = null        # exit の「とおった みち」
 var caption: Label
 var _map: BodyMap
 var _fx: Control
+var ship_rect := Rect2()   # さいごに 描いた 船の 箱（_fx の 中の 座標。テストが 見る）
 var _face_box: Control
 var _face_mood := ""
 var _card: PanelContainer
@@ -90,6 +97,8 @@ func _ready() -> void:
 	_cap_chip = _chip("", 24, Color(1, 1, 1, 0.95), Color(0.55, 0.78, 0.95))
 	caption = _cap_chip.get_child(0)
 	box.add_child(_cap_chip)
+	# 船（_fx）は 場所の 名前・ひとことの ふだより 上に 描く（動く とちゅうで ふだの 下に かくれない）
+	box.move_child(_fx, _cap_chip.get_index())
 	# 右上：だれの からだか（顔・名前・入口／出口）
 	_card = PanelContainer.new()
 	_card.position = Vector2(PANEL_X, 34)
@@ -318,8 +327,9 @@ func _update(_delta: float) -> void:
 	_place_chip.size = Vector2.ZERO
 	var pp := place_point() + MAP_POS
 	var cs := _place_chip.get_combined_minimum_size()
-	var right := pp.x + 26 + cs.x <= MAP_POS.x + MAP_SIZE.x
-	_place_chip.position = Vector2(pp.x + 26 if right else pp.x - 26 - cs.x, pp.y - cs.y * 0.5)
+	var gap := chip_gap()
+	var right := pp.x + gap + cs.x <= MAP_POS.x + MAP_SIZE.x
+	_place_chip.position = Vector2(pp.x + gap if right else pp.x - gap - cs.x, pp.y - cs.y * 0.5)
 	# 音と 顔（1 回だけ）
 	if mode == "enter":
 		_sound_once("pop", 0.05)
@@ -428,7 +438,7 @@ func _ship() -> Array:
 	if mode == "enter":
 		if _t < T1:
 			pos = _path_out[0]
-			k = BIG * lerpf(0.6, 1.0, _ease(_t / T0)) if _t < T0 else lerpf(BIG, SMALL, _ease((_t - T0) / (T1 - T0)))
+			k = big_k() * lerpf(0.6, 1.0, _ease(_t / T0)) if _t < T0 else lerpf(big_k(), SMALL, _ease((_t - T0) / (T1 - T0)))
 		elif _t < T2:
 			pos = _at(_path_out, _ease((_t - T1) / (T2 - T1)))
 			k = SMALL
@@ -444,7 +454,7 @@ func _ship() -> Array:
 			k = SMALL
 		else:
 			pos = _path_out[_path_out.size() - 1]
-			k = lerpf(SMALL, BIG, _ease((_t - T2) / (T3 - T2)))
+			k = lerpf(SMALL, big_k(), _ease((_t - T2) / (T3 - T2)))
 	# とまって いる ときは ふわふわ
 	var moving := (mode == "enter" and _t >= T1 and _t < T3) or (mode == "exit" and _t >= T0 and _t < T2)
 	if not moving:
@@ -509,8 +519,9 @@ func _draw_fx() -> void:
 			_star(pos + Vector2(cos(a), sin(a)) * r, 9.0 * (1.0 - spark_t * 0.6), Color(1.0, 0.9, 0.4, 1.0 - spark_t * 0.7))
 	if k > 0.02:
 		if k < SMALL + 0.2:   # からだの 中では 白い 光の 輪で 目立たせる
-			_fx.draw_circle(pos, 30.0 * k / SMALL, Color(1, 1, 1, 0.55))
-		draw_ship(_fx, pos, k, _heading, _flip, _t)
+			_fx.draw_circle(pos, glow_r(k), glow_color())
+		draw_ship(_fx, pos, k, _heading, _flip, _t, s[2])
+		ship_rect = Rect2(pos - Vector2.ONE * SHIP_PIC * k * 0.5, Vector2.ONE * SHIP_PIC * k)
 
 
 ## いまの すすむ 向き（少し 先の 位置との ちがい）
@@ -588,8 +599,65 @@ func _drop(c: Vector2, r: float, col: Color) -> void:
 	_fx.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.8, -r * 0.4), c + Vector2(0, -r * 2.0), c + Vector2(r * 0.8, -r * 0.4)]), col)
 
 
-## ミクロごう（横から 見た 形）：k ＝ 大きさ、angle ＝ 向き、flip ＝ 左むきなら -1。t は プロペラの 回転
-static func draw_ship(ci: CanvasItem, pos: Vector2, k: float, angle: float, flip: float, t: float) -> void:
+## 船の 絵（無ければ null）。描く たびに load すると、描いた あと 画面に 出る 前に 手ばなされて 白い 四角に なる
+## （T.star_parts の 説明）ので 一度 読んで 持って おく。テストの T.art_off は 毎回 見る
+static var _ship_tex: Dictionary = {}
+static func ship_art(name: String) -> Texture2D:
+	if name in T.art_off:
+		return null
+	if not _ship_tex.has(name):
+		_ship_tex[name] = T.art(name)
+	return _ship_tex[name]
+
+
+## 外での 大きさ（絵が あれば 絵の 大きさ）
+static func big_k() -> float:
+	return BIG_PIC if ship_art("ship_side") != null else BIG
+
+
+## 場所の 点から ふだまでの あき：とまって いる 船（からだの 中の 大きさ）の 半分 ＋ 8 px。船の 鼻に ふだが かからない
+static func chip_gap() -> float:
+	if ship_art("ship_side") != null:
+		return SHIP_PIC * SMALL * 0.5 + 8.0
+	return 26.0
+
+
+## 船の うしろの 白い 光の 輪の 半径
+static func glow_r(k: float) -> float:
+	if ship_art("ship_side") != null:
+		return SHIP_PIC * k * 0.52
+	return 30.0 * k / SMALL
+
+
+## 光の 輪の 色（絵の 船は 輪が こいと 白く かすむので うすく）
+static func glow_color() -> Color:
+	return Color(1, 1, 1, 0.35) if ship_art("ship_side") != null else Color(1, 1, 1, 0.55)
+
+
+## ミクロごう：k ＝ 大きさ、angle ＝ 向き、flip ＝ 左むきなら -1。t は プロペラの 回転（コードの 船だけ）。
+## 船の 絵が あれば 絵（すすむ ときは 真横 ship_side、とまって いる ときは ななめ前 ship_three_quarter）。
+## 絵は 1 辺 SHIP_PIC × k、すすむ 向きに かたむけ、左へ 行く ときは うらがえす。描いた ものは T.draw_pic が 書きとめる
+## （ci に "ui_drawn" が ある とき。テストが 見る）。絵が 無ければ コードで 描く 仮の 船（前の まま）
+static func draw_ship(ci: CanvasItem, pos: Vector2, k: float, angle: float, flip: float, t: float, moving := true) -> void:
+	var name := "ship_side" if moving else "ship_three_quarter"
+	var tex := ship_art(name)
+	if tex == null:
+		tex = ship_art("ship_side")
+		name = "ship_side"
+	if tex != null:
+		var side := SHIP_PIC * k
+		var sz := Vector2(tex.get_width(), tex.get_height()) * (side / maxf(tex.get_width(), tex.get_height()))
+		T.mark_art(ci, name, Vector2(side, side))
+		ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		ci.draw_set_transform(pos, clampf(angle, -PIC_TILT, PIC_TILT), Vector2(flip, 1.0))
+		T.draw_pic(ci, tex, Rect2(-sz * 0.5, sz))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
+	draw_ship_code(ci, pos, k, angle, flip, t)
+
+
+## コードで 描く 仮の 船（横から 見た 形。船の 絵が 無い とき）
+static func draw_ship_code(ci: CanvasItem, pos: Vector2, k: float, angle: float, flip: float, t: float) -> void:
 	var hull := Color("#F3EBE1")
 	var yel := Color("#FCC738")
 	var line := Color(0.33, 0.3, 0.32)

@@ -468,3 +468,83 @@ static func draw_heart(ci: CanvasItem, center: Vector2, r: float, color: Color) 
 	var tri := PackedVector2Array([center + Vector2(-r * 1.02, -r * 0.12), center + Vector2(r * 1.02, -r * 0.12), center + Vector2(0, r * 0.95)])
 	ci.draw_colored_polygon(tri, color)
 	_note_drawn(ci, {"heart": center, "r": r, "color": color})
+
+
+## ---------------------------------------------------------------- 流れの 画面の へや（背景の 絵）
+## カルテえらび・よそう・たび・みちの ちず・みつけた カード・カルテ・ずかんの うしろに、はなしの 画面と 同じ
+## しんりょうじょの へやを しく（はなしの 画面だけ 絵が あって、ほかが 1 色の 紙だと、べつの ゲームに 見えた）。
+## 絵は 順に さがす：name（発注した 本番の 背景。flow_bg ／ zukan_bg）→ flow_room（まにあわせ：consult_bg から いすと ハートを
+## 消した へや）。どれも 無ければ 何も 置かない（1 色の まま ＝ 前と 同じ）。
+## 絵の 上に 画面の 色を うすく かけ（ROOM_VEIL）、パネルの ある まん中は もう 少し こく（ROOM_CENTER。ふちは ぼかす）：
+## カーテン・まど・ゆかは くっきり 見えて、まん中は しずかに なり、パネルの 字の 読みやすさは 変わらない。
+const ROOM_STOPGAP := "flow_room"
+const ROOM_VEIL := 0.25
+const ROOM_CENTER := 0.45
+## まん中の こい ところ（1280×720 の 画面で）：中心からの よこ・たての はんぶんの はば と ぼかしの はば
+const ROOM_CENTER_HALF := Vector2(470, 250)
+const ROOM_CENTER_FEATHER := Vector2(120, 80)
+static var _room_mask: ImageTexture = null
+
+
+## 背景の 絵の 名前（name → flow_room の 順に、ある もの。無ければ ""）
+static func room_art(name := "flow_bg") -> String:
+	for n in [name, ROOM_STOPGAP]:
+		if art(n) != null:
+			return n
+	return ""
+
+
+## parent（全面の Control）に へやの 絵と 色の ベールを しく。置いた 入れ物（名前 "Backdrop"）を 返す。絵が 無ければ null
+static func add_backdrop(parent: Control, bg: Color, name := "flow_bg") -> Control:
+	var pic := room_art(name)
+	if pic == "":
+		return null
+	var root := Control.new()
+	root.name = "Backdrop"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # 1920×1080 の 絵を 縮めて 描く（.import は mipmaps あり）
+	var tr := TextureRect.new()
+	tr.name = "Room"
+	tr.texture = art(pic)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(tr)
+	mark_art(root, pic, Vector2(1280, 720))
+	var veil := ColorRect.new()
+	veil.name = "Veil"
+	veil.color = Color(bg, ROOM_VEIL)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(veil)
+	var mid := TextureRect.new()
+	mid.name = "Center"
+	mid.texture = room_mask()
+	mid.modulate = bg
+	mid.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mid.stretch_mode = TextureRect.STRETCH_SCALE
+	mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(mid)
+	parent.add_child(root)
+	return root
+
+
+## まん中の こい ところの 形（白、すけぐあいが 形。160×90 を 画面いっぱいに のばす）
+static func room_mask() -> ImageTexture:
+	if _room_mask != null:
+		return _room_mask
+	var w := 160
+	var h := 90
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var k := Vector2(1280.0 / w, 720.0 / h)
+	for y in h:
+		for x in w:
+			var p := Vector2((x + 0.5) * k.x - 640.0, (y + 0.5) * k.y - 360.0).abs()
+			var dx := clampf((p.x - ROOM_CENTER_HALF.x) / ROOM_CENTER_FEATHER.x, 0.0, 1.0)
+			var dy := clampf((p.y - ROOM_CENTER_HALF.y) / ROOM_CENTER_FEATHER.y, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, (1.0 - maxf(dx, dy)) * ROOM_CENTER))
+	_room_mask = ImageTexture.create_from_image(img)
+	return _room_mask

@@ -9,6 +9,8 @@ extends "res://src/ui/flow_screen.gd"
 const ROW_SIZE := Vector2(540, 104)
 const RIGHT_SIZE := Vector2(570, 580)
 const DIFFICULTY := ["", "かんたん", "ふつう", "むずかしい"]
+const FULL_BODY := Vector2(120, 180)     # 右の パネルの 患者の 全身の 絵（1200×1800 を 縮める。右の 字の 列と 同じ 高さ：いちばん 長い ひとこと（3 話）で つづきからの ボタンが ふえても 580 に 入る）
+const DIFF_BLUE := Color(0.3, 0.55, 0.8)
 
 var selected_id := ""
 var main_btn: Button = null       # しんさつ スタート！／つづきから ▶（テストが 見る）
@@ -19,6 +21,10 @@ var rows: Dictionary = {}         # ep_id -> 行の ボタン
 var _row_boxes: Dictionary = {}   # ep_id -> 行の 中身（はみ出しの 検査用）
 var _panel: PanelContainer
 var _right: VBoxContainer
+var _scroll: ScrollContainer
+var pointer: Control = null       # えらんだ 行から 右の パネルへの くさび（テストが 見る）
+var diff_chip: Control = null     # むずかしさの ふだ（テストが 見る）
+var stars_chip: Control = null    # この 話で あつめた ほしの ふだ（テストが 見る）
 
 
 func _ready() -> void:
@@ -33,6 +39,8 @@ func _ready() -> void:
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
+	_scroll = scroll
+	scroll.get_v_scroll_bar().value_changed.connect(func(_v): if pointer: pointer.queue_redraw())
 	# 行の まわりに すきま（フォーカスの わくが スクロールの ふちで 切れない ように）
 	var pad := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -73,8 +81,16 @@ func _ready() -> void:
 			one.draw_texture_rect(star_pic, Rect2(Vector2(15, 16) - Vector2(side, side) * 0.5, Vector2(side, side)), false)
 		else:
 			one.draw_colored_polygon(T.star_points(Vector2(15, 16), 15), T.YELLOW))
+	one.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	th.add_child(one)
-	th.add_child(T.label("あつめた ほし　%d / %d" % [SaveData.total_stars(), EpisodeDB.EPISODES.size() * 3], 22))
+	# 「あつめた ほし」は 右の パネルの ふだ（この 話の ほし）にも ある。こちらは ぜんぶの 数なので、数を 大きく 見せる
+	var word := T.label("あつめた ほし", 20)
+	word.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	th.add_child(word)
+	var count := T.label("%d / %d" % [SaveData.total_stars(), EpisodeDB.EPISODES.size() * 3], 30)
+	count.name = "TotalCount"
+	count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	th.add_child(count)
 	box.add_child(total)
 
 	# 右：えらんだ カルテ（_select() が 作りなおす）
@@ -83,8 +99,16 @@ func _ready() -> void:
 	_panel.size = RIGHT_SIZE
 	box.add_child(_panel)
 	_right = VBoxContainer.new()
-	_right.add_theme_constant_override("separation", 8)
+	_right.add_theme_constant_override("separation", 4)
 	_panel.add_child(_right)
+	# えらんだ 行と パネルを つなぐ くさび（行と パネルの 上に 描く。押せない）
+	pointer = Control.new()
+	pointer.name = "ChosenPointer"
+	pointer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pointer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pointer.draw.connect(_draw_pointer)
+	box.add_child(pointer)
+	_panel.resized.connect(pointer.queue_redraw)
 	_select(_default_id(), true)
 
 
@@ -163,7 +187,11 @@ func _make_row(ep: Dictionary) -> Button:
 	return b
 
 
-## 行の 色：クリアずみ ＝ 黄色、開いている ＝ 水色、まだ ＝ 灰色（テーマの disabled）。えらんだ 行は ふちを 太く こく
+## 行の 色：クリアずみ ＝ 黄色、開いている ＝ 水色、まだ ＝ 灰色（テーマの disabled）。色は 行の ようす だけを 言う。
+## えらんだ 行は 色に たよらない しるしを 3 つ：こい 太い ふち（INK）・下の かげ（うき上がる）・右の パネルへ つながる
+## 白い くさび（pointer。「この 行の 話が 右に ある」）。灰色に した 画面でも わかる（テストと 撮影で 見た）
+const CHOSEN_BORDER := 6
+const CHOSEN_SHADOW := Color(0.2, 0.1, 0.15, 0.35)
 func _style_rows() -> void:
 	for id in rows.keys():
 		var b: Button = rows[id]
@@ -171,20 +199,74 @@ func _style_rows() -> void:
 			continue
 		var bg := T.YELLOW if SaveData.is_cleared(id) else T.SKY
 		var border := T.YELLOW_DARK if SaveData.is_cleared(id) else Color(0.3, 0.55, 0.8)
-		var w := 6 if id == selected_id else 3
-		if id == selected_id:
-			border = border.darkened(0.25)
+		var chosen: bool = id == selected_id
+		var w := CHOSEN_BORDER if chosen else 3
+		if chosen:
+			border = T.INK
 		# えらんで いない 行は 色の ボタンの 絵（えらんだ 行は ふちが 太く こいので StyleBoxFlat。絵が あれば 下の ふちを 厚く して 列を そろえる）
 		var pic := T.slice("button_yellow_9" if SaveData.is_cleared(id) else "button_sky_9", T.rounded(bg, 22, 3, border))
-		var normal: StyleBox = pic if w == 3 else T.raised_like(pic, T.rounded(bg, 22, w, border))
+		var normal: StyleBox = pic if not chosen else T.raised_like(pic, _lifted(T.rounded(bg, 22, w, border)))
+		var hover: StyleBoxFlat = T.raised_like(pic, T.rounded(bg.lightened(0.12), 22, w, border))
+		if chosen:
+			hover = _lifted(hover)
 		b.add_theme_stylebox_override("normal", normal)
-		b.add_theme_stylebox_override("hover", T.raised_like(pic, T.rounded(bg.lightened(0.12), 22, w, border)))
+		b.add_theme_stylebox_override("hover", hover)
 		b.add_theme_stylebox_override("pressed", T.rounded(bg.darkened(0.08), 22, w, border))
+		b.add_theme_stylebox_override("focus", T.focus_ring(22) if not chosen else _chosen_focus())
+	if pointer != null:
+		pointer.queue_redraw()
+
+
+## えらんだ 行の かげ（下へ 6 px。行の 中身の 位置は 変えない）
+static func _lifted(sb: StyleBoxFlat) -> StyleBoxFlat:
+	sb.shadow_color = CHOSEN_SHADOW
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0, 6)
+	return sb
+
+
+## えらんだ 行に フォーカスが ある ときの わく（ふちが こいので 少し 外へ）
+static func _chosen_focus() -> StyleBoxFlat:
+	var f := T.focus_ring(22)
+	f.set_expand_margin_all(8)
+	return f
+
+
+## えらんだ 行から 右の パネルへの くさび（白に こい ふち）。行が スクロールで 見えない ときは 描かない
+func _draw_pointer() -> void:
+	var r := pointer_rect()
+	if r.size == Vector2.ZERO:
+		return
+	var x0 := r.position.x
+	var x1 := r.end.x
+	var y := r.get_center().y
+	var top := PackedVector2Array([Vector2(x0, y - POINTER_ROW), Vector2(x1, y - POINTER_PANEL)])
+	var bot := PackedVector2Array([Vector2(x0, y + POINTER_ROW), Vector2(x1, y + POINTER_PANEL)])
+	pointer.draw_colored_polygon(PackedVector2Array([top[0], top[1], bot[1], bot[0]]), Color.WHITE)
+	pointer.draw_polyline(top, T.INK, 4.0, true)
+	pointer.draw_polyline(bot, T.INK, 4.0, true)
+
+
+## くさびの 箱（pointer の 座標。行の 右の ふちから パネルの 左の ふちまで、高さは 行の まん中。見えない ときは 空）
+const POINTER_ROW := 16.0     # 行の がわの はんぶんの 高さ
+const POINTER_PANEL := 30.0   # パネルの がわの はんぶんの 高さ
+func pointer_rect() -> Rect2:
+	if pointer == null or not rows.has(selected_id) or _scroll == null:
+		return Rect2()
+	var row: Rect2 = rows[selected_id].get_global_rect()
+	var vis := _scroll.get_global_rect()
+	if row.get_center().y < vis.position.y + 10.0 or row.get_center().y > vis.end.y - 10.0:
+		return Rect2()
+	var inv := pointer.get_global_transform().affine_inverse()
+	var a: Vector2 = inv * Vector2(row.end.x - 3.0, row.get_center().y)
+	var b: Vector2 = inv * Vector2(_panel.get_global_rect().position.x + 5.0, row.get_center().y)
+	return Rect2(Vector2(a.x, a.y - POINTER_PANEL), Vector2(b.x - a.x, POINTER_PANEL * 2.0))
 
 
 ## 右の パネルと 行の 中身が はみ出して いないか（テストが 見る）
 func fits() -> bool:
-	if _panel.get_combined_minimum_size().y > RIGHT_SIZE.y:
+	var pm := _panel.get_combined_minimum_size()
+	if pm.y > RIGHT_SIZE.y or pm.x > RIGHT_SIZE.x:
 		return false
 	for id in _row_boxes.keys():
 		var m: Vector2 = _row_boxes[id].get_combined_minimum_size()
@@ -221,38 +303,38 @@ func _select(id: String, go_to_start: bool) -> void:
 	var col: Color = who["color"]
 	var cleared := SaveData.is_cleared(id)
 	var flags := SaveData.star_flags(id)
-	# 上：患者の 顔 ＋ 番号・だいめい・患者の 名前
+	# 上：患者の 全身の 絵（無ければ 顔）＋ 番号・だいめい・患者の 名前・むずかしさの ふだ・あつめた ほしの ふだ
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 16)
 	_right.add_child(head)
-	# 右は そうだんの ひとこと（こまって いる とき）なので、顔は いつも sick。げんきに なった 顔は 左の 行に 出る
-	head.add_child(T.portrait(ep["patient"], "sick", Vector2(120, 120), col))
+	# 右は そうだんの ひとこと（こまって いる とき）なので、絵は いつも sick。げんきに なった 顔は 左の 行に 出る
+	var body := T.portrait(ep["patient"], "sick", FULL_BODY, col, true)
+	body.name = "PatientBody"
+	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(body)
 	var hv := VBoxContainer.new()
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
-	hv.add_theme_constant_override("separation", 0)
+	hv.add_theme_constant_override("separation", 2)
 	head.add_child(hv)
-	hv.add_child(T.label("カルテ %d" % ep["no"], 20, T.GREY))
-	hv.add_child(T.body(ep["title"], 36 if String(ep["title"]).length() < 12 else 28, T.INK, false))
-	hv.add_child(T.label("かんじゃさん： %s" % who["name"], 22, col.darkened(0.45)))
+	# 「カルテ 3」と 患者の 名前は 1 行（たての あきを へらす）
+	var meta := HBoxContainer.new()
+	meta.add_theme_constant_override("separation", 14)
+	meta.add_child(T.label("カルテ %d" % ep["no"], 20, T.GREY))
+	meta.add_child(T.label("かんじゃさん： %s" % who["name"], 20, col.darkened(0.45)))
+	hv.add_child(meta)
+	hv.add_child(T.body(ep["title"], 32 if String(ep["title"]).length() < 10 else 28, T.INK, false))
+	# むずかしさ と あつめた ほし は べつの ふだ（ほしを むずかしさの 行に ならべると、ほしが むずかしさに 見えた）
+	diff_chip = _difficulty_chip(clampi(int(ep["difficulty"]), 1, 3))
+	hv.add_child(diff_chip)
+	stars_chip = _stars_chip(flags)
+	hv.add_child(stars_chip)
 	# そうだんの ひとこと（患者が 話す 最初の ページ）
 	var line := EpisodeDB.select_line(ep)
 	var bubble := PanelContainer.new()
 	bubble.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 22, 4, EpisodeDB.speaker(line["who"])["color"]))
-	bubble.add_child(T.body(line["text"], 22))
+	bubble.add_child(T.body(line["text"], 21))
 	_right.add_child(bubble)
-	# むずかしさと ほし（1 行に ならべる）。上と 下に のびる すきまを 入れて、あいた 所の まん中に 置く
-	# （ボタンが 少ない 話で、下だけ 大きく 空かない ように）
-	var sp0 := Control.new()
-	sp0.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_right.add_child(sp0)
-	var info := HBoxContainer.new()
-	info.add_theme_constant_override("separation", 20)
-	var diff := T.label("むずかしさ： " + DIFFICULTY[clampi(int(ep["difficulty"]), 1, 3)], 22)
-	diff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.add_child(diff)
-	info.add_child(T.stars(flags, 20.0, 10.0))
-	_right.add_child(info)
 	var sp := Control.new()
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_right.add_child(sp)
@@ -305,9 +387,78 @@ func _select(id: String, go_to_start: bool) -> void:
 		b.focus_neighbor_right = b.get_path_to(subs[i + 1]) if i + 1 < subs.size() else NodePath(".")
 	main_btn.focus_neighbor_bottom = main_btn.get_path_to(subs[0]) if not subs.is_empty() else NodePath(".")
 	focus_target = main_btn
+	_grow_body.call_deferred(body, id)
 	if go_to_start:
 		main_btn.grab_focus()
 		lock()
+
+
+## 患者の 全身を、パネルに あきが ある だけ 大きく する（ひとことが みじかい 話・ボタンが 少ない ときに 下が がらんと しない）。
+## いちばん 窮屈な とき（3 話の ながい ひとこと ＋ つづきから）は FULL_BODY の まま。FULL_BODY_MAX まで
+const FULL_BODY_MAX := Vector2(200, 300)
+func _grow_body(body: Control, id: String) -> void:
+	if not is_instance_valid(body) or id != selected_id:
+		return
+	var free := RIGHT_SIZE.y - _panel.get_combined_minimum_size().y - 6.0
+	if free <= 0.0:
+		return
+	var free_w := RIGHT_SIZE.x - _panel.get_combined_minimum_size().x   # よこも パネルから 出ない ぶんだけ
+	var h := minf(minf(FULL_BODY.y + free, FULL_BODY_MAX.y), (body.custom_minimum_size.x + maxf(free_w, 0.0)) * FULL_BODY.y / FULL_BODY.x)
+	if h <= body.custom_minimum_size.y:
+		return
+	body.custom_minimum_size = Vector2(h * FULL_BODY.x / FULL_BODY.y, h)
+	if pointer != null:
+		pointer.queue_redraw()
+
+
+## むずかしさの ふだ：「むずかしさ」＋ まるい 点 3 つ（むずかしさの 数だけ こい 青。ほしの 形を 使わない）＋ ことば
+func _difficulty_chip(level: int) -> PanelContainer:
+	var chip := PanelContainer.new()
+	chip.name = "DifficultyChip"
+	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sb := T.rounded(Color(0.92, 0.96, 1.0), 16, 2, DIFF_BLUE)
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	chip.add_theme_stylebox_override("panel", sb)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	chip.add_child(hb)
+	hb.add_child(T.label("むずかしさ", 18, DIFF_BLUE.darkened(0.35)))
+	var dots := Control.new()
+	dots.name = "Dots"
+	dots.custom_minimum_size = Vector2(58, 24)
+	dots.set_meta("level", level)
+	dots.draw.connect(func():
+		for i in 3:
+			var c := Vector2(9 + i * 20, 12)
+			dots.draw_circle(c, 8.0, DIFF_BLUE.darkened(0.2))
+			dots.draw_circle(c, 5.5, DIFF_BLUE if i < level else Color.WHITE))
+	hb.add_child(dots)
+	hb.add_child(T.label(DIFFICULTY[level], 18, DIFF_BLUE.darkened(0.35)))
+	return chip
+
+
+## この 話で あつめた ほしの ふだ：「あつめた ほし」＋ ほし 3 つ（とった ほしだけ 黄色）
+func _stars_chip(flags: Array) -> PanelContainer:
+	var chip := PanelContainer.new()
+	chip.name = "StarsChip"
+	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sb := T.rounded(Color(1.0, 0.98, 0.88), 16, 2, T.YELLOW_DARK)
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	chip.add_theme_stylebox_override("panel", sb)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	chip.add_child(hb)
+	hb.add_child(T.label("あつめた ほし", 18, T.YELLOW_DARK.darkened(0.45)))
+	var st := T.stars(flags, 13.0, 6.0)
+	st.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(st)
+	return chip
 
 
 ## 右の パネルの ボタン（押しすぎ よけ つき）

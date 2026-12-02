@@ -35,12 +35,19 @@ func locked() -> bool:
 
 ## 全面の 背景を しき、画面の 中央に 固定の 大きさの 入れ物を 置いて 返す。
 ## 入れ物の 中は 1280×720 の ときの 座標で ならべる（画面の 大きさが 変わっても 中央に まとまる）。
+## 背景：画面の 色（bg）の 上に しんりょうじょの へや（T.add_backdrop。絵が 無ければ 色だけ ＝ 前と 同じ）。
+## はなしの 画面（talk.gd）は 自分で へやの 絵（consult_bg）を しくので、ここでは 置かない。
+var backdrop: Control = null   # へやの 絵（無い ときは null。テストが 見る）
+
+
 func make_stage(bg: Color, box := Vector2(1180, 640)) -> Control:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var back := ColorRect.new()
 	back.color = bg
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(back)
+	if not has_method("_add_background"):
+		backdrop = T.add_backdrop(self, bg)
 	var c := Control.new()
 	c.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	c.anchor_left = 0.5

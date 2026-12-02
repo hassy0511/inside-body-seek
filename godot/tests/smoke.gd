@@ -153,6 +153,7 @@ func _ready() -> void:
 			for id in EpisodeDB.ids():
 				if _only_ep == "" or id == _only_ep:
 					await _run_episode(id)
+			await _check_flow_look()
 		if _only_place == "" and _only_ep == "":
 			await _check_skip()
 			await _check_title()
@@ -2518,10 +2519,14 @@ func _check_keys() -> void:
 		return
 	if get_viewport().gui_get_focus_owner() != k.quiz_buttons[0]:
 		_fail("keys: カルテ：クイズの 1 つめに フォーカスが ない")
+	# クイズの ふだは よこ 1 列（パック 5 で たて 3 本の 帯から かえた）：みぎで となりへ、はしでは とまる。うえ・したでは 動かない
 	for i in range(1, k.quiz_buttons.size()):
-		await _tap_expect("ui_down", k.quiz_buttons[i], "クイズ %d つめ" % i)
-	await _tap_expect("ui_down", k.quiz_buttons[-1], "クイズ いちばん 下")
-	await _tap_expect("ui_left", k.quiz_buttons[-1], "クイズ いちばん 下")
+		await _tap_expect("ui_right", k.quiz_buttons[i], "クイズ %d つめ" % i)
+	await _tap_expect("ui_right", k.quiz_buttons[-1], "クイズ いちばん みぎ")
+	await _tap_expect("ui_down", k.quiz_buttons[-1], "クイズ いちばん みぎ")
+	await _tap_expect("ui_up", k.quiz_buttons[-1], "クイズ いちばん みぎ")
+	await _tap_expect("ui_left", k.quiz_buttons[-2], "クイズ ひだりへ")
+	await _tap_expect("ui_right", k.quiz_buttons[-1], "クイズ みぎへ")
 	await _wait_focus()
 	await _tap("ui_accept")
 	await _wait_focus()
@@ -9958,3 +9963,372 @@ func _check_chase_let_go() -> void:
 		_fail("%s: へらした あくだまきんが すぐ 船へ もどって きた（%.1f m）" % [where, closest])
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+# ================================================================ 流れの 画面の 見た目（パック 5）
+## 流れの 画面が どれも しんりょうじょの へやに 置かれ（絵が 無ければ 前の 1 色）、カルテえらびの えらんだ 行の しるし・
+## むずかしさと ほしの べつの ふだ、クイズの 絵と 押せない あいだ、たびの 画面の 船の 絵、さいごの カルテの「ぜんぶ かいけつ」、
+## かえた 画面の フォーカスと 1280×720 を 見る
+const FLOW_ROOM_OFF := ["flow_bg", "flow_room", "zukan_bg"]
+func _check_flow_look() -> void:
+	_info("=== flow look (pack 5) ===")
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	for id in ["ep01", "ep02"]:
+		SaveData.record_clear(id)
+	var room := T.room_art()
+	if room == "":
+		_fail("flow look: へやの 絵（flow_room）が 無い")
+	var shown := 0
+	for off in [false, true]:
+		if off:
+			T.art_off.assign(FLOW_ROOM_OFF)
+		for what in ["select", "guess", "enter", "hop", "exit", "cards", "karte0", "karte1", "karte2", "karte3", "review", "zukan", "consult"]:
+			var scr: Control = await _flow_open(what)
+			if scr == null:
+				_fail("flow look: %s が 開かない" % what)
+				continue
+			var bd = scr.get("backdrop")
+			var tag := "%s%s" % [what, "（絵なし）" if off else ""]
+			if what == "consult":
+				# はなしの 画面は 自分の へや（consult_bg）。流れの へやを かさねない
+				if bd != null:
+					_fail("flow look: はなしの 画面に 流れの へやが かさなった")
+				continue
+			if off:
+				# 絵が 無い とき：前と 同じ（1 色の 紙。へやも ベールも 無い）
+				if bd != null or scr.find_child("Backdrop", true, false) != null:
+					_fail("flow look: %s に 絵が 無いのに へやが ある" % tag)
+				var first: Node = scr.get_child(0)
+				if not (first is ColorRect) or (first as ColorRect).color.a < 1.0:
+					_fail("flow look: %s の いちばん 下が 1 色の 紙で ない" % tag)
+			else:
+				if bd == null or not (bd as Control).is_visible_in_tree():
+					_fail("flow look: %s に へやの 絵が ない" % tag)
+				else:
+					var tr: TextureRect = (bd as Node).get_node_or_null("Room")
+					if tr == null or tr.texture != T.art(room) or tr.get_global_rect().size.x < 1279.0 or tr.get_global_rect().size.y < 719.0:
+						_fail("flow look: %s の へやの 絵が 画面いっぱいで ない" % tag)
+					# へやは 画面の 色の 紙の すぐ 上（パネルや ボタンの 下）
+					if (bd as Node).get_index() != 1:
+						_fail("flow look: %s の へやが いちばん 下の 紙の すぐ 上に ない（%d ばんめ）" % [tag, (bd as Node).get_index()])
+					shown += 1
+			_flow_focus_fit(scr, tag)
+	T.art_off.clear()
+	_info("flow look: room %s on %d screens; without the picture the plain colour as before" % [room, shown])
+	await _check_select_mark()
+	await _check_select_fit_all()
+	await _check_quiz_look()
+	await _check_journey_ship()
+	await _check_journey_overlap()
+	await _check_all_done()
+	Game.show_title()
+	await get_tree().process_frame
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+## 流れの 画面を 1 つ 開いて、押せる ように なるまで まつ
+func _flow_open(what: String) -> Control:
+	match what:
+		"select":
+			Game.show_episode_select()
+		"guess":
+			Game.start_episode("ep01", "guess")
+		"enter":
+			Game.start_episode("ep02", "enter", 0)
+		"hop":
+			Game.start_episode("ep02", "hop", 0)
+		"exit":
+			Game.start_episode("ep02", "exit", EpisodeDB.scene_count("ep02") - 1)
+		"cards":
+			var cf = load("res://src/ui/cards_found.gd").new()
+			cf.setup("mouth", ["mushiba"])
+			Game._set_screen(cf)
+		"karte0", "karte1", "karte2", "karte3":
+			Game.start_episode("ep02", "karte", 0)
+			var k = await _ui_art_unlocked()
+			k._go(int(what.substr(5)))
+		"review":
+			Game.review_karte("ep01")
+		"zukan":
+			Game.show_zukan()
+		"consult":
+			Game.start_episode("ep01", "consult")
+	var scr := await _ui_art_unlocked()
+	for i in 3:
+		await get_tree().process_frame
+	return scr
+
+
+## かえた 画面：押せる ボタンに フォーカスが あり、見えて いる ボタン・パネルが 1280×720 の 中
+func _flow_focus_fit(scr: Control, tag: String) -> void:
+	var fo := get_viewport().gui_get_focus_owner()
+	if not (scr is ZukanScreen):
+		if _focused_button(scr) == null:
+			_fail("flow look: %s で フォーカスが 押せる ボタンに ない（%s）" % [tag, _ctl_name(fo)])
+	elif not (fo is BaseButton):
+		_fail("flow look: %s で フォーカスが ボタンに ない" % tag)
+	if scr.has_method("fits") and not scr.fits():
+		var why = scr._panel.get_combined_minimum_size() if scr is SelectScreen else ""
+		_fail("flow look: %s の 中身が 入りきらない %s" % [tag, why])
+	var view := Rect2(Vector2.ZERO, Vector2(1280, 720)).grow(1.0)
+	for c in scr.find_children("*", "Control", true, false):
+		var ctl := c as Control
+		if not ctl.is_visible_in_tree() or ctl.name in ["Backdrop", "Room", "Veil", "Center"]:
+			continue
+		if ctl is BaseButton or ctl is PanelContainer:
+			if scr is ZukanScreen and scr.scroll.is_ancestor_of(ctl):
+				continue   # ずかんは スクロールの 中
+			if not view.encloses(ctl.get_global_rect()):
+				_fail("flow look: %s の %s が 画面の 外（%s）" % [tag, _ctl_name(ctl), ctl.get_global_rect()])
+				return
+
+
+## カルテえらび：えらんだ 行の しるし（こい 太い ふち・かげ・パネルへの くさび）は えらんだ 行に だけ。行を 変えると ついて いく。
+## むずかしさと あつめた ほしは べつの ふだ（ほしは むずかしさの ふだに 入らない）
+func _check_select_mark() -> void:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.record_clear("ep01")
+	Game.show_episode_select()
+	var s = await _ui_art_unlocked()
+	var ids: Array = []
+	for id in s.rows.keys():
+		if not s.rows[id].disabled:
+			ids.append(id)
+	for want in ids:
+		s._select(want, false)
+		for i in 2:
+			await get_tree().process_frame
+		for id in ids:
+			var sb := (s.rows[id] as Button).get_theme_stylebox("normal")
+			var marked: bool = sb is StyleBoxFlat and (sb as StyleBoxFlat).border_width_left >= s.CHOSEN_BORDER and (sb as StyleBoxFlat).shadow_size > 0 and (sb as StyleBoxFlat).border_color.is_equal_approx(T.INK)
+			if marked != (id == want):
+				_fail("flow look: カルテえらびで %s を えらんだのに %s の ふちと かげが %s" % [want, id, "ある" if marked else "ない"])
+		var pr: Rect2 = s.pointer_rect()
+		var row: Rect2 = s.rows[want].get_global_rect()
+		var pr_g: Rect2 = s.pointer.get_global_transform() * pr
+		if pr.size.x < 10.0 or absf(pr_g.get_center().y - row.get_center().y) > 1.0 or absf(pr_g.position.x - row.end.x) > 6.0 or absf(pr_g.end.x - s._panel.get_global_rect().position.x) > 8.0:
+			_fail("flow look: カルテえらびの くさびが えらんだ 行 %s から パネルへ つながって いない（%s・行 %s）" % [want, pr_g, row])
+		if s.diff_chip == null or s.stars_chip == null or s.diff_chip.get_parent() == s.stars_chip.get_parent() and s.diff_chip.get_parent() is HBoxContainer:
+			_fail("flow look: むずかしさと ほしが 1 つの 行に ならんで いる")
+		elif s.diff_chip.find_children("*", "Control", true, false).any(func(n): return n.name == "StarsArt" or n.get_signal_connection_list("draw").size() > 0 and n.name != "Dots"):
+			_fail("flow look: むずかしさの ふだに ほしが ある")
+		elif s.stars_chip.find_children("*", "Label", true, false).filter(func(l): return String(l.text).begins_with("あつめた ほし")).is_empty():
+			_fail("flow look: ほしの ふだに「あつめた ほし」が ない")
+		if s.diff_chip != null and s.stars_chip != null and s.diff_chip.get_global_rect().intersects(s.stars_chip.get_global_rect()):
+			_fail("flow look: むずかしさと ほしの ふだが かさなる")
+	# 本物の 入力：した で となりの 行へ → しるしも うつる
+	s._select(ids[0], false)
+	s.rows[ids[0]].grab_focus()
+	await _tap("ui_down")
+	await get_tree().process_frame
+	if ids.size() > 1 and s.selected_id != ids[1]:
+		_fail("flow look: カルテえらびで した を おしても えらんだ 行が かわらない（%s）" % s.selected_id)
+	_info("select mark: chosen row border/shadow/pointer follow %s" % [ids])
+
+
+## クイズ：ふだは 3 まい。絵は 1 つの クイズで 3 まい そろう ときだけ（まざると 絵の ある こたえに ひっぱられる）。
+## 絵の ない ふだは 台紙も 大きな 字も なく、しるしと 大きめの 文。開いて 0.2 秒の 押しでは 答えに ならず、1 秒の あとは 答えになる。フォーカスは はじめから Ａ
+func _check_quiz_look() -> void:
+	var want := {"ep01": 0, "ep02": 0, "ep03": 3}   # 絵の ある えらびの 数（QUIZ_CARDS が 3 まい そろうのは ep03 だけ。発注の 絵が 3 まい とどけば 3）
+	# 1 まい 欠けた とき：その クイズは ぜんぶ 絵なし（ep03 の カードの 挿絵を 1 まい 消して 見る）
+	for id in EpisodeDB.ids():
+		SaveData.record_clear(id)
+		for off in ([false, true] if id == "ep03" else [false]):
+			if off:
+				T.art_off.assign(["cards/card_stomach_stage"])
+			Game.start_episode(id, "karte", 0)
+			var k = await _ui_art_unlocked()
+			k._go(2)
+			await get_tree().process_frame
+			var tag := "%s%s" % [id, "（絵 1 まい なし）" if off else ""]
+			if k.quiz_buttons.size() != 3 or get_viewport().gui_get_focus_owner() != k.quiz_buttons[0]:
+				_fail("flow look: %s クイズの ふだ 3 まい・Ａに フォーカスで ない" % tag)
+				T.art_off.clear()
+				continue
+			var pics: int = k.quiz_pics.filter(func(p): return p != "").size()
+			if pics != 0 and pics != 3:
+				_fail("flow look: %s クイズの 絵が %d まい（絵と 絵なしが まざって いる）" % [tag, pics])
+			var w: int = 0 if off else int(want.get(id, -1))
+			if not off and [0, 1, 2].all(func(i): return T.art("quiz/quiz_%s_%d" % [id, i]) != null):
+				w = 3   # 発注の 絵が 3 まい とどいた
+			if w >= 0 and pics != w:
+				_fail("flow look: %s クイズの 絵が %d まい（%d まいの はず）" % [tag, pics, w])
+			for n in 3:
+				var b: Button = k.quiz_buttons[n]
+				var has_pic: bool = b.find_child("QuizPic", true, false) != null
+				var has_plate: bool = b.find_child("Plate", true, false) != null
+				if has_pic != (k.quiz_pics[n] != "") or has_plate != has_pic:
+					_fail("flow look: %s クイズの ふだ %d の 絵と 台紙が ちがう" % [tag, n])
+				if b.find_child("QuizLetter", true, false) != null:
+					_fail("flow look: %s クイズの ふだ %d に 大きな 字（しるしと かさなる）" % [tag, n])
+				if b.find_child("QuizMark", true, false) == null:
+					_fail("flow look: %s クイズの ふだ %d に しるしが ない" % [tag, n])
+				var tx: Label = b.find_child("QuizText", true, false)
+				var fs: int = KarteScreen.QUIZ_TEXT if has_pic else KarteScreen.QUIZ_TEXT_ONLY
+				if tx == null or tx.get_theme_font_size("font_size") != fs:
+					_fail("flow look: %s クイズの ふだ %d の 文の 大きさが %d で ない" % [tag, n, fs])
+				elif tx.get_line_count() > 3 or tx.get_global_rect().end.y > b.get_global_rect().end.y + 0.5:
+					_fail("flow look: %s クイズの ふだ %d の 文が ふだから はみ出す" % [tag, n])
+			# 0.2 秒で 押す：答えに ならない
+			for i in 12:
+				await get_tree().process_frame
+			k.quiz_buttons[k.quiz_answer].pressed.emit()
+			await get_tree().process_frame
+			if k.step != 2:
+				_fail("flow look: %s クイズが 0.2 秒の 押しで 答えに なった" % id)
+				continue
+			if k.quiz_buttons[0].modulate.a >= 0.99 and k.quiz_buttons[2].modulate.a >= 0.99:
+				_fail("flow look: %s クイズの ふだが はじめから ぜんぶ 出て いる（押せない あいだが 見えない）" % id)
+			# 1 秒 たった あと：答えになる
+			for i in int(k.QUIZ_LOCK * 60.0) + 2:
+				await get_tree().process_frame
+			if k.locked():
+				_fail("flow look: %s クイズが %.1f 秒 たっても 押せない" % [id, k.QUIZ_LOCK])
+			_flow_focus_fit(k, "%s クイズ" % tag)
+			T.art_off.clear()
+			k.quiz_buttons[k.quiz_answer].pressed.emit()
+			await get_tree().process_frame
+			if k.step != 3:
+				_fail("flow look: %s クイズが 1 秒の あとでも 答えに ならない" % id)
+	T.art_off.clear()
+	_info("quiz look: pictures all-or-none per quiz %s, %.1fs lock (0.2s press ignored)" % [want, KarteScreen.QUIZ_LOCK])
+
+
+## たびの 画面・みちの ちず：船は 絵（ship_side／ship_three_quarter）。絵が 無ければ 前の コードの 船
+func _check_journey_ship() -> void:
+	for off in [false, true]:
+		if off:
+			T.art_off.assign(["ship_side", "ship_three_quarter"])
+		for what in ["enter", "hop", "exit"]:
+			for frac in [0.5, 1.0]:
+				var scr: Control = await _flow_open(what)
+				scr.freeze_at(frac)
+				var fx: Control = scr._fx
+				fx.set_meta("ui_drawn", [])
+				fx.queue_redraw()
+				await get_tree().process_frame
+				await get_tree().process_frame
+				var drawn: Array = fx.get_meta("ui_drawn", [])
+				fx.remove_meta("ui_drawn")
+				var ship: Array = drawn.filter(func(d): return d.has("tex") and (d["tex"] == JourneyScreen.ship_art("ship_side") or d["tex"] == JourneyScreen.ship_art("ship_three_quarter")) and d["tex"] != null)
+				if off:
+					if not drawn.filter(func(d): return d.has("tex")).is_empty():
+						_fail("flow look: %s の 船の 絵が 無いのに 絵を 描いた" % what)
+				elif ship.is_empty() or ship.size() != drawn.filter(func(d): return d.has("tex")).size():
+					_fail("flow look: %s（%.0f ％）の 船が 絵で ない（%d）" % [what, frac * 100.0, ship.size()])
+				else:
+					var side: float = (ship[0]["rect"] as Rect2).size.x
+					if side < 50.0 or side > 140.0:
+						_fail("flow look: %s の 船の 絵の 大きさが へん（%.0f px）" % [what, side])
+	T.art_off.clear()
+	_info("journey ship: picture on enter/hop/exit; code ship without the picture")
+
+
+## いまの さいごの カルテ（つぎが 無い）：ほしの 段の 主ボタン → 「ぜんぶ かいけつ」の 段（主ボタン「カルテえらびへ」）。読みかえしでは 出ない
+func _check_all_done() -> void:
+	var last: String = EpisodeDB.ids()[-1]
+	for id in EpisodeDB.ids():
+		SaveData.record_clear(id)
+	for review in [false, true]:
+		if review:
+			Game.review_karte(last)
+		else:
+			Game.start_episode(last, "karte", 0)
+		var k = await _ui_art_unlocked()
+		k._go(3)
+		k = await _ui_art_unlocked()
+		var b := _focused_button(k)
+		if b == null:
+			_fail("flow look: ほしの 段で フォーカスが ない")
+			continue
+		b.pressed.emit()
+		k = await _ui_art_unlocked()
+		var want_done: bool = not review and EpisodeDB.next_id(last) == "" and not EpisodeDB.SEASON_COMPLETE
+		if not review and want_done:
+			if not (k is KarteScreen) or k.step != 4:
+				_fail("flow look: さいごの カルテの あとに「ぜんぶ かいけつ」が 出ない")
+				continue
+			for i in 3:
+				await get_tree().process_frame
+			_flow_focus_fit(k, "ぜんぶ かいけつ")
+			var fo := _focused_button(k)
+			if fo == null or not String(fo.text).begins_with("カルテえらびへ"):
+				_fail("flow look: 「ぜんぶ かいけつ」の 主ボタンが「カルテえらびへ」で ない")
+			for e in EpisodeDB.EPISODES:
+				if k.find_child("DoneCard_%s" % e["id"], true, false) == null:
+					_fail("flow look: 「ぜんぶ かいけつ」に %s の 絵が ない" % e["id"])
+		elif k is KarteScreen and k.step == 4:
+			_fail("flow look: 読みかえしで「ぜんぶ かいけつ」が 出た")
+	_info("all done: page after the last chart (not in review)")
+
+
+## カルテえらびの 右の パネル：どの 話でも、いちばん ボタンの 多い 形（つづきから ＋ さいしょから ＋ クイズに もういちど）で 580 に 入る
+func _check_select_fit_all() -> void:
+	for id in EpisodeDB.ids():
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		for e in EpisodeDB.ids():
+			SaveData.record_clear(e)
+		if EpisodeDB.scene_count(id) >= 2:
+			SaveData.set_resume(id, 1, "")
+		Game.show_episode_select()
+		var s = await _ui_art_unlocked()
+		s._select(id, true)
+		for i in 3:
+			await get_tree().process_frame
+		if not s.fits():
+			var parts: Array = s._right.get_children().map(func(c): return "%s %.0f" % [c.get_class(), c.get_combined_minimum_size().y])
+			_fail("flow look: カルテえらびの %s（つづき・クイズ）が パネルに 入らない（%s：%s）" % [id, s._panel.get_combined_minimum_size(), ", ".join(PackedStringArray(parts))])
+
+
+## たびの 画面・みちの ちず（1〜3 話の ぜんぶ）：船は 場所の 名前・ひとことの ふだより 上に 描く。
+## とまった 船（freeze_at 1.0）は 場所の 名前の ふだに かからない、みちの ちずでは「つぎは ここ」の 点と ふだを ふさがない
+func _check_journey_overlap() -> void:
+	var n := 0
+	for id in EpisodeDB.ids():
+		var cases: Array = [["enter", 0], ["exit", EpisodeDB.scene_count(id) - 1]]
+		for i in range(-1, EpisodeDB.scene_count(id) - 1):
+			cases.append(["hop", i])
+		for c in cases:
+			Game.start_episode(id, c[0], c[1])
+			var scr: Control = await _ui_art_unlocked()
+			for k in 3:
+				await get_tree().process_frame
+			var tag := "%s %s:%d" % [id, c[0], c[1]]
+			if not scr.has_method("freeze_at") or scr.get("_fx") == null:
+				continue
+			var fx: Control = scr._fx
+			var chips: Array = []
+			for nm in ["_place_chip", "_cap_chip", "_now_chip", "_next_chip"]:
+				var ch = scr.get(nm)
+				if ch != null:
+					chips.append(ch)
+					if (ch as Control).get_parent() == fx.get_parent() and (ch as Control).get_index() > fx.get_index():
+						_fail("flow look: %s の 船が ふだ %s の 下に 描かれる" % [tag, nm])
+			scr.freeze_at(1.0)
+			fx.queue_redraw()
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var ship: Rect2 = scr.ship_rect
+			if ship.size.x < 1.0:
+				_fail("flow look: %s の 船の 箱が ない" % tag)
+				continue
+			var ship_g: Rect2 = fx.get_global_transform() * ship
+			# 船の 絵の 外がわ（すきとおった ふち）は 1 辺の 1 わり ぐらい。その ぶん 内がわで くらべる
+			var body := ship_g.grow(-ship_g.size.x * 0.1)
+			var watch: Array = []
+			if scr.get("_next_chip") != null:
+				watch = [scr._next_chip]
+				var np: Vector2 = fx.get_global_transform() * scr.next_point()
+				if ship_g.has_point(np):
+					_fail("flow look: %s の とまった 船が「つぎは ここ」の 点を ふさぐ（船 %s・点 %s）" % [tag, ship_g, np])
+			elif scr.get("mode") == "enter":
+				watch = [scr._place_chip]
+			for ch in watch:
+				if (ch as Control).visible and body.intersects((ch as Control).get_global_rect()):
+					_fail("flow look: %s の とまった 船に ふだが かかる（船 %s・ふだ %s）" % [tag, body, (ch as Control).get_global_rect()])
+			n += 1
+	_info("journey overlap: ship above labels, clear of the next mark (%d screens)" % n)

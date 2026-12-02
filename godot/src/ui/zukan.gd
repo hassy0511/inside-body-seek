@@ -11,10 +11,13 @@ var popup: Control = null            # いま 開いている カード（テス
 var new_marks: Dictionary = {}       # "場所id/key" -> まだ 開いて いない しるし（テストが 見る）
 var pills: Array[Button] = []        # 押せる ボタン（読む じゅん。テストが 矢印で たどる）
 var scroll: ScrollContainer
+var backdrop: Control = null         # へやの 絵（無い ときは null。テストが 見る）
 
 ## ボタンの 小さい 絵（カードの 挿絵。無ければ 場所の いろの しるし）。絵は のばさない（よこ長・たて長は 比を たもって まん中）
 const PIC := Vector2(56, 56)
 const KARTE_MARK := Color(1.0, 0.86, 0.35)
+## 段の 見出しの 色（へやの 絵の 上でも 前の 1 色の 紙の ときより 読みやすい こさ：0.9, 0.35, 0.5 → 少し こく）
+const HEAD_PINK := Color(0.84, 0.3, 0.45)
 const UNSEEN := Color(0.82, 0.79, 0.8)
 
 
@@ -24,6 +27,8 @@ func _ready() -> void:
 	bg.color = Color(0.95, 1.0, 0.95)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	# しんりょうじょの へや（本番は ほんだなの 絵 zukan_bg。まにあわせは ほかの 流れの 画面と 同じ へや）
+	backdrop = T.add_backdrop(self, bg.color, "zukan_bg")
 	var back := T.button("← もどる", 24)
 	back.position = Vector2(24, 20)
 	back.pressed.connect(func(): Sfx.play("back"); Game.show_title())
@@ -62,7 +67,7 @@ func _ready() -> void:
 	var total := 0
 	var first_btn: Button = null
 	# 1. カルテの 段（カルテ画面で 紙を 見た 話だけ 開ける）
-	var khead := T.label("カルテ", 28, Color(0.9, 0.35, 0.5))
+	var khead := T.label("カルテ", 28, HEAD_PINK)
 	vb.add_child(khead)
 	_add_karte_icon(khead)
 	var kflow := HFlowContainer.new()
@@ -91,7 +96,7 @@ func _ready() -> void:
 	for sid in EpisodeDB.used_places():
 		var s := StageDB.get_stage(sid)
 		var place_mark := _place_color(s)
-		vb.add_child(T.label("%s（%s）" % [s["name"], s["kanji"]], 28, Color(0.9, 0.35, 0.5)))
+		vb.add_child(T.label("%s（%s）" % [s["name"], s["kanji"]], 28, HEAD_PINK))
 		var flow := HFlowContainer.new()
 		flow.add_theme_constant_override("h_separation", 10)
 		flow.add_theme_constant_override("v_separation", 10)

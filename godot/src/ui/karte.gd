@@ -19,7 +19,7 @@ const PICO_BLUE := Color(0.3, 0.5, 0.75)
 
 var ep: Dictionary
 var opts: Dictionary = {}
-var step := 0                # 0 かいけつ ／ 1 カルテの 紙 ／ 2 クイズ ／ 3 ほし
+var step := 0                # 0 かいけつ ／ 1 カルテの 紙 ／ 2 クイズ ／ 3 ほし ／ 4 ぜんぶ かいけつ（いまの さいごの カルテの あと）
 var panel: PanelContainer
 var quiz_buttons: Array[Button] = []   # クイズの えらび（出した 順。テストが 見る）
 var quiz_answer := -1                  # quiz_buttons の 中の 正解の 番号
@@ -56,11 +56,13 @@ func _ready() -> void:
 	_show()
 
 
-## 中身が パネルに 入って いるか、「もどる」が 紙に かかって いないか（テストが 段ごとに 見る）
+## 中身が パネルに 入って いるか（たても よこも。よこに はみ出すと 紙が ひろがって まん中から ずれる）、
+## 「もどる」が 紙に かかって いないか（テストが 段ごとに 見る）
 func fits() -> bool:
 	if back_btn != null and back_btn.get_global_rect().grow(4.0).intersects(panel.get_global_rect()):
 		return false
-	return panel.get_combined_minimum_size().y <= PANEL_SIZE.y
+	var need := panel.get_combined_minimum_size()
+	return need.y <= PANEL_SIZE.y and need.x <= PANEL_SIZE.x
 
 
 func _show() -> void:
@@ -72,6 +74,7 @@ func _show() -> void:
 		1: _show_sheet()
 		2: _show_quiz()
 		3: _show_stars()
+		4: _show_all_done()
 
 
 func _go(next_step: int) -> void:
@@ -137,19 +140,78 @@ func _main_button(text: String, cb: Callable, parent: Control = null) -> void:
 
 
 # ---------------------------------------------------------------- 段 0：かいけつ
+## 左に げんきに なった 患者の 全身（絵が 無ければ コードの 上半身）、右に リボンの 見出し・だいめい・おれいの ふきだし
+const SOLVED_BODY := Vector2(290, 435)
+const RIBBON_SIZE := Vector2(400, 80)
+const RIBBON_INK := Color("8C5A1F")   # リボンの 上の 字（card.gd と 同じ。ピンクは リボンの 黄色の 上で うすい）
 func _show_solved() -> void:
 	Sfx.play("jingle_karte")   # カルテ かんせいの 短い 曲（音楽の 上に）
-	var head := T.label("かいけつ！", 48, Color(0.9, 0.35, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
-	_vb.add_child(head)
-	_vb.add_child(T.label(_title(), 26, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
 	var k: Dictionary = ep["karte"]
-	_spacer()
+	var who: Dictionary = EpisodeDB.speaker(ep["patient"])
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 24)
+	_vb.add_child(row)
+	var body := T.portrait(ep["patient"], "happy", SOLVED_BODY, who["color"], true)
+	body.name = "SolvedBody"
+	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(body)
+	_pop(body, 0.1)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 8)
+	row.add_child(col)
+	var head := T.label("かいけつ！", 48, Color(0.9, 0.35, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
+	head.name = "SolvedHead"
+	head.custom_minimum_size = Vector2(0, RIBBON_SIZE.y)
+	head.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	col.add_child(head)
+	_add_ribbon(head)
+	col.add_child(T.label(_title(), 26, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(sp)
 	if k.has("thanks"):
-		_speech(ep["patient"], "happy", 200.0, k["thanks"], 32)
+		col.add_child(T.label(who["name"], 20, (who["color"] as Color).darkened(0.45)))
+		var bubble := PanelContainer.new()
+		bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_%s_9" % ep["patient"], T.rounded(Color.WHITE, 22, 4, who["color"])))
+		bubble.add_child(T.body(k["thanks"], 30))
+		col.add_child(bubble)
 	if opts.get("guess_hit", false):
-		_vb.add_child(T.label("★ きみの さいしょの よそう、あたっていたね！", 24, Color(0.75, 0.5, 0.1), HORIZONTAL_ALIGNMENT_CENTER))
-	_spacer()
-	_main_button("カルテを かく ▶", func(): _go(1))
+		var hit := T.body("★ きみの さいしょの よそう、あたっていたね！", 24, Color(0.75, 0.5, 0.1), false)
+		hit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(hit)
+	var sp2 := Control.new()
+	sp2.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(sp2)
+	_main_button("カルテを かく ▶", func(): _go(1), col)
+	(col.get_child(col.get_child_count() - 1) as Control).size_flags_horizontal = Control.SIZE_SHRINK_END   # 主ボタンは 右の 列の 右下
+
+
+## 見出しの うしろの リボンの 絵（ribbon_card。字の 子で、字の 箱は 変えない）。絵が 無ければ 何も しない（前の ピンクの 字）
+func _add_ribbon(head: Label) -> void:
+	var rib := T.icon_rect("ribbon_card", RIBBON_SIZE)
+	if rib == null:
+		return
+	rib.name = "RibbonArt"
+	rib.stretch_mode = TextureRect.STRETCH_SCALE
+	rib.show_behind_parent = true
+	rib.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	rib.offset_left = -RIBBON_SIZE.x * 0.5
+	rib.offset_right = RIBBON_SIZE.x * 0.5
+	rib.offset_top = -RIBBON_SIZE.y * 0.5
+	rib.offset_bottom = RIBBON_SIZE.y * 0.5
+	head.add_child(rib)
+	head.add_theme_color_override("font_color", RIBBON_INK)
+
+
+## ぽよんと 出る（遅れ delay 秒）
+func _pop(c: Control, delay: float) -> void:
+	c.pivot_offset = c.custom_minimum_size * 0.5
+	c.scale = Vector2(0.85, 0.85)
+	var tw := create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(c, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 # ---------------------------------------------------------------- 段 1：カルテの 紙
@@ -220,6 +282,55 @@ const PAPER_GOLD := Color("D9991A")
 
 
 # ---------------------------------------------------------------- 段 2：クイズ
+## えらびは よこに 3 まいの ふだ（よそうの 画面と 同じ ピンク・みどり・きいろ）。絵は 1 つの クイズで 3 まい そろう ときだけ：
+## 発注した こたえの 絵（assets/ui/quiz/quiz_<話>_<えらびの 番号>.png）が 3 まい → 合う ものしりカードの 挿絵（QUIZ_CARDS）が 3 まい
+## → 絵なし（左上の しるし Ａ／Ｂ／Ｃ と 大きめの 文）。1 まいだけ 絵が あると、絵を 見る 子が その こたえに ひっぱられる。
+## 出てから QUIZ_LOCK 秒は 押しても 答えに ならない（ふだが 1 まいずつ ふわっと 出る あいだ。いつもの ▶ の 押しくせで 答えない）。
+## フォーカスは はじめから Ａ（押せる ボタン）に ある。
+const QUIZ_LOCK := 1.0
+const QUIZ_TILE := Vector2(264, 360)
+const QUIZ_PIC := Vector2(232, 190)
+const QUIZ_TEXT := 26          # 絵の ある ふだの 文
+const QUIZ_TEXT_ONLY := 32     # 絵の ない ふだの 文（台紙の ぶんの あきを 文に つかう）
+const QUIZ_COLORS := [T.PINK, T.MINT, T.YELLOW]
+## えらびの 文 → ものしりカードの 挿絵（cards/card_<場所>_<キー>）。合う 絵が ある ものだけ。文が 変わったら その クイズは 絵なしに なる
+const QUIZ_CARDS := {
+	"はブラシ": "cards/card_mouth_summary",
+	"よく かんで ゆっくり たべる": "cards/card_stomach_summary",
+	"かまずに のみこむ": "cards/card_esophagus_food",
+	"ちがう ところの ことも ある": "cards/card_intestine_stage",
+	"かならず い（胃）": "cards/card_stomach_stage",
+	"かならず は（歯）": "cards/card_mouth_tooth",
+}
+var quiz_pics: Array[String] = []   # quiz_buttons ごとの 絵の 名前（"" は 絵なし。テストが 見る）
+
+
+## えらび i（データの 番号）の 絵の 名前（無ければ ""）。3 まい そろう 組だけ 使う（quiz_pic_names）
+static func quiz_pic_name(e: Dictionary, i: int) -> String:
+	return quiz_pic_names(e)[i]
+
+
+## クイズの 3 つの えらびの 絵（データの 番号の 順）。発注した 絵が 3 まい そろえば それ、
+## でなければ ものしりカードの 挿絵が 3 まい そろえば それ（2 つの 画風を まぜない）、どちらも だめなら ぜんぶ ""
+static func quiz_pic_names(e: Dictionary) -> Array[String]:
+	var n: int = (e["quiz"]["choices"] as Array).size()
+	var ordered: Array[String] = []
+	var cards: Array[String] = []
+	for i in n:
+		var o := "quiz/quiz_%s_%d" % [e["id"], i]
+		ordered.append(o if T.art(o) != null else "")
+		var c: String = QUIZ_CARDS.get(String(e["quiz"]["choices"][i]), "")
+		cards.append(c if c != "" and T.art(c) != null else "")
+	if not ordered.has(""):
+		return ordered
+	if not cards.has(""):
+		return cards
+	var none: Array[String] = []
+	none.resize(n)
+	none.fill("")
+	return none
+
+
 func _show_quiz() -> void:
 	var q: Dictionary = ep["quiz"]
 	var top := HBoxContainer.new()
@@ -236,25 +347,99 @@ func _show_quiz() -> void:
 	var order := [0, 1, 2]
 	order.shuffle()   # えらびは 出す たびに まぜる
 	quiz_buttons.clear()
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 16)
+	quiz_pics.clear()
+	var list := HBoxContainer.new()
+	list.alignment = BoxContainer.ALIGNMENT_CENTER
+	list.add_theme_constant_override("separation", 20)
 	_vb.add_child(list)
+	var pics := quiz_pic_names(ep)
 	for n in order.size():
 		var i: int = order[n]
-		var b := T.button("%s　%s" % [MARKS[n], q["choices"][i]], 30)
-		b.custom_minimum_size = Vector2(0, 88)
+		var b := _quiz_tile(n, String(q["choices"][i]), pics[i])
 		b.pressed.connect(func():
 			if not locked():
 				_answer(i == int(q["answer"])))
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		T.colored_button(b, T.SKY, Color(0.3, 0.55, 0.8))
 		list.add_child(b)
 		quiz_buttons.append(b)
 		if i == int(q["answer"]):
 			quiz_answer = n
+		# 1 まいずつ ふわっと 出る（押せない あいだ ＝ QUIZ_LOCK 秒の うちに 出おわる）
+		b.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_interval(0.1 + n * 0.25)
+		tw.tween_property(b, "modulate:a", 1.0, 0.3)
+	# よこ 1 列：ひだり・みぎで となり、うえ・したでは 動かない
+	for n in quiz_buttons.size():
+		var b := quiz_buttons[n]
+		b.focus_neighbor_top = NodePath(".")
+		b.focus_neighbor_bottom = NodePath(".")
+		b.focus_neighbor_left = b.get_path_to(quiz_buttons[n - 1]) if n > 0 else NodePath(".")
+		b.focus_neighbor_right = b.get_path_to(quiz_buttons[n + 1]) if n + 1 < quiz_buttons.size() else NodePath(".")
 	_spacer()
 	set_focus(quiz_buttons[0])
-	lock()
+	lock(QUIZ_LOCK)
+
+
+## クイズの ふだ 1 まい：絵が あれば 上に 白い 台紙と 絵、下に えらびの 文。絵が 無ければ 文だけを 大きめに まん中へ。
+## どちらも 左上に しるしの まる（Ａ／Ｂ／Ｃ）
+func _quiz_tile(n: int, text: String, pic: String) -> Button:
+	var col: Color = QUIZ_COLORS[n % QUIZ_COLORS.size()]
+	var b := Button.new()
+	b.name = "QuizTile%d" % n
+	b.custom_minimum_size = QUIZ_TILE
+	T.colored_button(b, col, col.darkened(0.25))
+	b.set_meta("choice", text)
+	var vb := VBoxContainer.new()
+	vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 16
+	vb.offset_right = -16
+	vb.offset_top = 14
+	vb.offset_bottom = -18
+	vb.add_theme_constant_override("separation", 10)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(vb)
+	var picture: TextureRect = null
+	if pic != "":
+		picture = T.art_rect(pic, QUIZ_PIC - Vector2(12, 12))
+	if picture != null:
+		# 絵の 台紙（白）
+		var plate := PanelContainer.new()
+		plate.name = "Plate"
+		plate.custom_minimum_size = QUIZ_PIC
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var psb := T.rounded(Color(1, 1, 1, 0.92), 18, 0)
+		psb.content_margin_left = 6
+		psb.content_margin_right = 6
+		psb.content_margin_top = 6
+		psb.content_margin_bottom = 6
+		plate.add_theme_stylebox_override("panel", psb)
+		vb.add_child(plate)
+		picture.name = "QuizPic"
+		picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		plate.add_child(picture)
+	quiz_pics.append(pic if picture != null else "")
+	# しるしの まる（Ａ／Ｂ／Ｃ。ふだの 左上。絵の ときは 台紙の かどに かさなる）
+	var badge := Control.new()
+	badge.name = "QuizMark"
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.position = Vector2(6, 4)
+	badge.size = Vector2(48, 48)
+	var mark: String = MARKS[n]
+	badge.draw.connect(func():
+		badge.draw_circle(Vector2(24, 24), 23.0, col.darkened(0.35))
+		badge.draw_circle(Vector2(24, 24), 19.0, Color.WHITE)
+		var f := Game.font_bold if Game.font_bold != null else badge.get_theme_default_font()
+		var w := f.get_string_size(mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+		badge.draw_string(f, Vector2(24 - w * 0.5, 34), mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, T.INK))
+	b.add_child(badge)
+	var t := T.body(text, QUIZ_TEXT if picture != null else QUIZ_TEXT_ONLY, T.INK, false)
+	t.name = "QuizText"
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(t)
+	return b
 
 
 func _answer(correct: bool) -> void:
@@ -296,10 +481,10 @@ func _show_stars() -> void:
 	var sv := VBoxContainer.new()
 	sv.alignment = BoxContainer.ALIGNMENT_CENTER
 	sv.add_theme_constant_override("separation", 4)
-	var stars := T.stars(flags, 38.0, 14.0)
+	var stars := T.stars(flags, STARS_R, 16.0)
 	stars.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	sv.add_child(stars)
-	sv.add_child(T.label("ほし %d こ！" % flags.count(true), 30, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
+	sv.add_child(T.label("ほし %d こ！" % flags.count(true), 34, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
 	mid.add_child(sv)
 	# まだの ほしは「どうすれば とれるか」を そえる（ハートは 場面ごと・回を またいで たまる）
 	# ハートの ほしは とおりみちを 数えない。まだの 場面は 場所の 名前で 書く（場面の 番号は とおりみちが 入ると わかりにくい）
@@ -336,6 +521,8 @@ func _show_stars() -> void:
 	if not review and (has_next or EpisodeDB.SEASON_COMPLETE):
 		hb.add_child(_button("カルテえらびへ", 26, to_select))
 		_main_button("つぎの カルテへ ▶" if has_next else "エンディングへ ▶", func(): finished.emit(true), hb)
+	elif all_done_next():
+		_main_button("つぎへ ▶", func(): _go(4), hb)   # いまの カルテを ぜんぶ おえた：「ぜんぶ かいけつ」の 段へ
 	else:
 		_main_button("カルテえらびへ", to_select, hb)
 	# ほしが ぽよんと 出る
@@ -355,7 +542,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## はなまるの はんこ（stamp_kansei）：「カルテ かんせい！」の 行の 字の 右に、下を 行の 下に そろえて 押す
 ## （上は ピコの ふきだしの 下の あき、下の 行には かからない）。行の ラベルの 子で、行の 大きさは 変えない。
 ## ぽんと 押す 動き。絵が 無ければ 何も しない
-const KANSEI_SIZE := 96.0
+const KANSEI_SIZE := 104.0
 func _add_kansei(row: Label) -> void:
 	var st := T.icon_rect("stamp_kansei", Vector2(KANSEI_SIZE, KANSEI_SIZE))
 	if st == null:
@@ -378,3 +565,72 @@ func _add_kansei(row: Label) -> void:
 
 func _star_row(got: bool, text: String, todo: String) -> Label:
 	return T.label(("● " + text) if got else ("○ " + text + todo), 24, GREEN if got else GREY)
+
+
+## ほしの 段の ほしの 半径（前は 38。さいごの 画面を ごほうびらしく 大きく）
+const STARS_R := 48.0
+
+
+# ---------------------------------------------------------------- 段 4：ぜんぶ かいけつ
+## いま あそべる さいごの カルテ（つぎが 無く、10 話 そろって いない）を ふつうに おえた とき だけ（読みかえしでは 出ない）
+func all_done_next() -> bool:
+	return not opts.get("review", false) and EpisodeDB.next_id(ep["id"]) == "" and not EpisodeDB.SEASON_COMPLETE
+
+
+## ピコの 全身 ＋ どの カルテも はなまるの 絵 ＋ ひとこと ＋ ぜんぶで あつめた ほし。ボタンは「カルテえらびへ」
+## 行の はば（ピコ ＋ 3 まい ＋ あいだ）は 紙の 中に 入る こと（PANEL_SIZE.x。fits() が 見る）
+const DONE_PICO := Vector2(180, 240)
+const DONE_CARD := Vector2(160, 190)
+const DONE_SEP := 12
+func _show_all_done() -> void:
+	Sfx.play("jingle_karte")
+	var head := T.label("いまの カルテは ぜんぶ かいけつ！", 40, Color(0.9, 0.35, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
+	head.name = "AllDoneHead"
+	_vb.add_child(head)
+	_spacer()
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", DONE_SEP)
+	_vb.add_child(row)
+	var pico := T.portrait("pico", "happy", DONE_PICO, EpisodeDB.PICO["color"], true)
+	pico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pico)
+	_pop(pico, 0.0)
+	var n := 0
+	for e in EpisodeDB.EPISODES:
+		var id: String = e["id"]
+		var c := PanelContainer.new()
+		c.name = "DoneCard_%s" % id
+		c.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 18, 4, (EpisodeDB.speaker(e["patient"])["color"] as Color)))
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pic: Control = T.art_rect("cards/card_%s_karte" % id, DONE_CARD)
+		if pic == null:
+			pic = T.portrait(e["patient"], "happy", DONE_CARD, EpisodeDB.speaker(e["patient"])["color"])
+		c.add_child(pic)
+		row.add_child(c)
+		if SaveData.is_cleared(id):
+			var st := T.icon_rect("stamp_kansei", Vector2(64, 64))
+			if st != null:
+				st.stretch_mode = TextureRect.STRETCH_SCALE
+				st.position = DONE_CARD - Vector2(30, 34)
+				st.size = Vector2(64, 64)
+				c.add_child(st)
+				c.sort_children.connect(func(): st.position = c.size - Vector2(56, 58); st.size = Vector2(64, 64))
+		c.custom_minimum_size = DONE_CARD + Vector2(8, 8)
+		_pop(c, 0.15 + n * 0.15)
+		n += 1
+	_spacer()
+	var total := HBoxContainer.new()
+	total.alignment = BoxContainer.ALIGNMENT_CENTER
+	total.add_theme_constant_override("separation", 12)
+	var one: Control = T.icon_rect("star_full", Vector2(44, 44))
+	if one == null:
+		one = Control.new()
+		one.custom_minimum_size = Vector2(44, 44)
+		one.draw.connect(func(): one.draw_colored_polygon(T.star_points(Vector2(22, 22), 20), T.YELLOW))
+	one.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	total.add_child(one)
+	total.add_child(T.label("あつめた ほし　%d / %d" % [SaveData.total_stars(), EpisodeDB.EPISODES.size() * 3], 30))
+	_vb.add_child(total)
+	_spacer()
+	_main_button("カルテえらびへ", func(): finished.emit(false))

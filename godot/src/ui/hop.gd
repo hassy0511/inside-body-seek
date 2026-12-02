@@ -41,6 +41,7 @@ var line: Control             # route_line（テストが 見る）
 var say_text := ""
 var _map: BodyMap
 var _fx: Control
+var ship_rect := Rect2()   # さいごに 描いた 船の 箱（_fx の 中の 座標。テストが 見る）
 var _bubble: PanelContainer
 var _all := PackedVector2Array()    # みち 全体（入れ物の 中の 座標）
 var _hop := PackedVector2Array()    # いまから 動く ところ（from → to）
@@ -99,6 +100,8 @@ func _ready() -> void:
 	box.add_child(_now_chip)
 	_next_chip = _chip("つぎは ここ", BLUE, BLUE.darkened(0.3), Color.WHITE)
 	box.add_child(_next_chip)
+	# 船（_fx）は「いま ここ」「つぎは ここ」の ふだより 上に 描く
+	box.move_child(_fx, _next_chip.get_index())
 	_place_chips()
 	if not stamp.is_empty():
 		var word := EpisodeDB.result_word(stamp)
@@ -313,7 +316,8 @@ func _place_chips() -> void:
 		var side: float = pair[2]
 		c.size = Vector2.ZERO
 		var cs := c.get_combined_minimum_size()
-		var x := pt.x + 30.0 if side > 0.0 else pt.x - 30.0 - cs.x
+		var gap := maxf(30.0, Journey.chip_gap())
+		var x := pt.x + gap if side > 0.0 else pt.x - gap - cs.x
 		x = clampf(x, MAP_POS.x + 4.0, MAP_POS.x + MAP_SIZE.x - cs.x - 4.0)
 		var y := pt.y - cs.y * 0.5
 		# 2 つの 点が たてに ちかい とき：「いま ここ」は 少し 上、「つぎは ここ」は 少し 下へ
@@ -350,15 +354,12 @@ func _draw_fx() -> void:
 			col = YELLOW
 		_fx.draw_circle(p, 13.0, dark)
 		_fx.draw_circle(p, 9.0, col)
-		if i == to:
-			_fx.draw_arc(p, 20.0 + 6.0 * pulse, 0, TAU, 40, dark, 7, true)
-			_fx.draw_arc(p, 20.0 + 6.0 * pulse, 0, TAU, 40, BLUE, 4, true)
 	if from < 0:
 		# 入口の 点
 		_fx.draw_arc(now_point(), 16.0, 0, TAU, 32, dark, 6, true)
 		_fx.draw_arc(now_point(), 16.0, 0, TAU, 32, YELLOW, 3, true)
-	# ミクロごう
-	var pos := Journey._at(_hop, f)
+	# ミクロごう：みちの 少し 上を とぶ（SHIP_OFF。とまった とき「つぎは ここ」の あおい 輪と 左右の ふだを ふさがない）
+	var pos := Journey._at(_hop, f) + ship_off()
 	var moving := f > 0.0 and f < 1.0
 	if moving and _hop.size() >= 2:
 		var ahead := Journey._at(_hop, minf(f + 0.02, 1.0)) - pos
@@ -371,8 +372,24 @@ func _draw_fx() -> void:
 		_heading = lerp_angle(_heading, 0.0, 0.12)
 		pos.y += sin(_t * 3.0) * 1.5
 	_draw_stamp()
-	_fx.draw_circle(pos, 30.0, Color(1, 1, 1, 0.55))
-	Journey.draw_ship(_fx, pos, SMALL, _heading, _flip, _t)
+	_fx.draw_circle(pos, Journey.glow_r(SMALL), Journey.glow_color())
+	Journey.draw_ship(_fx, pos, SMALL, _heading, _flip, _t, moving)
+	var side := Journey.SHIP_PIC * SMALL
+	ship_rect = Rect2(pos - Vector2(side, side) * 0.5, Vector2(side, side))
+	# つぎの 場所の あおい 輪は 船の 上に 描く（とおる ときも かくれない）
+	if at.has(to) and at[to] < _all.size():
+		var np: Vector2 = _all[at[to]]
+		_fx.draw_arc(np, 20.0 + 6.0 * pulse, 0, TAU, 40, dark, 7, true)
+		_fx.draw_arc(np, 20.0 + 6.0 * pulse, 0, TAU, 40, BLUE, 4, true)
+
+
+## 船を みちから ずらす ぶん（船の 絵の とき。上へ 船の 1 辺の 0.75 倍：点の 上に うかぶ。
+## 左右の ふだは 点から Journey.chip_gap() はなれて いるので、船の はばの 中には 来ない）
+const SHIP_OFF := Vector2(0.0, -0.75)
+static func ship_off() -> Vector2:
+	if Journey.ship_art("ship_side") == null:
+		return Vector2.ZERO
+	return SHIP_OFF * Journey.SHIP_PIC * SMALL
 
 
 func _dotted(p: PackedVector2Array) -> void:
