@@ -82,6 +82,7 @@ tools/screenshot.sh "select,consult:ep01+p1,karte:ep02:3+hurt" /tmp/shots/   # �
 - ヘッドレスの 窓は 64×64。画面の はみ出しを 見る テストは 1280×720 に 固定して から（`smoke.gd` の 先頭）。
 - セーブの JSON は 数や 文字が まざる。`== true` で くらべず 型を 見る（`SaveData._yes()`）。
 - ブラウザ版（Web）には、パソコンの フォントの 代わりが 無い。入れて ある フォントに 無い 字は 四角に 化ける。記号は 字で なく 形で 描く（一時停止ボタンは 棒 2 本）。字を 足したら ブラウザ版でも 見る。
+- ブラウザ版の 読みこみの 画面（ゲームが 届く まで。約 90 MB）は `godot/assets/boot_splash.png` と `project.godot` の `boot_splash/bg_color`（タイトルの 上の ピンク）。絵は `tools/make_boot_splash.py` が 作る：すきとおった 地に、題の 字を タイトル画面と 同じ 位置・大きさ・色で 描く（読みこみから タイトルへ そのまま つながる。タイトルの 字を 動かしたら 作りなおす）。下の 4 分の 1 は 読みこみの 棒の ために あける。棒の 色は `export_presets.cfg` の `html/head_include`（CSS。二重引用符は 書けない）。手元の サーバーでは 1 秒で 消える：見る ときは 回線を しぼる（Playwright の `Network.emulateNetworkConditions`。前は Godot の 黒い 画面が 25 秒 出て いたのを だれも 見て いなかった）。
 - 場所の 見た目は `StageDB` の `"look"`（光・きり・面の 色と 画像・あわ・ゆれ。キーの 説明は `src/level/stage_look.gd` の 先頭）。`"look"` が 無い 場所は 前の まま。面の 画像は `godot/assets/textures/stages/tex_<場所>_<floor|wall>.png` を 置くだけ（GLB は 作りなおさない。`.import` は 手で mipmaps を 入れる。口は Codex の 絵で、512 px で 読みこむ。`tools/gen_stage_textures.py` は ある 画像を 上書きしない）。場面の 看板は 板の 絵（`assets/ui/sign_board.png`）に 字を のせる（`level.gd` の `_sign_board()`。幅は 7 m まで）。見た目を 作る ときの 撮影は `godot/tests/stage_view.tscn`（HUD なし・すきな 位置）。
 - この 描画方式（Compatibility）は 色の 計算を 画面の 色の まま する（sRGB と リニアを 変換しない）。頂点の 色で かける 倍率は、見た 目の 色の 比で 書く。自動の LOD は 丸い 形を つぶす ことが ある（pod・stage_mouth は `.import` で 切った）。
 - この 描画方式では まわりの 光・たいよう・ミクロごうの ライトが 別々に 描かれ、画面の 色の まま 足される。とても 弱い たいよう（0.035）でも 色の 約 0.2 ぶん 明るく なる。キャラクターの 色は、色の わかった 球を ゲームの カメラの 位置に 置いて 測る。
