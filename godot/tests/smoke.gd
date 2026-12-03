@@ -249,6 +249,7 @@ func _ready() -> void:
 			await _check_touch_pack()
 			await _check_fight_rewards()
 			await _check_finale_and_clear()
+			await _check_pack_g()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -3341,7 +3342,9 @@ func _eso_put(lvl, prog: float, side: float) -> void:
 
 ## い（胃）の とびら（B5）：なみが ないと しまって 船を まつ（2 つめの なみの 秒 ＋ 0.6 秒まで）。2 だんめ から ふちに ぶつかる
 func _check_eso_door() -> void:
-	# 1. おちて すぐ とびらに つく（ep03・だん 2）：とびらの 25 m 手前で おちる → まって → つぎの なみで とおる
+	# 1. おちて すぐ とびらに つく（ep03・だん 2）：とびらの 4 m 手前で おちる → まって → つぎの なみで とおる。
+	# なにも 押さない（前は ↑ で とびらへ はしらせて いた。なみの 上で ↑ は きかなく なったので、12 m 手前から ながれ
+	# 2 m/s で いくと、つく 前に 2 つめの なみ（second_delay 秒）が とびらを ひらいて しまい、まつ ところが 見えない）
 	_start_eso("ep03")
 	var lvl = Game.level
 	while not lvl.started:
@@ -3349,18 +3352,27 @@ func _check_eso_door() -> void:
 	var peri = lvl.peristalsis
 	var cp: float = peri._cardia["prog"]
 	await _sim_wait(1.2)
-	_eso_put(lvl, cp - 12.0, 0.0)
-	peri.waves[0] = cp - 17.0
+	_eso_put(lvl, cp - 4.0, 0.0)
+	peri.waves[0] = cp - 9.0
 	await _sim_wait(0.1)
 	peri._lose_wave(lvl.path.progress_at(lvl.player.global_position))
 	var t := 0.0
 	var shut_seen := false
+	var at_door := 0.0      # とびらが しまって いて、船が とびらの 3 m 手前より 先に いた 秒（とびらの 前で まった）
+	var shut_pp := -INF     # とびらが しまって いる あいだの 船の いちばん 先
 	while t < 12.0 and not lvl.finished:
-		Input.action_press("move_up")
 		await get_tree().physics_frame
 		t += get_physics_process_delta_time()
 		shut_seen = shut_seen or not peri.door_open
-	Input.action_release("move_up")
+		if not peri.door_open:
+			var spp: float = lvl.path.progress_at(lvl.player.global_position)
+			shut_pp = maxf(shut_pp, spp)
+			if spp > cp - 3.0:
+				at_door += get_physics_process_delta_time()
+	_info("eso door: しまった とびらの 前で まった %.2f 秒、しまって いる あいだの 船の いちばん 先 とびらの %.2f m 手前" % [at_door, cp - shut_pp])
+	# （しまって いる あいだの いちばん 先は 見るだけ：とびらの かべ（DoorPlug）を 消しても 船は とびらの わで 0.98 m 手前に とまる）
+	if at_door < 0.2:
+		_fail("eso door: 船が しまった とびらの 前で まって いない（%.2f 秒）" % at_door)
 	_info("eso door: おちて とびらへ：%s、%.1f 秒で ついた、とびらで まった いちばん %.2f 秒（%.1f ＋ 0.6 まで）、ゲート %s" % ["しまった" if shut_seen else "しまらない", t, peri.door_hold_max, peri.second_delay, peri.gates_text()])
 	if not shut_seen or peri.door_hold_max <= 0.0:
 		_fail("eso door: なみから おちても とびらが しまらない・まって いない")
@@ -14808,3 +14820,339 @@ func _check_cheer_more() -> void:
 		_fail("%s: 顔を 見せる あいだ あみめが のこる／あとで もどらない" % where)
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+# ---------------------------------------------------------------- 見なおし 22c・22d（カメラの 近くの ひろうもの・なみの ↑）
+func _check_pack_g() -> void:
+	if _only_place == "" or _only_place == "mouth":
+		await _check_pickup_near_fade()
+		await _check_pickup_take_opaque()
+	if _only_place == "" or _only_place == "esophagus":
+		await _check_wave_up_same()
+
+
+## ひろうものが まっくらな（ぬけて いない）まま 画面に うつって よい 高さ（画面の 高さに たいする 割合）。船の よこの
+## ハートは 13〜18 %、前は 船が とおりすぎた ハートが カメラの よこで 24〜31 %（200 px）だった
+const PICK_OPAQUE_MAX := 0.20
+
+
+## ひろうものの モデルの 見える 点（世界）。1 つの メッシュから 400 こまで
+static func _pick_points(model: Node3D) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or not m.is_visible_in_tree():
+			continue
+		for sidx in m.mesh.get_surface_count():
+			var arr: PackedVector3Array = m.mesh.surface_get_arrays(sidx)[Mesh.ARRAY_VERTEX]
+			for i in range(0, arr.size(), maxi(1, arr.size() / 400)):
+				out.append(m.global_transform * arr[i])
+	return out
+
+
+## [画面に 入った ぶんの 高さ（割合）, カメラから いちばん 近い 点の きょり, いちばん 遠い 点の きょり]
+func _pick_seen(cam: Camera3D, pts: Array[Vector3]) -> Array:
+	var vs := get_viewport().get_visible_rect().size
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	var near := INF
+	var far := 0.0
+	var cxf := cam.global_transform.affine_inverse()
+	for c in pts:
+		near = minf(near, cam.global_position.distance_to(c))
+		far = maxf(far, cam.global_position.distance_to(c))
+		if (cxf * c).z > -0.05:
+			continue
+		var sp := cam.unproject_position(c)
+		lo = lo.min(sp)
+		hi = hi.max(sp)
+	if lo.x == INF:
+		return [0.0, near, far]
+	var r := Rect2(lo, hi - lo).intersection(Rect2(Vector2.ZERO, vs))
+	return [r.size.y / vs.y, near, far]
+
+
+## その きょりの 画素の こさ（モデルに いま ついて いる 材質の 距離フェード から 読む。ハートの ふちは 見ない。1 ＝ まっくら）。
+## ひろうものの 変数（near_far など）を 読むと、材質に とどけるのを やめても 通った
+static func _pick_alpha(pk, d: float) -> float:
+	for mi in (pk.model as Node3D).find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_active_material(i) as BaseMaterial3D
+			if mat != null and mat.resource_name != "HeartRim" and mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED:
+				var lo := mat.distance_fade_min_distance
+				var hi := mat.distance_fade_max_distance
+				# まどは 逆むき（max < min：遠い ほど うすい）にも なる（pickup.gd の _set_even_fade）
+				return clampf((d - lo) / (hi - lo if absf(hi - lo) > 0.001 else 0.001), 0.0, 1.0)
+	return 1.0
+
+
+## ハートの ふち（HeartRim の 材質）が 見えて いるか。1 ＝ 見える、0 ＝ 消えて いる、-1 ＝ ふちの 無い もの
+static func _pick_rim(pk) -> int:
+	for mi in (pk.model as Node3D).find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_active_material(i) as BaseMaterial3D
+			if mat != null and mat.resource_name == "HeartRim":
+				return 0 if (mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED and mat.distance_fade_min_distance > 900.0) else 1
+	return -1
+
+
+## うしろの 光の いまの こさ（材質の near_alpha）
+static func _pick_glow(pk) -> float:
+	var v = ((pk.halo as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("near_alpha")
+	return float(v) if v != null else 1.0
+
+
+## カメラの 近くを とおる ひろうもの（1 話の 口。ハートは いっぱい ＝ とれない）が、こい（こさ 0.9 いじょう）まま
+## PICK_OPAQUE_MAX より 高く うつらない。2 つの 走り：↑ だけ（乱数 1。前は 船が とおりすぎた ハートが 24 %）と、見なおしの
+## 「うごいて うつ 子」（乱数 5。前は 船の そばで まがる あいだ 1.5 秒 カメラの 4.5 m に いた ハートが 22 %）。
+## ふちと 光は からだに つく：からだが こい（0.9 いじょう）のに ふちが 消える・からだが うすい（0.6 より 下）のに 光が のこる は
+## 失敗。走りに カメラの 近くを とおる ものが 無く なったら（しらべが きかない）失敗に する
+func _check_pickup_near_fade() -> void:
+	for run in [["up", 1], ["child", 5]]:
+		# steer_trace.gd と 同じ はじめかた（まえの しらべの セーブ・タッチの 設定で 走りが かわらない）
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		SaveData.set_setting("touch", "off")
+		Game.test_overrides = {}
+		seed(run[1])
+		Game.start_episode("ep01", "scene", 0)
+		var lvl = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		var t := 0.0
+		var max_all := 0.0
+		var max_opaque := 0.0
+		var worst := ""
+		var glow_bad := 0
+		var rim_bad := 0
+		var rim_worst := ""
+		_pc_reset()
+		while t < (10.0 if run[0] == "up" else 12.0) and not lvl.finished:
+			if run[0] == "up":
+				Input.action_press("move_up")
+			else:
+				_pc_child_step(lvl, lvl.player)
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var cam := get_viewport().get_camera_3d()
+			for pk in get_tree().get_nodes_in_group("pickup"):
+				if not is_instance_valid(pk) or pk.get("_taken") == true or not pk.is_visible_in_tree():
+					continue
+				var seen: Array = _pick_seen(cam, _pick_points(pk.model))
+				var h: float = seen[0]
+				if h <= 0.0:
+					continue
+				# からだの いちばん こい ところ（いちばん 近い 点と いちばん 遠い 点の こい ほう）。画素ごとに ぬくと 手前の はし
+				# だけ ぬけて、のこりは こい まま 画面の かどに いた（いちばん 近い 点だけ 見る しらべは それを 通した）
+				var a := maxf(_pick_alpha(pk, seen[1]), _pick_alpha(pk, seen[2]))
+				max_all = maxf(max_all, h)
+				if a >= 0.9 and h > max_opaque:
+					max_opaque = h
+					worst = "t=%.2f %s きょり %.2f m 高さ %.0f %% こさ %.2f" % [t, pk.kind, seen[1], h * 100.0, a]
+				# からだが ぬけはじめて いるのに うしろの 光が のこって いる（あなから 白い つぶつぶ）
+				if a < 0.6 and _pick_glow(pk) > 0.05:
+					glow_bad += 1
+				# からだは こいのに ふちだけ 消えた（赤い 口に とける。ふちが 1 コマで もどる）
+				if a >= 0.9 and _pick_rim(pk) == 0:
+					rim_bad += 1
+					if rim_worst == "":
+						rim_worst = "t=%.2f きょり %.2f m こさ %.2f" % [t, seen[1], a]
+		Input.action_release("move_up")
+		_pc_release()
+		var where := "1 話の 口 %s（乱数 %d）" % ["↑ だけ" if run[0] == "up" else "うごいて うつ 子", run[1]]
+		_info("pickup near fade: %s：いちばん 高い %.0f %%、こい まま いちばん 高い %.1f %%（%s）、ふちが 先に 消えた %d コマ" % [where, max_all * 100.0, max_opaque * 100.0, worst, rim_bad])
+		if max_all < PICK_OPAQUE_MAX:
+			_fail("pickup near fade: %s で カメラの 近くを とおる ひろうものが ない（いちばん 高くて %.0f %%）。しらべが きかない：べつの 走りを えらぶ" % [where, max_all * 100.0])
+		if max_opaque > PICK_OPAQUE_MAX:
+			_fail("pickup near fade: %s で カメラの 近くの ひろうものが ぬけずに 画面の %.0f %% の 高さで うつった（%.0f %% まで）：%s" % [where, max_opaque * 100.0, PICK_OPAQUE_MAX * 100.0, worst])
+		if glow_bad > 0:
+			_fail("pickup near fade: %s で からだが ぬけはじめた ひろうものの うしろの 光が %d コマ のこった" % [where, glow_bad])
+		if rim_bad > 0:
+			_fail("pickup near fade: %s で からだが こい ハートの ふちが %d コマ 消えた（%s）" % [where, rim_bad, rim_worst])
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## 見なおしの「うごいて うつ 子」（steer_trace.gd の --child と 同じ きまり）：矢印の さす ところへ 本物の キーで。
+## 15° より ずれたら ←→、40° いないなら ↑（てきの 6 m 手前で はなす）。13 m より 近い てきが 0.8 秒 見えたら うつ（1 秒 まつ）。
+## やっつけたら 1.5 秒 なにも しない
+var _pc_aim := 0.0
+var _pc_wait := 0.0
+var _pc_look := 0.0
+var _pc_kills := 0
+
+
+func _pc_reset() -> void:
+	_pc_aim = 0.0
+	_pc_wait = 0.0
+	_pc_look = 0.0
+	_pc_kills = 0
+
+
+func _pc_release() -> void:
+	for k in ["move_left", "move_right", "move_up", "action"]:
+		Input.action_release(k)
+
+
+func _pc_child_step(lvl, p) -> void:
+	var dt := get_physics_process_delta_time()
+	_pc_wait = maxf(_pc_wait - dt, 0.0)
+	_pc_look = maxf(_pc_look - dt, 0.0)
+	var m = lvl._mission("defeat") if lvl.has_method("_mission") else null
+	if m != null and m.current > _pc_kills:
+		_pc_kills = m.current
+		_pc_look = 1.5
+		_pc_aim = 0.0
+	var tp: Vector3 = lvl.current_target_position()
+	var turn := 0.0
+	var go := false
+	if tp != Vector3.INF and _pc_look <= 0.0 and p.control_enabled:
+		var to: Vector3 = tp - p.global_position
+		to.y = 0.0
+		var foe := false
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.get("alive") and (e as Node3D).global_position.distance_to(tp) < 1.0:
+				foe = true
+		var want := 6.0 if foe else 0.0
+		if to.length() > 0.5:
+			var ang: float = p.heading.signed_angle_to(to.normalized(), Vector3.UP)
+			if absf(ang) > deg_to_rad(15.0):
+				turn = signf(ang)
+			go = absf(ang) < deg_to_rad(40.0) and to.length() > want + 0.5
+	for k in [["move_left", turn > 0.0], ["move_right", turn < 0.0], ["move_up", go]]:
+		if k[1]:
+			Input.action_press(k[0])
+		else:
+			Input.action_release(k[0])
+	var sees := false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("alive") and e.get("targetable") and (e as Node3D).global_position.distance_to(p.global_position) < 13.0 \
+				and p.on_screen_clear(e.fx_center()):
+			sees = true
+	_pc_aim = _pc_aim + dt if sees else 0.0
+	Input.action_release("action")
+	if _pc_aim >= 0.8 and _pc_wait <= 0.0 and _pc_look <= 0.0:
+		Input.action_press("action")
+		_pc_wait = 1.0
+
+
+## 船が いま とれる ひろうものは ぬけない：カメラを 船の うしろ 2.2・3.6・5.5・7.7 m に おき、ひろうものを 船の まわり
+## （ひろえる きょりの すぐ 内がわ、8 方向・上下）に おいて、いちばん 近い 点も まっくら・うしろの 光も ふちも そのまま。
+## 船から とおい ひろうものは、カメラから 6 m・12 m では かわらない（ぬけて いない）
+func _check_pickup_take_opaque() -> void:
+	Game.start_episode("ep01", "scene", 0)
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var pk = null
+	for n in get_tree().get_nodes_in_group("pickup"):
+		if n.kind == "heart_item":
+			pk = n
+	if pk == null:
+		_fail("pickup take opaque: 1 話の 口に ハートが ない")
+		Game.unload_level()
+		return
+	pk.set_process(false)
+	var cam := get_viewport().get_camera_3d()
+	var ship: Node3D = lvl.player
+	# ハートが へって いる（この ハートを とれる）
+	lvl.player.hearts = 1
+	var back: Vector3 = (cam.global_position - ship.global_position)
+	back.y = 0.0
+	back = back.normalized()
+	var bad := 0
+	var tried := 0
+	for cd in [2.2, 3.6, 5.5, 7.7]:
+		cam.global_position = ship.global_position + back * cd + Vector3.UP * 1.2
+		cam.look_at(ship.global_position)
+		for k in 8:
+			for up in [-0.3, 0.0, 0.5]:
+				var dir := back.rotated(Vector3.UP, TAU * k / 8.0)
+				pk.global_position = ship.global_position + dir * (Pickup.TAKE_REACH - 0.05) + Vector3.UP * up
+				pk.update_near_fade()
+				var seen: Array = _pick_seen(cam, _pick_points(pk.model))
+				var a := _pick_alpha(pk, seen[1])
+				var glow := _pick_glow(pk)
+				var rim_gone := _pick_rim(pk) == 0
+				tried += 1
+				if a < 0.999 or glow < 0.999 or rim_gone:
+					bad += 1
+					if bad <= 3:
+						_fail("pickup take opaque: カメラ %.1f m・%d 方向：とれる ハートが ぬけた（こさ %.2f、光 %.2f、ふち %s、いちばん 近い %.2f m）" % [cd, k, a, glow, "なし" if rim_gone else "あり", seen[1]])
+	# 船から とおい ものは 6 m・12 m で そのまま（カメラは 船の うしろ 5.5 m、ひろうものは 船の 前の よこ）
+	cam.global_position = ship.global_position + back * 5.5 + Vector3.UP * 1.2
+	cam.look_at(ship.global_position)
+	# ハートが へって いる（とれる）ときも、いっぱい（とれない）ときも
+	for hearts in [1, 3]:
+		lvl.player.hearts = hearts
+		for d in [6.0, 12.0]:
+			var side := back.cross(Vector3.UP).normalized()
+			pk.global_position = cam.global_position - back * sqrt(maxf(d * d - 9.0, 0.0)) + side * 3.0 - Vector3.UP * 1.2
+			pk.update_near_fade()
+			var seen: Array = _pick_seen(cam, _pick_points(pk.model))
+			var a := _pick_alpha(pk, seen[1])
+			var glow := _pick_glow(pk)
+			var rim_gone := _pick_rim(pk) == 0
+			if a < 0.999 or glow < 0.999 or rim_gone:
+				_fail("pickup take opaque: ハート %d こで カメラから %.0f m の ハートが かわった（こさ %.2f、光 %.2f、ふち %s）" % [hearts, d, a, glow, "なし" if rim_gone else "あり"])
+	# とれない ハート（ハートは いっぱい）は 船の そばでも カメラの 4.5 m で ほぼ ぬけて いる（見なおしの「うごいて うつ 子」の 1.5 秒）
+	lvl.player.hearts = 3
+	var side2 := back.cross(Vector3.UP).normalized()
+	pk.global_position = ship.global_position + side2 * 1.5 - Vector3.UP * 0.6
+	# いちばん 近い 点が カメラの 4.5 m に なる まで ずらす
+	var seen_i: Array = _pick_seen(cam, _pick_points(pk.model))
+	for it in 3:
+		pk.global_position += (pk.model.global_position - cam.global_position).normalized() * (4.5 - float(seen_i[1]))
+		seen_i = _pick_seen(cam, _pick_points(pk.model))
+	pk.update_near_fade()
+	var a_i := _pick_alpha(pk, seen_i[1])
+	_info("pickup take opaque: とれない ハート（船から %.1f m、いちばん 近い %.2f m）の こさ %.2f" % [pk.global_position.distance_to(ship.global_position), seen_i[1], a_i])
+	if a_i > 0.3:
+		_fail("pickup take opaque: とれない ハートが 船の そばで カメラの %.2f m に いて ぬけて いない（こさ %.2f）" % [seen_i[1], a_i])
+	_info("pickup take opaque: とれる ハート %d / %d が まっくら" % [tried - bad, tried])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## なみの しょくどうでは ↑ も ↓ も きかない：なにも しない・↑ だけ・↓ だけ が 同じ 走りに なる（ゲート・おちた かず・
+## とびらの ふち・つく 時間 0.2 秒 いない）。前は ↑ で なみに つかまる ところが 3.7 m 先に なり、3 話で ゲートが 1 つ へって
+## とびらの ふちに ぶつかった（見なおし 22d）。乱数と だえきを きめて くらべる
+func _check_wave_up_same() -> void:
+	for sc in [["ep03", 1, 2], ["ep02", 1, 0]]:
+		var rows := {}
+		for act in ["", "move_up", "move_down"]:
+			seed(7)
+			rows[act] = await _wave_run(sc[0], sc[1], act, sc[2])
+		var n: Dictionary = rows[""]
+		for act in ["move_up", "move_down"]:
+			var r: Dictionary = rows[act]
+			var where := "wave %s:%d だえき %d %s" % [sc[0], sc[1], sc[2], act]
+			_info("%s: %.2f 秒 ゲート %s おちた %d ふち %d（なにも しない：%.2f 秒 %s %d %d）" % [where, r["t"], r["gates"], r["falls"], r["rims"], n["t"], n["gates"], n["falls"], n["rims"]])
+			if r["gates"] != n["gates"] or r["falls"] != n["falls"] or r["rims"] != n["rims"] or absf(float(r["t"]) - float(n["t"])) > 0.2 or not r["done"]:
+				_fail("%s が なにも しない と ちがう 走りに なった（なみの 上で ↑↓ は きかない はず）" % where)
+	Game.unload_level()
+
+
+func _wave_run(ep_id: String, scene: int, act: String, saliva: int) -> Dictionary:
+	Game.test_overrides = {"saliva": saliva}
+	Game.start_episode(ep_id, "scene", scene)
+	Game.test_overrides = {}
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var peri = lvl.peristalsis
+	var t := 0.0
+	while t < 60.0 and not lvl.finished:
+		if act != "":
+			Input.action_press(act)
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	if act != "":
+		Input.action_release(act)
+	return {"done": lvl.finished, "t": t, "gates": peri.gates_text(), "falls": peri.falls, "rims": peri.rim_bumps}

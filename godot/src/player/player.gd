@@ -286,6 +286,9 @@ func _physics_process(delta: float) -> void:
 				dir = _steer_input(input, delta)
 			else:
 				input = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+				if _wave_ride():
+					# なみの しょくどうは ↑↓ が きかない（なみが はこぶ。←→ で よける）。ななめの スティックの よこは そのまま
+					input.y = 0.0
 				dir = _camera_relative(input)
 				if lead_side != 0.0 and absf(input.x) < 0.05:
 					dir = _lead_sideways(dir)
@@ -626,6 +629,14 @@ func _free_step(dir: Vector3, want: float) -> float:
 	if (g["normal"] as Vector3).y < 0.3:
 		return 0.0
 	return dist
+
+
+## なみに のる しょくどう（peristalsis の ある くだ）か。ここでは ↑↓ を 読まない：なみに のる 前に ↑ で 11 m/s で
+## 先へ 出ると（なにも しない 船は ながれの 2 m/s）、なみに つかまる 所が 3.7 m 先に なり、よこの ゆれの 道すじが
+## まるごと かわって、なにも しない 子より ゲートが へり、とびらの ふちに ぶつかった（見なおし 22d）。のって いる
+## あいだも、カメラの 前（道の 向きから 数度 ずれる）へ おす ぶんが よこに のこって いた。↓ も なみに のる 前は 下がった
+func _wave_ride() -> bool:
+	return _tube_heads() and level.get("peristalsis") != null
 
 
 ## くだの 場所で 船の 向きを 道に そわせるか（道の ある くだ）。自動操縦でも

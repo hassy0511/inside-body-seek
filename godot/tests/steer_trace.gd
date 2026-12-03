@@ -57,6 +57,19 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##             画面の 外か カメラの うしろに 出た 点の 数・見えて いる 字の 箱）を 書き、--out の 下に 0.1・0.5・1.2 秒の 絵（clear_*.png）
 ##   --finale-shots  --out の 下に、はじめて 出て 2.3 秒・1 回め 当たって 0.1 秒・2 回め 出て 1.0 秒・やっつけて 0.15 秒の 絵（fin_*.png）
 ##   --finale-peek-at=秒  出て から 撮る までの 秒を 1 回め・2 回め とも これに（自動操縦は 出て 1 秒 たたずに 当てるので 0.75）
+##   --pick-log  ひろうもの（pickup.gd）と だえきの しずくの 画面での 大きさ：「PICK t= kind= dc= dn= h= w= a=」（画面に
+##             うつった 高さが 画面の 8 % より 大きい コマ。dc ＝ カメラから まん中、dn ＝ カメラから いちばん 近い ところ（m）、
+##             h・w ＝ 画面に 入った ぶんの 高さ・はば（画面の 高さに たいする %）、a ＝ いちばん 近い ところの こさ（あみめの 割合））・
+##             「TAKE t= kind= dc= dn= ship=」（ひろった コマ。ship ＝ カメラから 船）。おわりに「PICK END max_h= max_h_opaque= min_take_dc= min_take_dn=」
+##             （あとから 足した：PICK の 行の おわりに「rim=」（ハートの ふちが 見えて いるか 1/0。ふちの 無い ものは -）・「halo=」
+##             （うしろの 光の こさ）、PICK END の おわりに「max_h_a09=」（こさ 0.9 いじょうの コマの いちばん 高い）・
+##             「rim_pop=」（からだが こさ 0.9 いじょうなのに ふちが 消えて いた コマの かず）、PICK の 行の「af=」・PICK END の
+##             「max_h_far09=」（いちばん 遠い 角の こさも 見た こさ 0.9 いじょうの コマの いちばん 高い。画素ごとに ぬくと 手前の
+##             はしだけ ぬけて 遠い がわは こい まま））
+##   --ride-log  しょくどうの なみの 上の 船を 1 コマずつ：「RIDE t= m= side= va= vs= vy= ride= carry= cam= head= in=」（道の m・
+##             まんなかからの よこ・道に そった はやさ・よこの はやさ・上下の はやさ・のって いるか・carry_exact・カメラと 船の
+##             向きの 道からの ずれ（度）・押して いる 入力）。↑ と なにも しない を 1 コマずつ くらべる ため
+##   --hearts=N  はじめの ハートを N こに する（ハートの ひろうものは ハートが へって いる ときだけ ひろえる：ひろう ところを はかる）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -183,6 +196,12 @@ func _ready() -> void:
 		elif a == "--finale-shots":
 			_finale_shots = true
 			_finale_log = true
+		elif a == "--pick-log":
+			_pick_log = true
+		elif a == "--ride-log":
+			_ride_log = true
+		elif a.begins_with("--hearts="):
+			_hearts = int(a.substr(9))
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -274,6 +293,10 @@ func _ready() -> void:
 		await get_tree().physics_frame
 	if _clear_shots:
 		Game.testing = false   # クリアの おいわいを ほんとうの 長さ（1.6〜2.5 秒）見せる（テストの ときは 0.2 秒）
+	if _hearts >= 0:
+		p.hearts = _hearts
+		if p.has_signal("hearts_changed"):
+			p.hearts_changed.emit(p.hearts)
 	var t := 0.0
 	if _dark_until > 0.0:
 		RenderingServer.render_loop_enabled = false
@@ -320,6 +343,10 @@ func _ready() -> void:
 					fimg.save_png(ffile)
 					print("saved " + ffile)
 					_fin_due.pop_front()
+			if _pick_log and is_instance_valid(lvl):
+				_pick_step(t, lvl, p)
+			if _ride_log and is_instance_valid(lvl):
+				_ride_step(t + get_physics_process_delta_time(), lvl, p)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
@@ -379,6 +406,8 @@ func _ready() -> void:
 	if _finale_log:
 		_finale_close(t)
 		print("FINALE END t=%.2f outs=%d pops=%d" % [t, _fin_n, _fin_pops])
+	if _pick_log:
+		print("PICK END max_h=%.1f max_h_opaque=%.1f min_take_dc=%.2f min_take_dn=%.2f takes=%d max_h_a09=%.1f rim_pop=%d max_h_far09=%.1f" % [_pk_max_h, _pk_max_h_opaque, _pk_min_dc, _pk_min_dn, _pk_takes, _pk_max_h_09, _pk_rim_pop, _pk_max_h_far09])
 	if _eso_log and is_instance_valid(lvl) and lvl.get("peristalsis") != null:
 		var pe = lvl.peristalsis
 		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result])
@@ -1085,3 +1114,202 @@ func _clear_step(dt: float, lvl) -> void:
 		img.save_png(file)
 		print("saved " + file)
 		_clear_due.pop_front()
+
+
+# ---------------------------------------------------------------- --pick-log
+var _pick_log := false
+var _pk_max_h := 0.0
+var _pk_max_h_opaque := 0.0
+var _pk_max_h_09 := 0.0
+var _pk_rim_pop := 0
+var _pk_max_h_far09 := 0.0
+var _pk_min_dc := INF
+var _pk_min_dn := INF
+var _pk_takes := 0
+var _pk_hooked := {}
+
+
+## ひろうもの・しずくの 見える メッシュの 頂点（世界。1 つの メッシュから 400 こまで。形の とおりの 画面の 大きさを はかる）
+static var _pk_verts := {}
+static func pick_corners(model: Node3D) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or not m.is_visible_in_tree():
+			continue
+		var key := m.mesh.get_instance_id()
+		if not _pk_verts.has(key):
+			var vs := PackedVector3Array()
+			for s in m.mesh.get_surface_count():
+				var arr: PackedVector3Array = m.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+				for i in range(0, arr.size(), maxi(1, arr.size() / 400)):
+					vs.append(arr[i])
+			_pk_verts[key] = vs
+		var xf := m.global_transform
+		for v in _pk_verts[key]:
+			out.append(xf * v)
+	return out
+
+
+## 画面に 入った ぶんの 四角（画面の 外は 切る。かどが カメラの うしろなら 画面ぜんぶ と みなす）
+static func pick_rect(cam: Camera3D, corners: Array[Vector3], vs: Vector2) -> Rect2:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	var n := 0
+	var cxf := cam.global_transform.affine_inverse()
+	for c in corners:
+		# カメラの 面より 手前（near の 0.05 m より 近い）の 点は 画面に 出ない。のこりの 点の 四角
+		if (cxf * c).z > -0.05:
+			continue
+		var sp := cam.unproject_position(c)
+		lo = lo.min(sp)
+		hi = hi.max(sp)
+		n += 1
+	if n == 0:
+		return Rect2()
+	var r := Rect2(lo, hi - lo).intersection(Rect2(Vector2.ZERO, vs))
+	return r
+
+
+## カメラから 箱の いちばん 近い ところ（m）
+static func pick_near(cam_pos: Vector3, corners: Array[Vector3]) -> float:
+	if corners.is_empty():
+		return INF
+	var ab := AABB(corners[0], Vector3.ZERO)
+	for c in corners:
+		ab = ab.expand(c)
+	var q := cam_pos.clamp(ab.position, ab.end)
+	return cam_pos.distance_to(q)
+
+
+## 材質の 距離フェード（あみめ）から、その きょりの こさ（フェードが 無ければ 1）
+static func pick_alpha(model: Node3D, d: float) -> float:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_active_material(i) as BaseMaterial3D
+			# ハートの ふち（殻）は からだより 先に ぬく（pickup.gd）：からだの こさを 見る
+			if mat != null and mat.resource_name != "HeartRim" and mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED:
+				var a := mat.distance_fade_min_distance
+				var b := mat.distance_fade_max_distance
+				# まどは 逆むき（max < min：遠い ほど うすい）にも なる（pickup.gd の _set_even_fade）
+				return clampf((d - a) / (b - a if absf(b - a) > 0.001 else 0.001), 0.0, 1.0)
+	return 1.0
+
+
+## ハートの ふち（HeartRim）が 見えて いるか：1 ＝ 見える、0 ＝ 消して ある（材質の きょりが とおい）、-1 ＝ ふちが 無い
+static func pick_rim(model: Node3D) -> int:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_active_material(i) as BaseMaterial3D
+			if mat != null and mat.resource_name == "HeartRim":
+				return 0 if (mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED and mat.distance_fade_min_distance > 900.0) else 1
+	return -1
+
+
+func _pick_items(lvl) -> Array:
+	var out: Array = []
+	for pk in get_tree().get_nodes_in_group("pickup"):
+		if is_instance_valid(pk) and pk.get("model") != null:
+			out.append([pk, pk.model, String(pk.kind)])
+	for n in lvl.find_children("*", "Node3D", true, false):
+		if n is SalivaDrop:
+			out.append([n, n.get("_body"), "saliva"])
+	return out
+
+
+func _pick_step(t: float, lvl, p) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var vs := get_viewport().get_visible_rect().size
+	var cp := cam.global_position
+	for it in _pick_items(lvl):
+		var node: Node3D = it[0]
+		var model: Node3D = it[1]
+		var kind: String = it[2]
+		if model == null:
+			continue
+		var id := node.get_instance_id()
+		if not _pk_hooked.has(id):
+			_pk_hooked[id] = true
+			var on_take := func(_x = null):
+				var cam2 := get_viewport().get_camera_3d()
+				var cs := pick_corners(model)
+				var dc := cam2.global_position.distance_to(model.global_position)
+				var dn := pick_near(cam2.global_position, cs)
+				_pk_takes += 1
+				_pk_min_dc = minf(_pk_min_dc, dc)
+				_pk_min_dn = minf(_pk_min_dn, dn)
+				print("TAKE t=%5.2f kind=%s dc=%.2f dn=%.2f ship=%.2f a=%.2f" % [_t, kind, dc, dn, cam2.global_position.distance_to(p.global_position), pick_alpha(model, dn)])
+			if node.has_signal("collected"):
+				node.collected.connect(on_take)
+			elif node.has_signal("taken"):
+				node.taken.connect(on_take)
+		if not node.is_visible_in_tree() or not model.is_visible_in_tree():
+			continue
+		if node.get("_taken") == true or node.get("taken_flag") == true:
+			continue
+		var cs := pick_corners(model)
+		if cs.is_empty():
+			continue
+		var r := pick_rect(cam, cs, vs)
+		if r.size.x <= 0.0 or r.size.y <= 0.0:
+			continue
+		var h := 100.0 * r.size.y / vs.y
+		var w := 100.0 * r.size.x / vs.y
+		var dn := pick_near(cp, cs)
+		var a := pick_alpha(model, dn)
+		# いちばん 遠い 角の こさ（画素ごとに ぬくと 手前だけ ぬけて 遠い がわは こい まま）
+		var df := 0.0
+		for c in cs:
+			df = maxf(df, cp.distance_to(c))
+		var af := maxf(a, pick_alpha(model, df))
+		if af >= 0.9:
+			_pk_max_h_far09 = maxf(_pk_max_h_far09, h)
+		_pk_max_h = maxf(_pk_max_h, h)
+		if a >= 0.999:
+			_pk_max_h_opaque = maxf(_pk_max_h_opaque, h)
+		if a >= 0.9:
+			_pk_max_h_09 = maxf(_pk_max_h_09, h)
+		var rim := pick_rim(model)
+		if rim == 0 and a >= 0.9:
+			_pk_rim_pop += 1
+		var halo_a := 1.0
+		var hn = node.get("halo")
+		if hn is MeshInstance3D and (hn as MeshInstance3D).material_override is ShaderMaterial:
+			var v = ((hn as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("near_alpha")
+			halo_a = float(v) if v != null else 1.0
+		if h > 8.0:
+			print("PICK t=%5.2f kind=%s dc=%.2f dn=%.2f h=%.1f w=%.1f a=%.2f at=(%.0f,%.0f) rim=%s halo=%.2f af=%.2f" % [t, kind, cp.distance_to(model.global_position), dn, h, w, a, r.get_center().x, r.get_center().y, "-" if rim < 0 else str(rim), halo_a, af])
+
+
+# ---------------------------------------------------------------- --ride-log
+var _ride_log := false
+
+
+func _ride_step(t: float, lvl, p) -> void:
+	var pe = lvl.get("peristalsis")
+	if pe == null:
+		return
+	var pp: float = lvl.path.progress_at(p.global_position)
+	var d: Vector3 = lvl.path.direction_at(p.global_position)
+	var df := Vector3(d.x, 0.0, d.z).normalized()
+	var right := df.cross(Vector3.UP)
+	var v: Vector3 = p.velocity
+	var pyaw := atan2(-df.x, -df.z)
+	var cam = lvl.camera
+	var cyaw: float = cam.global_rotation.y if cam is Node3D else 0.0
+	var cam3 := get_viewport().get_camera_3d()
+	if cam3 != null:
+		cyaw = cam3.global_rotation.y
+	var inp := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	print("RIDE t=%6.3f m=%7.2f side=%6.3f va=%6.2f vs=%6.2f vy=%6.2f ride=%d carry=%s cam=%6.2f head=%6.2f in=(%.2f,%.2f) slope=%.3f" % [
+		t, pp, pe._side_of(p.global_position, pp), v.dot(df), v.dot(right), v.y, int(pe.riding), p.carry_exact,
+		rad_to_deg(wrapf(cyaw - pyaw, -PI, PI)), rad_to_deg(wrapf(HoverBody.yaw_for(p.heading) - pyaw, -PI, PI)), inp.x, inp.y, d.y])
+var _hearts := -1

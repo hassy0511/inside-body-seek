@@ -7,6 +7,8 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 uniform vec3 tint : source_color = vec3(0.561, 0.902, 0.796);
 uniform float strength = 0.7;
 uniform float push = 0.4;
+// カメラの 近くを とおりすぎる ときの こさ（pickup.gd の update_near_fade が モデルの あみめと 合わせて きめる。1 ＝ そのまま）
+uniform float near_alpha = 1.0;
 
 void vertex() {
 	vec3 c = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
@@ -19,5 +21,5 @@ void fragment() {
 	float d = length(UV - vec2(0.5)) * 2.0;
 	float near = smoothstep(2.5, 5.0, length(VERTEX));
 	ALBEDO = tint;
-	ALPHA = strength * smoothstep(1.0, 0.3, d) * near;
+	ALPHA = strength * smoothstep(1.0, 0.3, d) * near * near_alpha;
 }
