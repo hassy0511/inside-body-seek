@@ -155,6 +155,7 @@ func _ready() -> void:
 					await _run_episode(id)
 			await _check_flow_look()
 			await _check_reward_pages()
+			await _check_before_play()
 		if _only_place == "" and _only_ep == "":
 			await _check_skip()
 			await _check_title()
@@ -2364,10 +2365,40 @@ func _check_keys() -> void:
 	await _tap_expect("ui_down", s.restart_btn, "カルテえらび 主ボタン")
 	await _tap_expect("ui_right", s.quiz_btn, "カルテえらび さいしょから")
 	await _tap_expect("ui_right", s.quiz_btn, "カルテえらび クイズに もういちど")
-	await _tap_expect("ui_down", s.quiz_btn, "カルテえらび クイズに もういちど")
+	# 小さい ボタンの ↓ ＝ 下の 話（4b：主ボタンと 小さい ボタンの ↑ ↓ は 話を かえる。前は ↓ で 何も おきなかった）。
+	# 下の 話が あれば その 主ボタンへ、↑ で この 話の 主ボタンへ もどる
+	var below_case: String = s.neighbour_case(1)
+	await _tap("ui_down")
+	if below_case != "":
+		if s.selected_id != below_case or get_viewport().gui_get_focus_owner() != s.main_btn:
+			_fail("keys: カルテえらび クイズに もういちど：↓ で 下の 話（%s）の 主ボタンに 行かない（%s・%s）" % [below_case, s.selected_id, _ctl_name(get_viewport().gui_get_focus_owner())])
+		await _tap("ui_up")
+		if s.selected_id != id or not s.main_is_resume or get_viewport().gui_get_focus_owner() != s.main_btn:
+			_fail("keys: カルテえらび：下の 話で ↑ を 押しても もとの 話の 主ボタンに もどらない（%s）" % s.selected_id)
+		await _tap_expect("ui_down", s.restart_btn, "カルテえらび 主ボタン")
+		await _tap_expect("ui_right", s.quiz_btn, "カルテえらび さいしょから")
+	elif get_viewport().gui_get_focus_owner() != s.quiz_btn:
+		_fail("keys: カルテえらび クイズに もういちど：下の 話が ない のに ↓ で フォーカスが うごいた")
 	await _tap_expect("ui_left", s.restart_btn, "カルテえらび クイズに もういちど")
 	await _tap_expect("ui_up", s.main_btn, "カルテえらび さいしょから")
-	await _tap_expect("ui_up", s.main_btn, "カルテえらび 主ボタン")
+	# 主ボタンの ↑ ＝ 上の 話（4b。前は 主ボタンの まま）。上の 話から ↓ で もとの 話へ もどる
+	# （上の 話に 小さい ボタンが あれば ↓ は まず そこへ、もう 1 回で もとの 話）
+	var above_case: String = s.neighbour_case(-1)
+	await _tap("ui_up")
+	if above_case != "":
+		if s.selected_id != above_case or get_viewport().gui_get_focus_owner() != s.main_btn:
+			_fail("keys: カルテえらび 主ボタン：↑ で 上の 話（%s）の 主ボタンに 行かない（%s・%s）" % [above_case, s.selected_id, _ctl_name(get_viewport().gui_get_focus_owner())])
+		for i in 3:
+			if s.selected_id == id:
+				break
+			await _tap("ui_down")
+		if s.selected_id != id or not s.main_is_resume or get_viewport().gui_get_focus_owner() != s.main_btn:
+			_fail("keys: カルテえらび：上の 話から ↓ で もとの 話の 主ボタンに もどらない（%s）" % s.selected_id)
+	elif s.selected_id != id or get_viewport().gui_get_focus_owner() != row:
+		# いちばん 上の 話の 主ボタンの ↑ は えらんだ 行へ（4b の なおし。前は 動かなかった）。→ で 主ボタンへ もどる
+		_fail("keys: カルテえらび 主ボタン：上の 話が ない ときの ↑ が えらんだ 行に 行かない（%s・%s）" % [s.selected_id, _ctl_name(get_viewport().gui_get_focus_owner())])
+	else:
+		await _tap_expect("ui_right", s.main_btn, "カルテえらび 行")
 	await _tap_expect("ui_right", s.main_btn, "カルテえらび 主ボタン")
 	await _tap_expect("ui_left", row, "カルテえらび 主ボタン")
 	await _tap_expect("ui_left", row, "カルテえらび 行")
@@ -2378,10 +2409,11 @@ func _check_keys() -> void:
 		if s.selected_id != ids[at - 1] or s.main_is_resume:
 			_fail("keys: カルテえらび：行を 上に 動かしても えらんだ 話が 変わらない（%s）" % s.selected_id)
 		await _tap_expect("ui_right", s.main_btn, "カルテえらび 行")
-		# 小さい ボタンが 無い 話では 下を 押しても 主ボタンの まま。ある 話では そこへ 行って、上で もどる
-		var below: Button = s.restart_btn if s.restart_btn != null else (s.quiz_btn if s.quiz_btn != null else s.main_btn)
-		await _tap_expect("ui_down", below, "カルテえらび 主ボタン")
-		await _tap_expect("ui_up", s.main_btn, "カルテえらび 主ボタンの 下")
+		# 小さい ボタンが ある 話では 下で そこへ 行って、上で もどる（無い 話の ↓ は 下の 話：上で 見た）
+		var below: Button = s.restart_btn if s.restart_btn != null else s.quiz_btn
+		if below != null:
+			await _tap_expect("ui_down", below, "カルテえらび 主ボタン")
+			await _tap_expect("ui_up", s.main_btn, "カルテえらび 主ボタンの 下")
 		await _tap_expect("ui_left", s.rows[ids[at - 1]], "カルテえらび 主ボタン")
 		await _tap_expect("ui_down", row, "カルテえらび 行")
 	if s.selected_id != id or not s.main_is_resume:
@@ -12548,3 +12580,580 @@ func _looks_pressable(c: Control) -> String:
 			if T.is_slice(sb):
 				return "%s が わくの 絵" % x.name
 	return ""
+
+
+# ================================================================ あそぶ 前の 画面（4b パック A）
+## たての 窓の しらせ・カルテえらび（ほしの 行・↑↓・行の 下の ひとこと・つづきからの あき・むずかしさの ことば）・
+## タイトルの「きろくを けす」（ながおし）・ポーズの 音の 大きさ。呼ぶのは 1 か所（--episode でも 走る）
+func _check_before_play() -> void:
+	_info("=== before play (upright notice, select, title reset, pause volume) ===")
+	await _check_select_star_rows()
+	await _check_select_updown()
+	await _check_select_note()
+	await _check_select_resume_room()
+	_check_difficulty_words()
+	await _check_reset_hold()
+	await _check_upright_notice()
+	await _check_pause_volume()
+	Game.show_title()
+	await get_tree().process_frame
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+## 書きとめ（ui_drawn）から、描いた ほしが 左から とった ほしか（true ＝ とった）。絵なら 絵の 名前、形なら 色で 見る
+func _drawn_star_fill(c: CanvasItem) -> Array:
+	var parts: Array = []
+	for d in c.get_meta("ui_drawn", []):
+		if d.has("tex"):
+			parts.append([(d["rect"] as Rect2).position.x, String((d["tex"] as Texture2D).resource_path).contains("star_full")])
+		elif d.has("poly") and (d["color"] as Color).a > 0.9:
+			parts.append([(d["poly"] as Vector2).x, (d["color"] as Color).is_equal_approx(T.YELLOW)])
+	parts.sort_custom(func(a, b): return a[0] < b[0])
+	return parts.map(func(p): return p[1])
+
+
+## 行と 右の ふだの ほしは、とった 数だけ 左から（★☆★ に ならない）。どの ほしが 何かは カルテの ほしの ページだけ
+func _check_select_star_rows() -> void:
+	SaveData.reset()
+	SaveData.record_scene("ep01", 0, false)   # ハートが へった：まん中の ほしが ない
+	SaveData.record_clear("ep01")
+	SaveData.record_quiz("ep01", true)
+	if SaveData.star_flags("ep01") != [true, false, true]:
+		_fail("select stars: しらべの 前の セーブが ★☆★ に ならない（%s）" % [SaveData.star_flags("ep01")])
+		return
+	SelectScreen.difficulty_override = 0
+	Game.show_episode_select()
+	await _wait_focus()
+	var s = Game.screen()
+	var row_stars: Control = s.row_star_nodes.get("ep01")
+	if row_stars == null:
+		_fail("select stars: 行の ほしが ない")
+		return
+	s._select("ep01", true)
+	await get_tree().process_frame
+	var chip_stars: Control = null
+	for c in s.stars_chip.find_children("*", "Control", true, false):
+		if c.has_signal("draw") and c.custom_minimum_size.x > 60.0 and not (c is Label) and not (c is Container):
+			chip_stars = c
+	for pair in [["行", row_stars], ["右の ふだ", chip_stars]]:
+		var c: Control = pair[1]
+		if c == null:
+			_fail("select stars: %s の ほしが 見つからない" % pair[0])
+			continue
+		c.set_meta("ui_drawn", [])
+		c.queue_redraw()
+		await _frames(2)
+		var got := _drawn_star_fill(c)
+		if got != [true, true, false]:
+			_fail("select stars: %s の ほしが 左から ならない（描いた もの %s、セーブは ★☆★）" % [pair[0], got])
+		else:
+			_info("select stars: %s ★★☆ for a ★☆★ save" % pair[0])
+
+
+## 主ボタン（しんさつ スタート！／つづきから）で ↑ ↓：となりの 開いて いる 話に かわり、フォーカスは 新しい 主ボタン。
+## 決定で 始まるのは いつも 右に 出て いる 話
+func _check_select_updown() -> void:
+	SaveData.reset()
+	SaveData.record_clear("ep01")
+	SaveData.record_clear("ep02")
+	SaveData.data["episodes"]["ep01"]["quiz"] = true
+	SaveData.data["episodes"]["ep02"]["quiz"] = true
+	Game.show_episode_select()
+	await _wait_focus()
+	var s = Game.screen()
+	var ids := EpisodeDB.ids()
+	if s.selected_id != ids[2] or get_viewport().gui_get_focus_owner() != s.main_btn:
+		_fail("select updown: はじめが 3 話の 主ボタンで ない（%s）" % s.selected_id)
+		return
+	# いちばん 上の 主ボタンの ↑ は えらんだ 行へ（"row"）、→ で 主ボタンに もどる。いちばん 下の ↓ は 動かない
+	var want := [["ui_up", ids[1], "main"], ["ui_up", ids[0], "main"], ["ui_up", ids[0], "row"], ["ui_right", ids[0], "main"], ["ui_down", ids[1], "main"], ["ui_down", ids[2], "main"], ["ui_down", ids[2], "main"], ["ui_up", ids[1], "main"]]
+	for w in want:
+		await _tap(w[0])
+		var fo := get_viewport().gui_get_focus_owner()
+		var want_fo: Control = s.main_btn if w[2] == "main" else s.rows[w[1]]
+		if s.selected_id != w[1] or fo != want_fo:
+			_fail("select updown: %s の あと %s・フォーカス「%s」（%s・%s の はず）" % [w[0], s.selected_id, _ctl_name(fo), w[1], w[2]])
+			return
+	# 決定：右に 出て いる 話（ids[1]）が 始まる（押しすぎ よけが とける まで まつ）
+	for i in 40:
+		await get_tree().process_frame
+	await _tap("ui_accept")
+	await _frames(3)
+	if Game.episode.get("id", "") != ids[1]:
+		_fail("select updown: 決定で 始まった 話が %s（右に 出て いた %s の はず）" % [Game.episode.get("id", ""), ids[1]])
+	else:
+		_info("select updown: ↑↓ from the start button change the case; Enter starts the case shown (%s)" % ids[1])
+	Game.show_title()
+	await get_tree().process_frame
+
+
+## 行の 下の ひとこと：まだ 開いて いない 話が ある あいだは ひらきかた。「じゅんびちゅう」は ぜんぶ 開いた ときだけ
+func _check_select_note() -> void:
+	for case in [[[], true], [["ep01"], true], [["ep01", "ep02"], false]]:
+		SaveData.reset()
+		for id in case[0]:
+			SaveData.record_clear(id)
+		Game.show_episode_select()
+		await _wait_focus()
+		var s = Game.screen()
+		var locked := false
+		for id in EpisodeDB.ids():
+			locked = locked or not SaveData.is_unlocked(id)
+		if locked != case[1]:
+			_fail("select note: しらべの セーブで 錠の 行が %s" % ("ない" if case[1] else "ある"))
+			continue
+		var text: String = s.list_note.text.replace(T.WJ, "") if s.list_note != null else ""
+		if locked and (text.contains("じゅんびちゅう") or text != SelectScreen.NOTE_LOCKED):
+			_fail("select note: 錠の 行が ある のに 下の ひとことが「%s」" % text)
+		elif not locked and not EpisodeDB.SEASON_COMPLETE and text != SelectScreen.NOTE_MORE:
+			_fail("select note: ぜんぶ 開いた のに 下の ひとことが「%s」" % text)
+		if not s.fits():
+			_fail("select note: 行・パネルが はみ出す")
+	_info("select note: locked rows say how they open; 'じゅんびちゅう' only when all are open")
+
+
+## つづきからの とき：いちばん 下の ボタンと パネルの わくの 内がわの あいだに BOTTOM_ROOM いじょうの あき
+## （ボタンが いちばん 多い 形 ＝ つづきから・さいしょから・クイズに もういちど、と いちばん 長い ひとこと）
+func _check_select_resume_room() -> void:
+	for ep_id in EpisodeDB.ids():
+		SaveData.reset()
+		for id in EpisodeDB.ids():
+			SaveData.record_clear(id)
+		SaveData.data["episodes"][ep_id]["quiz"] = false
+		SaveData.set_resume(ep_id, 1, "")
+		Game.show_episode_select()
+		await _wait_focus()
+		await _frames(3)
+		var s = Game.screen()
+		if not s.main_is_resume or s.selected_id != ep_id:
+			_fail("select room: %s が つづきからに ならない" % ep_id)
+			continue
+		var panel: Control = s._panel
+		var sb: StyleBox = panel.get_theme_stylebox("panel")
+		var inner_bottom: float = panel.get_global_rect().end.y - sb.get_margin(SIDE_BOTTOM)
+		var lowest := 0.0
+		for b in [s.main_btn, s.restart_btn, s.quiz_btn]:
+			if b != null:
+				lowest = maxf(lowest, (b as Control).get_global_rect().end.y)
+		var room: float = inner_bottom - lowest
+		if room < SelectScreen.BOTTOM_ROOM - 0.5 or not s.fits():
+			_fail("select room: %s の つづきから：いちばん 下の ボタンと わくの あいだ %.0f px（%.0f px いじょうの はず）" % [ep_id, room, SelectScreen.BOTTOM_ROOM])
+		else:
+			_info("select room: %s resume, %.0f px under the lowest button" % [ep_id, room])
+
+
+## むずかしさの ふだ：1〜3 の ことばが 字の 列（INFO_W）に 入る（いまの 話は みんな 1。あとの 話の ため）
+func _check_difficulty_words() -> void:
+	var s = SelectScreen.new()
+	for lv in [1, 2, 3]:
+		var chip: Control = s._difficulty_chip(lv)
+		chip.theme = Game.theme
+		var w: float = chip.get_combined_minimum_size().x
+		var words: String = SelectScreen.DIFFICULTY[lv]
+		if words == "" or w > SelectScreen.INFO_W:
+			_fail("difficulty: むずかしさ %d の ふだ「%s」が %.0f px（字の 列 %.0f px に 入らない）" % [lv, words, w, SelectScreen.INFO_W])
+		chip.free()
+	s.free()
+	_info("difficulty: chips for levels 1-3 fit the text column")
+
+
+## タイトルの「きろくを けす」：2 回 すばやく タップ・決定 2 回・決定の おしっぱなし（はなすまで）・「けす」の みじかい タップ では
+## けさない。「けす」を HOLD_SEC 秒 おしつづけると けす（指でも キーでも）
+func _check_reset_hold() -> void:
+	SaveData.reset()
+	SaveData.record_clear("ep01")
+	Game.show_title()
+	await _frames(5)
+	var t = Game.screen()
+	if not (t is TitleScreen) or t.reset_button == null:
+		_fail("reset: タイトルに「きろくを けす」が ない")
+		return
+	# 「きろくを けす」は あそぶ ボタン（はじめる・ずかん）から はなれて いる
+	var rb: Rect2 = t.reset_button.get_global_rect()
+	for b in t.find_children("*", "Button", true, false):
+		if b != t.reset_button and b.is_visible_in_tree() and b.get_global_rect().grow(40).intersects(rb):
+			_fail("reset: 「きろくを けす」が「%s」の 40 px いないに ある" % _ctl_name(b))
+	# キー：はじめる ↓ ずかん ↓ タッチ ↓ きろくを けす、↑ で タッチへ もどる（大人が キーでも 行ける）
+	await _frames(2)
+	var first := get_viewport().gui_get_focus_owner()
+	for i in 3:
+		await _tap("ui_down")
+	if get_viewport().gui_get_focus_owner() != t.reset_button:
+		_fail("reset: はじめる から ↓ 3 回で「きろくを けす」に 行かない（%s）" % _ctl_name(get_viewport().gui_get_focus_owner()))
+	await _tap("ui_up")
+	if not (get_viewport().gui_get_focus_owner() is CheckButton):
+		_fail("reset: 「きろくを けす」の ↑ が タッチそうさに 行かない")
+	if first is Button:
+		(first as Button).grab_focus()
+	# 1) 指で 2 回 すばやく（同じ 所を 2 回）
+	await _click_at(rb.get_center())
+	await _click_at(rb.get_center())
+	await _frames(2)
+	if not SaveData.is_cleared("ep01") or Game.screen() != t:
+		_fail("reset: 2 回 すばやく タップで きろくが きえた")
+	if t.reset_dialog == null:
+		_fail("reset: タップで かくにん画面が 出ない")
+	else:
+		var fo := get_viewport().gui_get_focus_owner()
+		if not (fo is Button) or fo == t.reset_yes or not t.reset_dialog.is_ancestor_of(fo):
+			_fail("reset: かくにん画面の フォーカスが「やめる」で ない（%s）" % _ctl_name(fo))
+		if t.reset_yes.get_global_rect().has_point(rb.get_center()):
+			_fail("reset: 「けす」が「きろくを けす」を 押した 指の 下に ある")
+		t._close_reset()
+		await _frames(2)
+	# 2) 決定 2 回（「きろくを けす」に フォーカス）
+	t.reset_button.grab_focus()
+	await _tap("ui_accept")
+	await _tap("ui_accept")
+	await _frames(2)
+	if not SaveData.is_cleared("ep01"):
+		_fail("reset: 決定 2 回で きろくが きえた")
+	if t.reset_dialog != null:
+		t._close_reset()
+	# 3) 決定の おしっぱなし：「きろくを けす」で おして、はなさず 2 秒（くりかえしの 入力も 送る）
+	t.reset_button.grab_focus()
+	var ev := InputEventAction.new()
+	ev.action = "ui_accept"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+	for i in 120:
+		var echo := InputEventKey.new()
+		echo.keycode = KEY_ENTER
+		echo.physical_keycode = KEY_ENTER
+		echo.pressed = true
+		echo.echo = true
+		Input.parse_input_event(echo)
+		Input.flush_buffered_events()
+		await get_tree().process_frame
+	var up := InputEventAction.new()
+	up.action = "ui_accept"
+	up.pressed = false
+	Input.parse_input_event(up)
+	Input.flush_buffered_events()
+	await _frames(2)
+	if not SaveData.is_cleared("ep01") or Game.screen() != t:
+		_fail("reset: 決定の おしっぱなしで きろくが きえた")
+	if t.reset_dialog == null:
+		t.reset_button.grab_focus()
+		await _tap("ui_accept")
+	if t.reset_dialog == null or t.reset_yes == null:
+		_fail("reset: かくにん画面が 出ない")
+		return
+	# 4)「けす」の みじかい タップ（0.3 秒）：けさない。輪は 0 に もどる
+	var yc: Vector2 = t.reset_yes.get_global_rect().get_center()
+	await _mouse_button(yc, true)
+	await _frames(18)
+	if t.hold_t <= 0.0:
+		_fail("reset: 「けす」を おしても 輪が うまりはじめない")
+	await _mouse_button(yc, false)
+	await _frames(2)
+	if not SaveData.is_cleared("ep01") or not is_instance_valid(t) or Game.screen() != t:
+		_fail("reset: 「けす」の みじかい タップ（0.3 秒）で きろくが きえた")
+		return
+	if t.hold_t != 0.0:
+		_fail("reset: 「けす」を はなしても 輪が 0 に もどらない（%.2f）" % t.hold_t)
+	# 4b)「けす」を おした まま たてに して、しらせの あいだに はなし、よこに もどす：けさない（キーと 指）。
+	# はなした 入力は しらせが うけとるので、タイトルは 止まった ときに ながおしを やめて いないと いけない
+	for how in ["key", "finger"]:
+		if how == "key":
+			t.reset_yes.grab_focus()
+			var hd := InputEventAction.new()
+			hd.action = "ui_accept"
+			hd.pressed = true
+			Input.parse_input_event(hd)
+			Input.flush_buffered_events()
+		else:
+			await _mouse_button(yc, true)
+		await _frames(10)
+		if t.hold_t <= 0.0:
+			_fail("reset upright: %s で「けす」を おしても 輪が うまりはじめない" % how)
+		await _upright_on()
+		if how == "key":
+			var hu := InputEventAction.new()
+			hu.action = "ui_accept"
+			hu.pressed = false
+			Input.parse_input_event(hu)
+			Input.flush_buffered_events()
+			await get_tree().process_frame
+		else:
+			await _mouse_button(yc, false)
+		await _upright_off()
+		await _frames(int(TitleScreen.HOLD_SEC * 60.0) + 20)
+		if not SaveData.is_cleared("ep01") or not is_instance_valid(t) or Game.screen() != t:
+			_fail("reset upright: %s で「けす」を おした まま たてに して はなし、よこに もどすと きろくが きえた" % how)
+			return
+		if t.hold_t != 0.0:
+			_fail("reset upright: %s：しらせの あと 輪が 0 に もどらない（%.2f）" % [how, t.hold_t])
+		if how == "finger":
+			# よこに もどった あとの はじめの おしこみで 輪が うまりはじめる（ボタンが「おされた まま」を おぼえて いない）
+			await _mouse_button(yc, true)
+			await _frames(10)
+			var filled: float = t.hold_t
+			await _mouse_button(yc, false)
+			await _frames(2)
+			if filled <= 0.0:
+				_fail("reset upright: よこに もどった あと「けす」を おしても 輪が うまらない（はじめの 1 回が とどかない）")
+	_info("reset upright: holding けす while the notice comes and releasing under it keeps the save (key and finger)")
+	# 5) 指で おしつづける：HOLD_SEC 秒で けす
+	await _mouse_button(yc, true)
+	await _frames(int(TitleScreen.HOLD_SEC * 60.0) + 10)
+	await _mouse_button(yc, false)
+	await _frames(3)
+	if SaveData.is_cleared("ep01") or Game.screen() == t:
+		_fail("reset: 「けす」を %.1f 秒 おしつづけても けせない" % TitleScreen.HOLD_SEC)
+	# 6) キーで おしつづける
+	SaveData.record_clear("ep01")
+	Game.show_title()
+	await _frames(5)
+	t = Game.screen()
+	t._confirm_reset()
+	await _frames(2)
+	t.reset_yes.grab_focus()
+	var kd := InputEventAction.new()
+	kd.action = "ui_accept"
+	kd.pressed = true
+	Input.parse_input_event(kd)
+	Input.flush_buffered_events()
+	await _frames(int(TitleScreen.HOLD_SEC * 60.0) + 10)
+	var ku := InputEventAction.new()
+	ku.action = "ui_accept"
+	ku.pressed = false
+	Input.parse_input_event(ku)
+	Input.flush_buffered_events()
+	await _frames(3)
+	if SaveData.is_cleared("ep01"):
+		_fail("reset: 「けす」で 決定を おしつづけても けせない")
+	else:
+		_info("reset: 2 quick taps, double Enter, held Enter and a short tap keep the save; a %.1f s hold erases (finger and key)" % TitleScreen.HOLD_SEC)
+
+
+## 画面（1280×720）の 点 → 窓の 点（ヘッドレスの 窓は 64×64。入力は 窓の 座標で 入れる）
+func _to_window(p: Vector2) -> Vector2:
+	return get_viewport().get_final_transform() * p
+
+
+func _mouse_button(p: Vector2, down: bool) -> void:
+	p = _to_window(p)
+	var mm := InputEventMouseMotion.new()
+	mm.position = p
+	mm.global_position = p
+	Input.parse_input_event(mm)
+	var mb := InputEventMouseButton.new()
+	mb.button_index = MOUSE_BUTTON_LEFT
+	mb.pressed = down
+	mb.position = p
+	mb.global_position = p
+	Input.parse_input_event(mb)
+	Input.flush_buffered_events()
+	await get_tree().process_frame
+
+
+func _click_at(p: Vector2) -> void:
+	await _mouse_button(p, true)
+	await _mouse_button(p, false)
+
+
+## たての 窓の しらせ：出ると 止まり（ツリーの 一時停止・画面の 入れものの 処理）、入力は 下に とどかない。
+## よこに もどると 前の ようす（画面・フォーカス・ポーズ）に もどり、押して いた キー・スティックは はなれた ことに なる
+func _check_upright_notice() -> void:
+	var rn = Game.rotate_notice
+	if rn == null:
+		_fail("upright: しらせ（Game.rotate_notice）が ない")
+		return
+	rn.force = -1
+	rn.refresh()
+	if rn.shown:
+		_fail("upright: テストの 窓（%s）で しらせが 出た" % get_window().size)
+	# --- 流れの 画面（カルテえらび）
+	SaveData.reset()
+	SaveData.record_clear("ep01")
+	Game.show_episode_select()
+	await _wait_focus()
+	var s = Game.screen()
+	# フォーカスは 行に（画面が はじめに えらぶ 主ボタンで ない 所。もどしが 画面の 見はりで なく しらせの しごとだと わかる）
+	await _tap("ui_left")
+	var fo := get_viewport().gui_get_focus_owner()
+	var sel: String = s.selected_id
+	if fo == s.main_btn or not (fo is Button):
+		_fail("upright: しらべの 前：← で 行に 行かない（%s）" % _ctl_name(fo))
+	# キーを 押した まま たてに した（move_* は タッチの ボタンも 一時停止で はなすので、dash でも 見る）
+	Input.action_press("move_up")
+	Input.action_press("dash")
+	await _upright_on()
+	for a in ["move_up", "dash"]:
+		if Input.is_action_pressed(a):
+			_fail("upright: しらせが 出ても 押して いた キー（%s）が おされた まま" % a)
+	if not rn.shown or not get_tree().paused or Game.ui_layer.process_mode != Node.PROCESS_MODE_DISABLED or Game.overlay_layer.process_mode != Node.PROCESS_MODE_DISABLED:
+		_fail("upright: しらせが 出ても 止まらない（shown %s paused %s）" % [rn.shown, get_tree().paused])
+	var view: Control = rn.get_node_or_null("RotateNotice")
+	if view == null or not view.get_global_rect().encloses(get_viewport().get_visible_rect()):
+		_fail("upright: しらせが 画面いっぱいで ない")
+	var lab: Label = view.find_child("RotateText", true, false) if view != null else null
+	if lab == null or lab.text.replace(T.WJ, "") != rn.TEXT:
+		_fail("upright: 「よこに してね」が 出ない")
+	var tab: Dictionary = view.get_meta("ui_drawn", {}) if view != null else {}
+	if not tab.has("tablet") or not view.get_global_rect().encloses(tab["tablet"]):
+		_fail("upright: タブレットの 絵が 描かれて いない・はみ出す")
+	await _tap("ui_up")
+	await _tap("ui_accept")
+	if Game.screen() != s or s.selected_id != sel or get_viewport().gui_get_focus_owner() != fo:
+		_fail("upright: しらせの あいだに キーが 下の 画面に とどいた")
+	# しらせの あいだに フォーカスを はずす（ブラウザで 窓の 外を おした など）：よこに もどすと しらせが 元へ もどす
+	get_viewport().gui_release_focus()
+	await _upright_off()
+	if rn.shown or get_tree().paused or Game.ui_layer.process_mode != Node.PROCESS_MODE_ALWAYS or Game.overlay_layer.process_mode != Node.PROCESS_MODE_ALWAYS:
+		_fail("upright: よこに もどしても もとに もどらない（paused %s）" % get_tree().paused)
+	if Game.screen() != s or get_viewport().gui_get_focus_owner() != fo:
+		_fail("upright: よこに もどした あと 画面か フォーカスが ちがう（%s）" % _ctl_name(get_viewport().gui_get_focus_owner()))
+	# --- 遊んで いる 場面：タッチの スティックを ひだりへ たおした まま たてに して もどす。船は ひとりで まがらない
+	SaveData.set_setting("touch", "on")
+	Game.start_stage("mouth")
+	for i in 600:
+		if Game.level != null and Game.level.started:
+			break
+		await get_tree().physics_frame
+	for i in 200:   # はじめの ひとこと（はじめの 安全な 秒）を まつ 必要は ない：まがるかを 見る だけ
+		await get_tree().physics_frame
+		if i > 30:
+			break
+	var tc = Game.touch_controls
+	if tc == null or not tc.visible:
+		_fail("upright: タッチの ボタンが 出て いない")
+	else:
+		var home: Vector2 = tc._stick_home()
+		var t1 := InputEventScreenTouch.new()
+		t1.index = 0
+		t1.pressed = true
+		t1.position = _to_window(home)
+		Input.parse_input_event(t1)
+		var dr := InputEventScreenDrag.new()
+		dr.index = 0
+		dr.position = _to_window(home + Vector2(-80, 0))
+		dr.relative = _to_window(Vector2(-80, 0)) - _to_window(Vector2.ZERO)
+		Input.parse_input_event(dr)
+		Input.flush_buffered_events()
+		await get_tree().physics_frame
+		if not Input.is_action_pressed("move_left"):
+			_fail("upright: しらべの 前：スティックで ひだりが おされない")
+		await _upright_on()
+		if not get_tree().paused or Input.is_action_pressed("move_left"):
+			_fail("upright: 場面で しらせが 出ても 止まらないか、ひだりが おされた まま")
+		# しらせの あいだの キー（ポーズ・決定）は 下に とどかない
+		await _tap("pause")
+		await _tap("action")
+		if Game.overlay_layer.get_node_or_null("PauseMenu") != null:
+			_fail("upright: しらせの あいだの ポーズの キーで ポーズが 開いた")
+		await _upright_off()
+		# 指は まだ 画面に ある（もう いちど うごかす）。しらせの 前の 指は もう スティックで ない
+		var dr2 := InputEventScreenDrag.new()
+		dr2.index = 0
+		dr2.position = _to_window(home + Vector2(-90, 0))
+		dr2.relative = _to_window(Vector2(-10, 0)) - _to_window(Vector2.ZERO)
+		Input.parse_input_event(dr2)
+		Input.flush_buffered_events()
+		var p = Game.level.player
+		var h0: Vector3 = p.heading
+		for i in 40:
+			await get_tree().physics_frame
+		if get_tree().paused:
+			_fail("upright: 遊んで いた 場面が よこに もどしても 止まった まま")
+		if Input.is_action_pressed("move_left") or h0.angle_to(p.heading) > 0.05:
+			_fail("upright: よこに もどした あと 船が ひとりで まがる（%.2f rad）" % h0.angle_to(p.heading))
+		var t2 := InputEventScreenTouch.new()
+		t2.index = 0
+		t2.pressed = false
+		t2.position = _to_window(home)
+		Input.parse_input_event(t2)
+		Input.flush_buffered_events()
+	# --- ポーズ中：ポーズの まま もどる。フォーカスも ポーズの ボタン
+	Game.toggle_pause()
+	await _frames(3)
+	var pm = Game.overlay_layer.get_node_or_null("PauseMenu")
+	var pfo := get_viewport().gui_get_focus_owner()
+	await _upright_on()
+	get_viewport().gui_release_focus()
+	await _upright_off()
+	if not get_tree().paused or Game.overlay_layer.get_node_or_null("PauseMenu") != pm or get_viewport().gui_get_focus_owner() != pfo:
+		_fail("upright: ポーズ中に たて → よこ で ポーズが とけたか フォーカスが ちがう")
+	else:
+		_info("upright: notice fills the window and pauses; wide again gives back screen, focus and pause state; stick released")
+	Game.toggle_pause()
+	SaveData.set_setting("touch", "off")
+	Game.unload_level()
+	Game.show_title()
+	await get_tree().process_frame
+
+
+func _upright_on() -> void:
+	Game.rotate_notice.force = 1
+	Game.rotate_notice.refresh()
+	await _frames(3)
+
+
+func _upright_off() -> void:
+	Game.rotate_notice.force = -1
+	Game.rotate_notice.refresh()
+	await _frames(3)
+
+
+## ポーズの 音の 大きさ：← → で 1 だん、指で「＋」「−」「ぼう」。フォーカスの 順は つづける→やりなおす→カルテえらびへ→おと→タッチ
+func _check_pause_volume() -> void:
+	SaveData.set_setting("volume", 0.4)
+	Game.start_stage("mouth")
+	for i in 600:
+		if Game.level != null and Game.level.started:
+			break
+		await get_tree().physics_frame
+	Game.toggle_pause()
+	await _frames(3)
+	var pm = Game.overlay_layer.get_node_or_null("PauseMenu")
+	if pm == null or pm.volume == null:
+		_fail("pause volume: ポーズに 音の 行が ない")
+		return
+	var v = pm.volume
+	if v.level != 2:
+		_fail("pause volume: セーブの 0.4 が 2 だんに ならない（%d）" % v.level)
+	# フォーカスの 順：つづける から ↓ 3 回で おと、もう 1 回で タッチ
+	for i in 3:
+		await _tap("ui_down")
+	if get_viewport().gui_get_focus_owner() != v:
+		_fail("pause volume: ↓ 3 回で おとに 行かない（%s）" % _ctl_name(get_viewport().gui_get_focus_owner()))
+	await _tap("ui_right")
+	await _tap("ui_right")
+	if v.level != 4 or absf(float(SaveData.setting("volume", 0.0)) - 0.8) > 0.01 or get_viewport().gui_get_focus_owner() != v:
+		_fail("pause volume: → 2 回で 4 だん・0.8 に ならない（%d・%s）" % [v.level, SaveData.setting("volume", 0.0)])
+	await _tap("ui_left")
+	if v.level != 3:
+		_fail("pause volume: ← で 1 だん さがらない")
+	var z: Dictionary = v.zones()
+	var gx: Transform2D = v.get_global_transform()
+	await _click_at(gx * (z["plus"] as Rect2).get_center())
+	if v.level != 4:
+		_fail("pause volume: 指で「＋」を 押しても あがらない（%d）" % v.level)
+	await _click_at(gx * (z["minus"] as Rect2).get_center())
+	await _click_at(gx * (z["minus"] as Rect2).get_center())
+	if v.level != 2:
+		_fail("pause volume: 指で「−」を 2 回 押しても 2 だんに ならない（%d）" % v.level)
+	await _click_at(gx * (z["bar4"] as Rect2).get_center())
+	if v.level != 5:
+		_fail("pause volume: いちばん 右の ぼうを 押しても 5 だんに ならない（%d）" % v.level)
+	# 指の 大きさ：「−」「＋」は 44 px いじょう
+	for k in ["minus", "plus"]:
+		if (z[k] as Rect2).size.x < 44.0 or (z[k] as Rect2).size.y < 44.0:
+			_fail("pause volume: 「%s」が 小さい（%s）" % [k, (z[k] as Rect2).size])
+	await _tap("ui_down")
+	if not (get_viewport().gui_get_focus_owner() is CheckButton):
+		_fail("pause volume: おとの ↓ が タッチそうさに 行かない")
+	else:
+		_info("pause volume: arrows and finger change the volume in 5 steps; focus order kept")
+	Game.toggle_pause()
+	SaveData.set_setting("volume", 0.0)
+	Sfx.set_volume(0.0)
+	Game.unload_level()

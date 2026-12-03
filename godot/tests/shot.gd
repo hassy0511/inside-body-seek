@@ -13,6 +13,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##                     cards:intestine が いちばん 多い 5 まい）
 ##   select_new        カルテえらび（はじめて：ep01 だけ 開いて いる）
 ##   select            カルテえらび（ep01 クリアずみ・ep02 が 開いた 状態）
+##   select_gap        カルテえらび（ep01 を ハートを へらして クリア・クイズは せいかい：ほし 2 つ。ep02 が 開いた）
 ##   resume            カルテえらび（クリアずみの ep02 を 遊びなおして 場面 1 まで おえた 状態：ボタンが いちばん 多い）
 ##   select3           カルテえらび（ep01・ep02 クリアずみ、ep03 を えらんだ 状態：いちばん 長い ひとこと）
 ##   resume3           カルテえらび（ep03 を 場面 1 まで おえた つづき：いちばん 長い ひとこと ＋ つづきから）
@@ -47,6 +48,9 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +touch  タッチそうさ（--touch と 同じ）
 ##   +tubeguide  くだの てびきを まだ 見て いない（ふだんの 撮影は 見た ことに する）。+slide と いっしょなら「よこ」だけ おえた
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
+##   +diff2／+diff3  カルテえらびの むずかしさの ふだを 2／3 で 出す
+##   +upright たての 窓の しらせを 出す　　+wideagain しらせを 出して から よこに もどした あと
+##   +reset  title で：「きろくを けす」の かくにん画面を 開く
 ##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
 ##   +nobanner  おいわいの かざり（result_banner）を 無い ことに して 撮る（絵が 無い ときの 形。T.art_off）
 ##   +noportrait 患者の 全身と 顔の 絵を 無い ことに して 撮る（コードの 人。かいけつの 段 karte:ep01+noportrait）
@@ -103,6 +107,8 @@ func _ready() -> void:
 			await get_tree().process_frame
 		if flags.has("hold") or flags.has("hover"):
 			await _mouse_on_focus(flags.has("hold"))
+		if flags.has("upright") or flags.has("wideagain"):
+			await _upright_flags(flags.has("wideagain"))
 		var img := get_viewport().get_texture().get_image()
 		var file := out.path_join(item.replace(":", "_").replace("+", "_") + ".png") if to_dir else out
 		img.save_png(file)
@@ -116,12 +122,29 @@ func _ready() -> void:
 
 func _reset(touch: bool) -> void:
 	Game.testing = true
+	if Game.rotate_notice != null:
+		Game.rotate_notice.force = -1
+		Game.rotate_notice.refresh()
 	SaveData.reset()
 	SaveData.set_setting("volume", 0.0)
 	SaveData.set_setting("touch", "on" if touch else "off")
 	SaveData.data["opening_seen"] = true
 	SaveData.data["steer_guide_seen"] = true   # てびきは guide: の とき だけ 出す
 	SaveData.data["tube_skills"] = SaveData.TUBE_SKILLS.duplicate()   # くだの てびきも
+
+
+## +upright：たての 窓の しらせ（「よこに してね」）を 出して 撮る（窓が 本当に たてなら しるしが 無くても 出る）。
+## +wideagain：しらせを 出して、よこに もどした あとを 撮る（もとの 画面・フォーカス・ポーズに もどったか）
+func _upright_flags(back: bool) -> void:
+	Game.rotate_notice.force = 1
+	Game.rotate_notice.refresh()
+	for i in 30:
+		await get_tree().process_frame
+	if back:
+		Game.rotate_notice.force = 0
+		Game.rotate_notice.refresh()
+		for i in 30:
+			await get_tree().process_frame
 
 
 ## +hover／+hold：フォーカスの ある ボタンの 上に マウスを 置く（+hold は 押した まま。ボタンの 見た目を 見る）
@@ -169,6 +192,7 @@ func _save_rects(path: String) -> void:
 
 const T_WJ := "\u2060"
 const T_UI := preload("res://src/ui/ui_theme.gd")
+const SelectScreen := preload("res://src/ui/episode_select.gd")
 
 
 ## カード・ポーズを とじる（次の 1 枚に のこさない）
@@ -212,17 +236,29 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 		if f.begins_with("p") and f.substr(1).is_valid_int():
 			page = int(f.substr(1))
 	var guess := _hit_place(ep_id) if flags.has("hit") else ""
+	# +diff2／+diff3：カルテえらびの むずかしさの ふだを その 数で（いまの 話は みんな 1。あとの 話の ため）
+	SelectScreen.difficulty_override = 2 if flags.has("diff2") else (3 if flags.has("diff3") else 0)
 	var progress := 100
 	for f in flags:
 		if f.begins_with("t") and f.substr(1).is_valid_int():
 			progress = int(f.substr(1))
 	if stage == "title":
 		Game.show_title()
+		if flags.has("reset"):
+			# +reset：「きろくを けす」を 押した あとの かくにん画面
+			await get_tree().process_frame
+			Game.screen()._confirm_reset()
 	elif stage == "select_new":
 		Game.show_episode_select()
 	elif stage == "select":
 		SaveData.record_scene("ep01", 0, true)
 		SaveData.record_clear("ep01")
+		Game.show_episode_select()
+	elif stage == "select_gap":
+		# ep01 を ハートを へらして クリア・クイズは せいかい（ほし 1 つめと 3 つめ：★☆★ だった 形）、ep02 が 開いた
+		SaveData.record_scene("ep01", 0, false)
+		SaveData.record_clear("ep01")
+		SaveData.record_quiz("ep01", true)
 		Game.show_episode_select()
 	elif stage == "resume":
 		SaveData.record_clear("ep01")

@@ -18,6 +18,7 @@ var main_is_resume := false
 var restart_btn: Button = null    # さいしょから（つづきが ある ときだけ）
 var quiz_btn: Button = null       # クイズに もういちど（クリアずみで クイズの ほしが まだの ときだけ）
 var rows: Dictionary = {}         # ep_id -> 行の ボタン
+var row_star_nodes: Dictionary = {}   # ep_id -> 行の ほし（テストが 見る）
 var _row_boxes: Dictionary = {}   # ep_id -> 行の 中身（はみ出しの 検査用）
 var _panel: PanelContainer
 var _right: VBoxContainer
@@ -26,6 +27,9 @@ var pointer: Control = null       # えらんだ 行から 右の パネルへ�
 var diff_chip: Control = null     # むずかしさの ふだ（テストが 見る）
 var stars_chip: Control = null    # この 話で あつめた ほしの ふだ（テストが 見る）
 var _body_aspect := FULL_BODY.x / FULL_BODY.y   # 患者の 全身の 箱の はば ÷ 高さ（絵は すきとおった よはくを 切った 形）
+var list_note: Label = null       # 行の 下の ひとこと（まだ 開いて いない 話の ひらきかた／じゅんびちゅう。テストが 見る）
+## テスト・撮影用：むずかしさの ふだを この 数で 出す（0 ＝ データの まま。いまの 1〜3 話は みんな 1）
+static var difficulty_override := 0
 
 
 func _ready() -> void:
@@ -60,8 +64,13 @@ func _ready() -> void:
 	first_row.focus_neighbor_top = first_row.get_path_to(back)
 	back.focus_neighbor_bottom = back.get_path_to(first_row)
 	back.focus_neighbor_right = back.get_path_to(first_row)
-	if not EpisodeDB.SEASON_COMPLETE:
-		list.add_child(T.label("つづきの カルテは じゅんびちゅう！", 22, T.GREY))
+	# 行の 下の ひとこと：まだ 開いて いない 話が あれば ひらきかた。ぜんぶ 開いて いて つづきが まだ 無い ときだけ「じゅんびちゅう」
+	# （錠の 行の 下に「じゅんびちゅう」と 書くと、まだ 作って いない 話に 見えた）
+	var note := list_note_text()
+	if note != "":
+		list_note = T.label(note, 22, T.GREY)
+		list_note.name = "ListNote"
+		list.add_child(list_note)
 	# 左下：あつめた ほしの 数
 	var total := PanelContainer.new()
 	total.position = Vector2(22, 584)
@@ -111,6 +120,29 @@ func _ready() -> void:
 	box.add_child(pointer)
 	_panel.resized.connect(pointer.queue_redraw)
 	_select(_default_id(), true)
+
+
+const NOTE_LOCKED := "まえの カルテを おえると ひらくよ"
+const NOTE_MORE := "つづきの カルテは じゅんびちゅう！"
+## 行の 下の ひとこと（無ければ ""）
+static func list_note_text() -> String:
+	for id in EpisodeDB.ids():
+		if not SaveData.is_unlocked(id):
+			return NOTE_LOCKED
+	return "" if EpisodeDB.SEASON_COMPLETE else NOTE_MORE
+
+
+## とった ほしの 数だけ 左から（行と 右の ふだ。どの ほしが 何かは カルテの ほしの ページだけが 言う。
+## ばらばらに 出すと ★☆★ の すきまが こわれた ように 見えた）
+static func stars_from_left(flags: Array) -> Array[bool]:
+	var n := 0
+	for f in flags:
+		if f:
+			n += 1
+	var out: Array[bool] = []
+	for i in flags.size():
+		out.append(i < n)
+	return out
 
 
 ## カルテの 行：患者の 顔 ／「カルテ 1」＋ ほし ／ だいめい。まだ 開いて いない 行は「？？？」で 押せない
@@ -172,7 +204,9 @@ func _make_row(ep: Dictionary) -> Button:
 		sb.content_margin_bottom = 3
 		pill.add_theme_stylebox_override("panel", sb)
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill.add_child(T.stars(SaveData.star_flags(id), 12.0))
+		var row_stars := T.stars(stars_from_left(SaveData.star_flags(id)), 12.0)
+		row_star_nodes[id] = row_stars
+		pill.add_child(row_stars)
 		top.add_child(pill)
 	# だいめい：長い ものは 小さい 字で 2 行まで
 	var title_text: String = ep["title"] if open else "？？？"
@@ -318,6 +352,9 @@ func _select(id: String, go_to_start: bool) -> void:
 	var body := T.portrait(ep["patient"], "sick", FULL_BODY, col, true)
 	body.name = "PatientBody"
 	_body_aspect = _trim_body(body)
+	var res := SaveData.resume()
+	if not res.is_empty() and res["ep"] == id:
+		body.custom_minimum_size = Vector2(BODY_H_RESUME * _body_aspect, BODY_H_RESUME)
 	body_col.add_child(body)
 	var hv := VBoxContainer.new()
 	hv.custom_minimum_size = Vector2(INFO_W, 0)
@@ -331,9 +368,9 @@ func _select(id: String, go_to_start: bool) -> void:
 	title.name = "Title"
 	hv.add_child(title)
 	# むずかしさ と あつめた ほし は べつの ふだ（ほしを むずかしさの 行に ならべると、ほしが むずかしさに 見えた）
-	diff_chip = _difficulty_chip(clampi(int(ep["difficulty"]), 1, 3))
+	diff_chip = _difficulty_chip(clampi(difficulty_override if difficulty_override > 0 else int(ep["difficulty"]), 1, 3))
 	hv.add_child(diff_chip)
-	stars_chip = _stars_chip(flags)
+	stars_chip = _stars_chip(stars_from_left(flags))
 	hv.add_child(stars_chip)
 	# そうだんの ひとこと（患者が 話す 最初の ページ）
 	var line := EpisodeDB.select_line(ep)
@@ -363,17 +400,23 @@ func _select(id: String, go_to_start: bool) -> void:
 		restart_btn = _action("さいしょから", 22, func(): Game.start_episode(id), sub)
 	else:
 		main_btn = _action("しんさつ スタート！", 34, func(): Game.start_episode(id), _right)
-	main_btn.custom_minimum_size = Vector2(360, 78)
+	main_btn.custom_minimum_size = Vector2(360, MAIN_H_RESUME if main_is_resume else 78)
 	main_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	T.colored_button(main_btn, T.YELLOW, T.YELLOW_DARK)
 	if cleared and not flags[2]:
 		quiz_btn = _action("クイズに もういちど", 22, func(): Game.review_karte(id), sub)
 	if sub.get_child_count() > 0:
 		for c in sub.get_children():
-			c.custom_minimum_size = Vector2(0, 60)
+			c.custom_minimum_size = Vector2(0, SUB_H_RESUME if main_is_resume else 60)
 		_right.add_child(sub)
 	else:
 		sub.free()   # 使わなかった 入れ物を のこさない
+	if main_is_resume:
+		var room := Control.new()
+		room.name = "BottomRoom"
+		room.custom_minimum_size = Vector2(0, BOTTOM_ROOM)
+		room.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_right.add_child(room)
 	# ゲームパッド：行 → みぎ で 主ボタン、主ボタン → ひだり で えらんだ 行、主ボタン → した で 小さい ボタン。
 	# となりを 自分で 決める（まかせると「クイズに もういちど」の ひだりが 主ボタンに なり、「さいしょから」に 行けない）
 	main_btn.focus_neighbor_left = main_btn.get_path_to(rows[id])
@@ -392,11 +435,50 @@ func _select(id: String, go_to_start: bool) -> void:
 		b.focus_neighbor_left = b.get_path_to(subs[i - 1] if i > 0 else rows[id])
 		b.focus_neighbor_right = b.get_path_to(subs[i + 1]) if i + 1 < subs.size() else NodePath(".")
 	main_btn.focus_neighbor_bottom = main_btn.get_path_to(subs[0]) if not subs.is_empty() else NodePath(".")
+	# ↑ ↓ で となりの 話へ（主ボタンに フォーカスが ある まま。前は ↑ ↓ が きかず、← で 行へ もどる ことを 知らないと
+	# ほかの 話を えらべなかった）。主ボタンの ↑ ＝ 上の 話、↓ ＝ 小さい ボタン（あれば。目に 見える 下）か 下の 話、
+	# 小さい ボタンの ↓ ＝ 下の 話。いちばん 上の ↑ は えらんだ 行へ、いちばん 下の ↓ は 動かない。押した ボタンが 始めるのは いつも 右に 出て いる 話
+	main_btn.gui_input.connect(_on_panel_key.bind(main_btn, subs.is_empty()))
+	for b in subs:
+		b.gui_input.connect(_on_panel_key.bind(b, true))
 	focus_target = main_btn
 	_grow_body(body, id)
 	if go_to_start:
 		main_btn.grab_focus()
 		lock()
+
+
+## 右の パネルの ボタンで ↑ ↓：となりの 開いて いる 話を えらぶ（down_moves：↓ でも 話を かえる ボタンか）
+func _on_panel_key(event: InputEvent, b: Button, down_moves: bool) -> void:
+	if not is_instance_valid(b) or not b.has_focus():
+		return
+	var step := 0
+	if event.is_action_pressed("ui_up") and b == main_btn:
+		step = -1
+	elif event.is_action_pressed("ui_down") and down_moves:
+		step = 1
+	if step == 0:
+		return
+	b.accept_event()
+	var next := neighbour_case(step)
+	if next != "":
+		_select(next, true)
+		_scroll.ensure_control_visible(rows[next])
+	elif step < 0 and rows.has(selected_id):
+		# いちばん 上の 話の 主ボタンの ↑ は えらんだ 行へ（もう 1 回 ↑ で「もどる」。前は 何も おきず、← を 知らないと
+		# 「もどる」に 行けなかった）
+		rows[selected_id].grab_focus()
+
+
+## えらんで いる 話から step（−1 上・＋1 下）の 開いて いる 話（無ければ ""）
+func neighbour_case(step: int) -> String:
+	var ids := EpisodeDB.ids()
+	var i := ids.find(selected_id) + step
+	while i >= 0 and i < ids.size():
+		if rows.has(ids[i]) and not rows[ids[i]].disabled:
+			return ids[i]
+		i += step
+	return ""
 
 
 ## 患者の 全身を、パネルに あきが ある だけ 大きく する（ひとことが みじかい 話・ボタンが 少ない ときに、ひとことと
@@ -408,6 +490,12 @@ const FULL_BODY_MAX := Vector2(240, 360)
 const INFO_W := 320.0          # 字の 列の はば（むずかしさの ふだ 260 px と、3 話の だいめい 28 px が 1 行で 入る）
 const BODY_GAP := 40.0         # 大きく した あと ひとことと ボタンの あいだに のこす あき（ボタンが 1 つの とき）
 const BODY_GAP_RESUME := 8.0   # つづきからの とき（ボタンの 上に「〜まで おわっているよ」が あり、あきは もう ない）
+## つづきからの とき：ボタンが 2 段に なるので、絵と ボタンを すこし 小さく して パネルの 下に あきを のこす
+## （前は「さいしょから」が わくの ふちに かかって いた）
+const MAIN_H_RESUME := 70.0
+const SUB_H_RESUME := 52.0
+const BODY_H_RESUME := 150.0
+const BOTTOM_ROOM := 16.0      # いちばん 下の ボタンと パネルの わくの 内がわの あいだ（テストが 見る）
 func _grow_body(body: Control, id: String) -> void:
 	await get_tree().process_frame
 	if not is_instance_valid(body) or id != selected_id:

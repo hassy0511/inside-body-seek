@@ -35,6 +35,7 @@ const HudScene := preload("res://src/ui/hud.gd")
 const SteerGuide := preload("res://src/ui/steer_guide.gd")
 const TouchControlsScene := preload("res://src/ui/touch_controls.gd")
 const LevelScene := preload("res://src/level/level.tscn")
+const RotateNotice := preload("res://src/ui/rotate_notice.gd")
 
 var main: Node = null
 var world: Node3D = null
@@ -51,6 +52,8 @@ var hud: Control = null
 var touch_controls: Control = null
 var _screen: Control = null
 var _popup_open := false
+## たてに もった タブレットの しらせ（「よこに してね」。src/ui/rotate_notice.gd。テストは force で 出す）
+var rotate_notice: CanvasLayer = null
 
 ## いまの カルテ（空なら「場所だけ」モード：テストと 撮影用）
 var episode: Dictionary = {}
@@ -90,6 +93,10 @@ func _ready() -> void:
 	theme = UiThemeBuilder.build(font_bold, font_regular)
 	get_window().theme = theme
 	phase_changed.connect(Sfx.on_phase)   # 画面の 曲と 入口・出口の ジングル（どの フェーズで 何かは sfx.gd）
+	rotate_notice = RotateNotice.new()
+	rotate_notice.name = "RotateNotice"
+	rotate_notice.visible = false
+	add_child(rotate_notice)
 
 
 # ---------------------------------------------------------------- 入力
@@ -138,6 +145,8 @@ func register_main(m: Node) -> void:
 	world = m.get_node("World")
 	ui_layer = m.get_node("UILayer")
 	overlay_layer = m.get_node("OverlayLayer")
+	if rotate_notice != null:
+		rotate_notice.refresh.call_deferred()   # はじめから たての 窓（ブラウザを たてで 開いた）
 
 
 func _clear_screen() -> void:

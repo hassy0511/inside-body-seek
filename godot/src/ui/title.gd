@@ -10,7 +10,14 @@ var _keyvisual: Texture2D = null
 ## 「きろくを けす」の ボタンと、その かくにん画面（開いて いない ときは null。テストも 見る）
 var reset_button: Button = null
 var reset_dialog: Control = null
+var reset_yes: Button = null      # かくにん画面の「けす」（ながおし。テストも 見る）
 var _reset_prev: Control = null
+## 「けす」は ながおし：HOLD_SEC 秒 おしつづけると けす（指でも キーでも）。とちゅうで はなすと 0 に もどる。
+## 2 回 すばやく おす・決定を 2 回・決定を おしっぱなし では けさない（前は 2 回 タップで ほしも カードも きえた）
+const HOLD_SEC := 1.5
+var hold_t := 0.0                 # いま おしつづけて いる 秒（テストも 見る）
+var _holding := false
+var _hold_ring: Control = null
 
 
 func _ready() -> void:
@@ -100,12 +107,27 @@ func _ready() -> void:
 	touch.button_pressed = Game.touch_effective()
 	touch.toggled.connect(func(on): SaveData.set_setting("touch", "on" if on else "off"))
 	hb.add_child(touch)
+	vb.add_child(hb)
+	# 「きろくを けす」は あそぶ ボタンから はなして 左下の すみに 小さく（大人の ための ボタン。前は タッチの きりかえの
+	# となりに ほかと 同じ 大きさで あり、まちがえて 押せた）
 	var reset := T.button("きろくを けす", 20)
+	reset.name = "ResetButton"
+	reset.custom_minimum_size = Vector2(0, RESET_H)   # 字は 小さく、押す 高さは ほかの ボタンと 同じ きまり（56 px）
 	T.colored_button(reset, Color(0.92, 0.9, 0.9), Color(0.7, 0.65, 0.68))
+	reset.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	reset.offset_left = RESET_MARGIN
+	reset.offset_bottom = -RESET_MARGIN
+	reset.offset_top = -RESET_MARGIN - RESET_H
+	reset.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	reset.pressed.connect(_confirm_reset)
 	reset_button = reset
-	hb.add_child(reset)
-	vb.add_child(hb)
+	add_child(reset)
+	# キーの となり：タッチの きりかえの 下 ＝「きろくを けす」、その 上 ＝ タッチ（左右は どこへも 行かない）
+	touch.focus_neighbor_bottom = touch.get_path_to(reset)
+	reset.focus_neighbor_top = reset.get_path_to(touch)
+	reset.focus_neighbor_left = NodePath(".")
+	reset.focus_neighbor_right = NodePath(".")
+	reset.focus_neighbor_bottom = NodePath(".")
 	var stars := T.label("あつめた ほし： %d / %d" % [SaveData.total_stars(), EpisodeDB.EPISODES.size() * 3], 22, Color(0.75, 0.55, 0.2), HORIZONTAL_ALIGNMENT_CENTER)
 	if _keyvisual:
 		stars.add_theme_color_override("font_color", Color(1.0, 0.92, 0.6))
@@ -114,6 +136,10 @@ func _ready() -> void:
 	vb.add_child(stars)
 	start.grab_focus()
 	_add_pod_preview()
+
+
+const RESET_MARGIN := 20.0
+const RESET_H := 56.0
 
 
 func _add_pod_preview() -> void:
@@ -185,32 +211,123 @@ func _confirm_reset() -> void:
 	vb.add_theme_constant_override("separation", 18)
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	panel.add_child(vb)
-	var msg := T.label("ほしや ずかんの きろくを ぜんぶ けします。\nいいですか？", 26, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+	var msg := T.label("ほしや ずかんの きろくを ぜんぶ けします。\nけす ときは「けす」を ながく おしてね。", 26, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(msg)
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 24)
-	var no := T.button("やめる", 28, 200)
-	var yes := T.button("けす", 28, 200)
+	var no := T.button("やめる", 28, 220)
+	var yes := T.button("けす", 28, 220)
+	yes.name = "EraseHold"
 	T.colored_button(yes, Color(0.92, 0.9, 0.9), Color(0.7, 0.65, 0.68))
 	no.pressed.connect(_close_reset)
-	yes.pressed.connect(func(): SaveData.reset(); Game.show_title())
+	# 「けす」は 押した ことで なく、おしつづけた ことで けす（pressed は つながない）。
+	# 指・マウスは button_down／button_up、キーは 決定の キーを おした・はなした（くりかえしの 入力は 数えない）
+	yes.button_down.connect(_hold_start)
+	yes.button_up.connect(_hold_stop)
+	yes.focus_exited.connect(_hold_stop)
+	yes.gui_input.connect(_on_yes_key)
+	_hold_ring = Control.new()
+	_hold_ring.name = "HoldRing"
+	_hold_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hold_ring.custom_minimum_size = Vector2(RING_R * 2.0 + 8.0, RING_R * 2.0 + 8.0)
+	_hold_ring.draw.connect(_draw_hold_ring)
+	yes.add_child(_hold_ring)
+	yes.resized.connect(func(): _hold_ring.position = Vector2(26, (yes.size.y - _hold_ring.custom_minimum_size.y) * 0.5); _hold_ring.size = _hold_ring.custom_minimum_size)
+	reset_yes = yes
+	# かくにん画面は 画面の まん中、「きろくを けす」は 左下の すみ：開いた 指の 下に「けす」は 来ない。フォーカスは「やめる」
 	hb.add_child(no)
 	hb.add_child(yes)
 	vb.add_child(hb)
 	Game.add_overlay(ov)
 	reset_dialog = ov
+	hold_t = 0.0
+	_holding = false
 	no.grab_focus()
+
+
+const RING_R := 15.0
+const RING_COLOR := Color(0.85, 0.3, 0.38)
+
+
+## 「けす」の 中の 輪：おして いる あいだ、HOLD_SEC 秒で 1 まわり うまる
+func _draw_hold_ring() -> void:
+	var c := _hold_ring.size * 0.5
+	_hold_ring.draw_arc(c, RING_R, 0.0, TAU, 40, Color(0.55, 0.5, 0.53), 4.0, true)
+	var k := clampf(hold_t / HOLD_SEC, 0.0, 1.0)
+	if k > 0.0:
+		_hold_ring.draw_arc(c, RING_R, -PI * 0.5, -PI * 0.5 + TAU * k, 40, RING_COLOR, 7.0, true)
+	_hold_ring.set_meta("ui_drawn", {"fill": k})
+
+
+func _hold_start() -> void:
+	if reset_dialog == null:
+		return
+	_holding = true
+
+
+func _hold_stop() -> void:
+	_holding = false
+	if hold_t > 0.0:
+		hold_t = 0.0
+		if _hold_ring != null and is_instance_valid(_hold_ring):
+			_hold_ring.queue_redraw()
+
+
+## キー：「けす」に フォーカスが ある ときに 決定を おした（くりかえしで ない）ら 数えはじめ、はなしたら やめる。
+## ボタンの ふつうの 決定（pressed）は 使わない
+func _on_yes_key(event: InputEvent) -> void:
+	if not event.is_action("ui_accept"):
+		return
+	reset_yes.accept_event()
+	if event.is_pressed() and not event.is_echo():
+		_hold_start()
+	elif not event.is_pressed():
+		_hold_stop()
+
+
+## おしつづけた 秒を 数える（delta で。テストは 実時間より 速く 回る）。HOLD_SEC で けす
+func _tick_hold(delta: float) -> void:
+	if not _holding or reset_dialog == null:
+		return
+	hold_t += delta
+	if _hold_ring != null and is_instance_valid(_hold_ring):
+		_hold_ring.queue_redraw()
+	if hold_t >= HOLD_SEC:
+		_holding = false
+		Sfx.play("back")
+		SaveData.reset()
+		Game.show_title()
 
 
 ## かくにん画面を とじる（「やめる」と もどる（Esc）。なにも けさない）。フォーカスは 開いた ボタンへ
 func _close_reset() -> void:
+	_holding = false
+	hold_t = 0.0
 	if reset_dialog != null and is_instance_valid(reset_dialog):
 		reset_dialog.queue_free()
 	reset_dialog = null
+	reset_yes = null
 	if is_instance_valid(_reset_prev):
 		_reset_prev.grab_focus()
+
+
+## タイトルが 消える ときは かくにん画面も 消す（かくにん画面は OverlayLayer に あるので、のこると つぎの 画面に かぶる）
+func _notification(what: int) -> void:
+	# たての 窓の しらせが 出ると タイトルの 処理が 止まり、はなした 指・キーは しらせが うけとる（ここには 来ない）。
+	# 止まった ときに ながおしを やめる：でないと よこに もどった あと 指を はなした まま 数えつづけて けして しまう
+	if what == NOTIFICATION_DISABLED or what == NOTIFICATION_PAUSED:
+		_hold_stop()
+		# ボタンも「おされた まま」を わすれる（かくして もどすと ボタンと 窓の マウスの おぼえが 消える）。
+		# のこすと、よこに もどった あとの はじめの 1 回の おしこみが「けす」に とどかず、輪が うまらない
+		if reset_yes != null and is_instance_valid(reset_yes) and reset_yes.is_pressed():
+			reset_yes.hide()
+			reset_yes.show()
+	if what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE:
+		if reset_dialog != null and is_instance_valid(reset_dialog):
+			reset_dialog.queue_free()
+		reset_dialog = null
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -222,6 +339,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_tick_hold(delta)
 	queue_redraw()
 
 
