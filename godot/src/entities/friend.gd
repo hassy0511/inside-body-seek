@@ -17,6 +17,7 @@ extends Node3D
 signal cheered(friend: Friend)
 
 const TouchRelay := preload("res://src/entities/touch_relay.gd")
+const T := preload("res://src/ui/ui_theme.gd")
 
 const CONFIG := {
 	"wallcell": {"radius": 0.9, "move": "static"},
@@ -364,12 +365,75 @@ func _pick_wander() -> void:
 	_wander_t = randf_range(2.0, 4.0)
 
 
+## うろうろ 動く なかま（たたかわない もの。ぜんだまきん）は、おうえんされると SHOW_SEC 秒 船の SHOW_LEAD m 前
+## （船の 向き。カメラは いつも 船の うしろ）へ いそいで 出て、うれしい 顔を カメラへ むける（ハートも そこで 出る）。
+## 前は 船が ふれた その 場（カメラの よこ・ミッションの 札の 下）で ふくらむ だけで、うれしい 顔が 見えなかった
+## （見なおし 3 の 13）。おわったら そこを 家に して また うろうろ する（もとの 家へ もどると カメラの まえを よこぎる）。
+## せっけっきゅうの RBC_THANKS と 同じ 考え
+const SHOW_SEC := 1.2
+const SHOW_LEAD := 3.5
+const SHOW_SIDE := 1.5          # 船の まうしろ・まえで かくれない ように よこへ（なかまが いた がわ）
+const SHOW_GAIN := 4.0          # 足りない きょり × この 数 だけ 船より はやく（m/秒）
+const SHOW_MAX := 18.0
+const SHOW_SWELL := 1.25
+var show_t := 0.0               # のこりの 秒（テストが 見る）
+var _show_side := 0.0
+func _show_step(delta: float) -> Vector3:
+	show_t -= delta
+	_show_fade(show_t > 0.0)
+	var p := _player()
+	if p == null or not is_instance_valid(p):
+		show_t = 0.0
+		_show_fade(false)
+		return Vector3.ZERO
+	# カメラの むき（カメラは 船の うしろ。くだの まがりでは 船の むきと ずれる：画面の まん中に 出す）
+	var h: Vector3 = p.get("heading") if p.get("heading") is Vector3 else Vector3.FORWARD
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		h = -cam.global_transform.basis.z
+	h.y = 0.0
+	h = h.normalized() if h.length() > 0.01 else Vector3.FORWARD
+	if _show_side == 0.0:
+		var rel := global_position - p.global_position
+		_show_side = 1.0 if rel.dot(Vector3(-h.z, 0.0, h.x)) >= 0.0 else -1.0
+	var want: Vector3 = p.global_position + h * SHOW_LEAD + Vector3(-h.z, 0.0, h.x) * SHOW_SIDE * _show_side
+	var to := want - global_position
+	to.y = 0.0
+	var pv: Vector3 = p.get("velocity") if p.get("velocity") is Vector3 else Vector3.ZERO
+	var sp := minf(Vector2(pv.x, pv.z).length() + to.length() * SHOW_GAIN, SHOW_MAX)
+	if show_t <= 0.0:
+		home = global_position
+		_pick_wander()
+	return to.normalized() * minf(sp, to.length() / maxf(delta, 0.001)) if to.length() > 0.05 else Vector3.ZERO
+
+
+## 顔を 見せる あいだは カメラの 近くの あみめ（near_fade）を 切る（前は 0.8 秒ごろ カメラの そばを とおって 顔が
+## はんぶん すけた）。おわったら もどす
+var _show_fade_off := false
+func _show_fade(off: bool) -> void:
+	if off == _show_fade_off:
+		return
+	_show_fade_off = off
+	for mat in near_mats:
+		mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_DISABLED if off else BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+
+
+func shows_face() -> bool:
+	return show_t > 0.0
+
+
+func _process(delta: float) -> void:
+	_heart_tick(delta)
+
+
 func _physics_process(delta: float) -> void:
 	_bob += delta * 2.5
 	var move := Vector3.ZERO
 	match move_kind:
 		"wander":
-			if attack_mode:
+			if show_t > 0.0:
+				move = _show_step(delta)
+			elif attack_mode:
 				move = _attack_step(delta)
 			elif kind == "wbc" and _boss_wants_help(delta):
 				move = _help_step()
@@ -395,7 +459,7 @@ func _physics_process(delta: float) -> void:
 		_stick_to_floor(delta)
 		_static_step(delta)
 		return
-	if is_cheered and kind == "rbc" and move_kind == "flow":
+	if (is_cheered and kind == "rbc" and move_kind == "flow") or show_t > 0.0:
 		_vel = move   # おうえんした せっけっきゅうは すぐ はやさを 合わせる（ゆっくり 加速すると ↑ の 船に おいつかれて 重なる）
 	else:
 		_vel = _vel.move_toward(move, 8.0 * delta)
@@ -421,6 +485,15 @@ func _physics_process(delta: float) -> void:
 	else:
 		# たたかう あいだは てきに 顔を むけた まま（たたいた あとの はねかえりで うしろを 見せない）
 		var look := attack_look if attack_mode and attack_look.length() > 0.1 else (_vel if _vel.length() > 0.3 else Vector3.ZERO)
+		if show_t > 0.0:
+			# うれしい 顔を カメラへ（いそいで ふりむく）
+			var cam := get_viewport().get_camera_3d()
+			if cam != null:
+				look = cam.global_position - global_position
+				look.y = 0.0
+				if look.length() > 0.1:
+					model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(look.normalized()), minf(1.0, 12.0 * delta))
+				look = Vector3.ZERO
 		if look != Vector3.ZERO:
 			model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(look.normalized()), minf(1.0, 5.0 * delta))
 	if _oxygen:
@@ -634,6 +707,8 @@ func cheer() -> void:
 	is_cheered = true
 	show_face(model, true, true)
 	Sfx.play("cheer")
+	if move_kind == "wander" and kind != "wbc":
+		show_t = SHOW_SEC
 	_hearts()
 	if kind == "wbc":
 		attack_mode = true
@@ -645,6 +720,12 @@ func cheer() -> void:
 		# 台（下が 中心）を ふくらませる：ゆかに めりこまない
 		t.tween_property(self, "_swell", 1.3, 0.12)
 		t.tween_property(self, "_swell", 1.0, 0.2)
+	elif move_kind == "wander" and show_t > 0.0:
+		# 顔を 見せる あいだは すこし 大きい まま（SHOW_SWELL。遠くの 小さい なかまの 顔が わかる）
+		t.tween_property(self, "_swell", 1.3, 0.12)
+		t.tween_property(self, "_swell", SHOW_SWELL, 0.15)
+		t.tween_interval(maxf(SHOW_SEC - 0.5, 0.0))
+		t.tween_property(self, "_swell", 1.0, 0.25)
 	elif move_kind == "wander":
 		# 大きさと 高さを 同じ コマで 合わせる（_physics_process。下を 中心に ふくらむ）
 		t.tween_property(self, "_swell", 1.3, 0.12)
@@ -655,29 +736,153 @@ func cheer() -> void:
 	cheered.emit(self)
 
 
+## おうえんの ハート：HUD と 同じ ハートの 絵（heart_full）を 画面に むけた 板で CHEER_HEARTS こ。なかまの 子ノード（なかまと
+## いっしょに 動く）で、頭の 上から ふわっと 上と よこへ ひろがって 消える。前は ピンクの 球（半径 0.5 m の つぶ 10 こ）を
+## その 場に 出して いて、なかまを おうえんした ときは 船が なかまに ふれて いるので、カメラと 船の あいだに 140 px の
+## 丸が とんだ（見なおし 3 の 13）。いまは：画面での 大きさは HEART_CAP（画面の 高さの わりあい）まで、カメラから
+## HEART_NEAR_MIN m より 近い ハートは 出さない・HEART_NEAR_MAX m までは うすく する。見た目の 乱数は じぶんの（ゲームの
+## 乱数を つかわない：前の つぶ（GPUParticles3D）は 1 つ つかって いた）
+const CHEER_HEARTS := 7
+const HEART_SIZE := 0.42          # m（板の 一辺）
+const HEART_CAP := 0.036          # 画面の 高さに たいする いちばん 大きい 大きさ（720 px で 26 px。船の まど より 小さい）
+const HEART_LIFE := 1.1
+const HEART_RISE := 0.9           # m（頭の 上から この くらい ひろがる。高く とぶと ミッションの 札に とどく）
+const HEART_NEAR_MIN := 2.0
+const HEART_NEAR_MAX := 3.2
+const HEART_RISE_PX := 56.0       # 720 px の 画面で 頭の 上から この px まで（遠い なかまでも 上の 札に とどかない）
+const HEART_HUD_PAD := 18.0       # 札の ふちから この px で うすく なり、札の 中では 見せない
+var _heart_rng := RandomNumberGenerator.new()
+var _heart_tex: Texture2D
 func _hearts() -> void:
-	var p := GPUParticles3D.new()
-	p.amount = 10
-	p.one_shot = true
-	p.explosiveness = 0.9
-	p.lifetime = 1.0
-	var mat := ParticleProcessMaterial.new()
-	mat.direction = Vector3(0, 1, 0)
-	mat.spread = 40.0
-	mat.initial_velocity_min = 2.0
-	mat.initial_velocity_max = 3.5
-	mat.gravity = Vector3(0, 1, 0)
-	mat.scale_min = 0.15
-	mat.scale_max = 0.3
-	p.process_material = mat
-	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 1.0
-	p.draw_pass_1 = sm
-	p.material_override = ModelLib.flat_material(Color(1.0, 0.4, 0.6), Color(1.0, 0.3, 0.5))
-	# ながれる なかまの つぶは なかまと いっしょに 動かす（その 場に のこすと、すすむ 船の カメラの すぐ 前を とおって 大きな 丸に なる）
-	p.local_coords = move_kind == "flow"
-	add_child(p)
-	p.position = Vector3(0, radius + 0.5, 0)
-	p.emitting = true
-	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
+	if _heart_tex == null:
+		_heart_tex = T.art("heart_full")
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var root := Node3D.new()
+	root.name = "CheerHearts"
+	add_child(root)
+	root.position = Vector3(0.0, _top_y() + 0.25, 0.0)
+	for i in CHEER_HEARTS:
+		var a := TAU * (float(i) + _heart_rng.randf_range(-0.25, 0.25)) / CHEER_HEARTS
+		var dir := Vector3(cos(a), _heart_rng.randf_range(0.5, 0.9), sin(a))
+		var mi := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2.ONE * HEART_SIZE
+		mi.mesh = qm
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.billboard_keep_scale = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		if _heart_tex != null:
+			m.albedo_texture = _heart_tex
+		else:
+			m.albedo_color = Color(1.0, 0.45, 0.55)
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.add_to_group("cheer_heart")
+		mi.set_meta("dir", dir)
+		mi.set_meta("delay", _heart_rng.randf_range(0.0, 0.12))
+		root.add_child(mi)
+		mi.scale = Vector3.ONE * 0.01
+		# カメラの すぐ 近くには 出さない（なかまが カメラの よこに いる とき）
+		if cam != null and cam.global_position.distance_to(mi.global_position) < HEART_NEAR_MIN:
+			mi.visible = false
+			mi.set_meta("skip", true)
+	root.set_meta("t", 0.0)
+	_heart_roots.append(root)
+var _heart_roots: Array[Node3D] = []
+
+
+## 頭の てっぺんの 高さ（なかまの 原点から。m）
+func _top_y() -> float:
+	if _model_box.size.length() > 0.01:
+		return (_model_box.position.y + _model_box.size.y) * (model.scale.y if model else 1.0) + (model.position.y if model else 0.0)
+	return radius
+
+
+## ハートを うごかす（_process。見た目だけ）
+func _heart_tick(delta: float) -> void:
+	if _heart_roots.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d()
+	var vh := get_viewport().get_visible_rect().size.y
+	var rects: Array = []
+	var hud = Game.get("hud")
+	if hud != null and is_instance_valid(hud) and hud.has_method("hud_rects"):
+		var rr: Dictionary = hud.hud_rects()
+		for key in rr:
+			rects.append((rr[key] as Rect2).grow(HEART_HUD_PAD))
+	for root in _heart_roots.duplicate():
+		if not is_instance_valid(root):
+			_heart_roots.erase(root)
+			continue
+		var t: float = float(root.get_meta("t")) + delta
+		root.set_meta("t", t)
+		if t > HEART_LIFE + 0.2:
+			_heart_roots.erase(root)
+			root.queue_free()
+			continue
+		for mi in root.get_children():
+			if not (mi is MeshInstance3D) or mi.get_meta("skip", false):
+				continue
+			var u := clampf((t - float(mi.get_meta("delay"))) / HEART_LIFE, 0.0, 1.0)
+			var dir: Vector3 = mi.get_meta("dir")
+			var rise := HEART_RISE
+			if cam != null:
+				# 画面で HEART_RISE_PX より 上へ とばさない（遠くの なかまでも 札まで とどかない）
+				var dc := maxf(cam.global_position.distance_to(root.global_position), 0.01)
+				rise = minf(rise, HEART_RISE_PX / 720.0 * 2.0 * tan(deg_to_rad(cam.fov) * 0.5) * dc)
+			mi.position = dir * (1.0 - pow(1.0 - u, 2.0)) * rise
+			var k := smoothstep(0.0, 0.15, u) * (1.0 + 0.25 * sin(u * PI))
+			var alpha := 1.0 - smoothstep(0.65, 1.0, u)
+			if cam != null:
+				var d := cam.global_position.distance_to(mi.global_position)
+				alpha *= smoothstep(HEART_NEAR_MIN, HEART_NEAR_MAX, d)
+				# 画面での 大きさを HEART_CAP までに（ちかい ほど 小さく する）
+				var px := HEART_SIZE * k * vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * maxf(d, 0.01))
+				if px > HEART_CAP * vh:
+					k *= HEART_CAP * vh / px
+			mi.scale = Vector3.ONE * maxf(k, 0.01)
+			if cam != null:
+				alpha *= _heart_hud_fade(cam, mi, rects)
+			(mi.material_override as StandardMaterial3D).albedo_color.a = alpha
+			mi.visible = alpha > 0.02
+
+
+## HUD の 札（ミッションの わく など）の 下に 入る ハートは うすく 消す（札の ふちから HEART_HUD_PAD px の 中で）。
+## 前は ぜんだまきんが 右よりに 顔を 見せると、ハートが ひらいた ミッションの わくの 左下に もぐった
+func _heart_hud_fade(cam: Camera3D, mi: Node3D, rects: Array) -> float:
+	if rects.is_empty() or cam.is_position_behind(mi.global_position):
+		return 1.0
+	var sp := cam.unproject_position(mi.global_position)
+	var a := 1.0
+	for r in rects:
+		var rr: Rect2 = r
+		if rr.has_point(sp):
+			return 0.0
+		var dx := maxf(maxf(rr.position.x - sp.x, sp.x - rr.end.x), 0.0)
+		var dy := maxf(maxf(rr.position.y - sp.y, sp.y - rr.end.y), 0.0)
+		a = minf(a, clampf(Vector2(dx, dy).length() / HEART_HUD_PAD, 0.0, 1.0))
+	return a
+
+
+## いま 出て いる ハートの 画面の 大きさ（px。いちばん 大きい もの）と カメラから いちばん 近い きょり（テストが 見る）
+func heart_stats() -> Dictionary:
+	var cam := get_viewport().get_camera_3d()
+	var vh := get_viewport().get_visible_rect().size.y
+	var big := 0.0
+	var near := INF
+	var n := 0
+	for root in _heart_roots:
+		if not is_instance_valid(root):
+			continue
+		for mi in root.get_children():
+			if not (mi is MeshInstance3D) or not mi.visible or cam == null:
+				continue
+			n += 1
+			var d := cam.global_position.distance_to(mi.global_position)
+			near = minf(near, d)
+			big = maxf(big, HEART_SIZE * mi.scale.x * vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * maxf(d, 0.01)))
+	return {"px": big, "near": near, "n": n}

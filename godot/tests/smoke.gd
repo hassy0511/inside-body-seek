@@ -247,6 +247,8 @@ func _ready() -> void:
 			await _check_chip_wait()
 			await _check_one_input_pack()
 			await _check_touch_pack()
+			await _check_fight_rewards()
+			await _check_finale_and_clear()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -10904,6 +10906,7 @@ var _hp_free_t := 0.0
 var _hp_over_seen := 0
 var _hp_over_bad := 0
 var _hp_back_bad := 0
+var _hp_focus_seen := 0
 var _hp_lines_max := 0
 var _hp_lines_note := ""
 func _hp_lines_tick(hud) -> void:
@@ -10911,7 +10914,15 @@ func _hp_lines_tick(hud) -> void:
 	# クリアの おいわいが わくを 消して いる あいだは 見ない
 	var dt := get_physics_process_delta_time()
 	var mp: Control = hud._mission_panel
-	if mp.visible and hud._banner == null and not hud._party_waiting and not get_tree().paused:
+	# 見て ほしい てき（は（歯）の あなの 大きい むしばきん）が わくの 下に いて、わくを わざと 消して いる あいだ（hud.gd の
+	# _focus_under_missions。はなれても FOCUS_HOLD 秒）は 見ない。前は この あいだを「もどらない」と 数え、乱数しだいで
+	# 船が は（歯）の そばに 来た 走りだけ 落ちた（39 コマ）
+	if float(hud.get("_focus_hold") if hud.get("_focus_hold") != null else 0.0) > 0.0:
+		if mp.visible and mp.modulate.a < 0.9:
+			_hp_focus_seen += 1
+		_hp_over_t = 0.0
+		_hp_free_t = 0.0
+	elif mp.visible and hud._banner == null and not hud._party_waiting and not get_tree().paused:
 		var mr0: Rect2 = hud.msg_rect()
 		if mr0.has_area() and mr0.intersects(mp.get_global_rect()):
 			_hp_over_t += dt
@@ -10944,6 +10955,8 @@ func _hp_lines_report(where: String, _hud) -> void:
 		_fail("%s: ふきだしが ほそく 背の 高い 柱に なった コマが %d（%s）" % [where, _hp_lines_bad, _hp_lines_note])
 	if _hp_over_bad > 0:
 		_fail("%s: ふきだしが ミッションの わくに かさなったのに わくが 消えない コマが %d（かさなった %d コマ）" % [where, _hp_over_bad, _hp_over_seen])
+	if _hp_focus_seen > 0:
+		_info("%s: 大きい てきの ために わくを 消して いた コマ %d" % [where, _hp_focus_seen])
 	if _hp_back_bad > 0:
 		_fail("%s: ふきだしが はなれても ミッションの わくが もどらない コマが %d" % [where, _hp_back_bad])
 	if _hp_over_seen > 0:
@@ -10953,6 +10966,7 @@ func _hp_lines_report(where: String, _hud) -> void:
 	_hp_over_seen = 0
 	_hp_over_bad = 0
 	_hp_back_bad = 0
+	_hp_focus_seen = 0
 	_hp_lines_bad = 0
 	_hp_lines_max = 0
 	_hp_lines_note = ""
@@ -13973,8 +13987,824 @@ func _check_shot_fade() -> void:
 	var got := "%s：やっつけて 0.15 秒 こさ %.2f（offer %s）・0.75 秒 %.2f・うつ ものが いない 場面の はじめ %.2f" % [where, mid, mid_offer, after, start]
 	if mid_offer or mid <= 0.2 or mid >= 0.95 or after > 0.0 or start > 0.0:
 		_fail(got)
+
+
+# ---------------------------------------------------------------- たたかいと ごほうびが 見える（見なおし 3 の 1・9・13）
+## この 組の しらべは 場所だけを まっさらな セーブ・キーボードで はじめる。前の しらべの 設定（タッチ：スティックと
+## ボタンの 四角が hud_rects() に 入る）を ひきつぐと、にげる あくだまきんや ハートが その 四角の 下に 入って 落ちた
+func _fr_clean_start(place: String) -> void:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	Game.start_stage(place)
+
+
+func _check_fight_rewards() -> void:
+	if _only_place == "" or _only_place == "intestine":
+		await _check_akudama_driven_off()
+		await _check_cheer_hearts()
+		await _check_cheer_more()
+	if _only_place == "" or _only_place == "stomach":
+		await _check_pool_kill_grace()
+		await _check_orbit_off_pools()
+
+
+## あくだまきんに 1 回 当たると（やっつけない）：にげる（ひく・おいはらわれた しるし・頭の 上の ほし・はなれる・せなかを むける）、
+## ひいて いる あいだは 船に かさねても ハートが へらない。ひきおわって かさねると へる（この しらべが ハートを 見て いる 証拠）。
+## 2 回めで やっつけ
+func _check_akudama_driven_off() -> void:
+	var where := "akudama driven off"
+	_fr_clean_start("intestine")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.control_enabled = false
+	await _sim_wait(0.5, p)
+	var e: Enemy = null
+	for n in get_tree().get_nodes_in_group("enemy"):
+		if n is Enemy and n.kind == "akudama" and n.alive and lvl.is_ancestor_of(n):
+			e = n
+			break
+	if e == null:
+		_fail("%s: あくだまきんが いない" % where)
+		return
+	# 船の まえ 4 m に 置いて 当てる
+	lvl.elapsed = 60.0
+	p.invulnerable = 0.0
+	var front: Vector3 = p.global_position + p.heading * 4.0
+	e.global_position = front
+	e.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	var d0: float = e.global_position.distance_to(p.global_position)
+	e.take_hit(1, p.global_position)
+	if not e.alive or e.hp != 1:
+		_fail("%s: 1 回で やっつけた／hp が %d（2 回で やっつける はず）" % [where, e.hp])
+		return
+	if not e.driven_off or e.recoil < Enemy.RECOIL_HURT_CHASE - 0.1:
+		_fail("%s: 当たっても にげない（driven_off=%s recoil=%.1f）" % [where, e.driven_off, e.recoil])
+	await get_tree().physics_frame
+	var stars := 0
+	for st in get_tree().get_nodes_in_group("dizzy_star"):
+		if e.is_ancestor_of(st) and (st as Node3D).is_visible_in_tree():
+			stars += 1
+	if stars < 3:
+		_fail("%s: おいはらわれた しるしの ほしが %d こ（3 こ）" % [where, stars])
+	# はじめの FLEE_MOVE 秒：にげる（はなれる）。その あいだ 画面の 中・札の 下で ない（はじめの 1 秒）、ほしは 画面で
+	# Enemy.DIZZY_MIN_PX の 8 わり いじょう
+	var t := 0.0
+	var cam := get_viewport().get_camera_3d()
+	var vs := get_viewport().get_visible_rect().size
+	var hidden_frames := 0
+	var hidden_by: Array[String] = []
+	var star_min := INF
+	while t < Enemy.FLEE_MOVE:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		star_min = minf(star_min, e.dizzy_star_px())
+		if t <= 1.0:
+			var ep: Vector3 = e.fx_center()
+			var sp := cam.unproject_position(ep)
+			var under := cam.is_position_behind(ep) or not Rect2(Vector2.ZERO, vs).has_point(sp)
+			if under and not hidden_by.has("画面の 外"):
+				hidden_by.append("画面の 外")
+			var rr: Dictionary = Game.hud.hud_rects()
+			for k in rr:
+				if (rr[k] as Rect2).has_point(sp):
+					under = true
+					if not hidden_by.has(String(k)):
+						hidden_by.append(String(k))
+			if under:
+				hidden_frames += 1
+	_info("%s: にげる 1 秒で 画面の 外・札の 下の コマ %d、ほしの はば いちばん 小さい %.1f px" % [where, hidden_frames, star_min])
+	if hidden_frames > 0:
+		_fail("%s: にげた あくだまきんが 画面の 外か 札の 下（%d コマ：%s）" % [where, hidden_frames, "・".join(hidden_by)])
+	if star_min < Enemy.DIZZY_MIN_PX * 0.8 * vs.y / 720.0:
+		_fail("%s: おいはらった しるしの ほしが %.1f px（%.0f px まで 大きく する はず）" % [where, star_min, Enemy.DIZZY_MIN_PX])
+	var d1: float = e.global_position.distance_to(p.global_position)
+	var to_ship: Vector3 = p.global_position - e.global_position
+	to_ship.y = 0.0
+	var fwd := -e.model.global_transform.basis.z
+	fwd.y = 0.0
+	var faces := fwd.normalized().dot(to_ship.normalized())
+	_info("%s: 当てた あと %.1f 秒で 船から %.1f → %.1f m、船への 向きの 内積 %.2f、ほし %d こ" % [where, Enemy.FLEE_MOVE, d0, d1, faces, stars])
+	if d1 < d0 + 2.5:
+		_fail("%s: にげない（%.1f → %.1f m）" % [where, d0, d1])
+	if faces > 0.3:
+		_fail("%s: にげる あいだ 船の ほうを むいて いる（内積 %.2f）" % [where, faces])
+	# ひいて いる あいだ 船に かさねる：へらない
+	var h0: int = p.hearts
+	var spared0: int = p.spared
+	while e.recoil > 0.05:
+		e.global_position = p.global_position + p.heading * 0.3
+		e.seen_for = 5.0
+		lvl.elapsed = 60.0
+		p.invulnerable = 0.0
+		p.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+	var lost: int = h0 - p.hearts
+	_info("%s: ひいて いる あいだ 船に かさねて ハート −%d（まもった 回数 +%d）" % [where, lost, p.spared - spared0])
+	if lost > 0:
+		_fail("%s: おいはらった あくだまきんに ハートを %d つ とられた" % [where, lost])
+	if p.spared == spared0:
+		_fail("%s: 船に かさなって いなかった（しらべが こわれて いる）" % where)
+	# ひきおわった あとに かさねる：へる（ハートを 見て いる 証拠）
+	t = 0.0
+	while t < 1.0 and p.hearts == h0:
+		e.global_position = p.global_position + p.heading * 0.3
+		e.seen_for = 5.0
+		lvl.elapsed = 60.0
+		p.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	if p.hearts == h0:
+		_fail("%s: ひきおわった あとも ハートが へらない（しらべが ハートを 見て いない）" % where)
+	if e.driven_off or get_tree().get_nodes_in_group("dizzy_star").filter(func(n): return e.is_ancestor_of(n)).size() > 0:
+		_fail("%s: ひきおわっても ほしが のこる" % where)
+	e.take_hit(1, p.global_position)
+	if e.alive:
+		_fail("%s: 2 回めで やっつけられない" % where)
+	p.invulnerable = 9999.0
+	await get_tree().process_frame
+
+
+## いえきの いけの ふちで やっつけた すぐ あと（HazardPool.KILL_GRACE 秒）は へらない、いけに いすわれば へる。
+## よそで やっつけて から 入った 船は いつもの GRACE で へる
+func _check_pool_kill_grace() -> void:
+	var where := "pool kill grace"
+	_fr_clean_start("stomach")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.control_enabled = false
+	var pool: HazardPool = null
+	for n in lvl.get_children():
+		if n is HazardPool and (pool == null or n.radius > pool.radius):
+			pool = n
+	var hurts := [0, -1.0]
+	var tt := [0.0]
+	p.hurt_happened.connect(func():
+		hurts[0] += 1
+		if hurts[1] < 0.0:
+			hurts[1] = tt[0])
+	for case in ["rim", "far"]:
+		var pyl: Enemy = null
+		for n in get_tree().get_nodes_in_group("enemy"):
+			if n is Enemy and n.alive and lvl.is_ancestor_of(n):
+				pyl = n
+				break
+		if pyl == null:
+			_fail("%s: ピロリきんが いない" % where)
+			return
+		var c: Vector3 = pool.global_position
+		p.global_position = c + Vector3(pool.radius + 12.0, 1.2, 0)
+		p.invulnerable = 0.0
+		p.hearts = p.MAX_HEARTS
+		await _sim_wait(2.0, p)
+		lvl.elapsed = 60.0
+		pool._warn_cd = 0.0
+		hurts[0] = 0
+		hurts[1] = -1.0
+		tt[0] = 0.0
+		var kill_t := 0.3 if case == "rim" else 0.0
+		if case == "far":
+			pyl.take_hit(1, p.global_position)   # いけから 12 m の ところで やっつけて すぐ 入る
+		var killed: bool = case == "far"
+		while tt[0] < HazardPool.KILL_GRACE + 1.2:
+			p.global_position = c + Vector3.UP * 1.2
+			p.velocity = Vector3.ZERO
+			await get_tree().physics_frame
+			tt[0] += get_physics_process_delta_time()
+			if not killed and tt[0] >= kill_t:
+				killed = true
+				pyl.take_hit(1, p.global_position)
+		var first: float = hurts[1]
+		_info("%s (%s): やっつけ %.1f 秒、いけで へった のは %.2f 秒（入って から）" % [where, case, kill_t, first])
+		if case == "rim":
+			if first >= 0.0 and first < kill_t + HazardPool.KILL_GRACE - 0.05:
+				_fail("%s: ふちで やっつけて %.2f 秒で ハートが へった（%.1f 秒は へらさない）" % [where, first - kill_t, HazardPool.KILL_GRACE])
+			if first < 0.0 or first > kill_t + HazardPool.KILL_GRACE + 0.4:
+				_fail("%s: いけに いすわった 船の ハートが へらない（%.2f）" % [where, first])
+		else:
+			if first < 0.0 or first > HazardPool.GRACE + 0.4:
+				_fail("%s: よそで やっつけて から 入った 船も まもられた（%.2f 秒）" % [where, first])
+	p.invulnerable = 9999.0
+	await get_tree().process_frame
+
+
+## ピロリきん（orbit）は いけの 水の ふちから ORBIT_POOL_MIN m より 内へ 入らない（25 秒）。ふつうは Enemy.POOL_CLEAR m 外を とおるが、
+## 大きい いけを まわる 接線が となりの いけの そばを とおる ことが ある。きまった 数で 見る（POOL_CLEAR を 小さく しても ゆるく ならない）
+const ORBIT_POOL_MIN := 0.5
+func _check_orbit_off_pools() -> void:
+	var where := "orbit off pools"
+	_fr_clean_start("stomach")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.control_enabled = false
+	p.invulnerable = 9999.0
+	var pools: Array = []
+	for n in lvl.get_children():
+		if n is HazardPool:
+			pools.append(n)
+	var worst := INF
+	var bad := 0
+	var samples := 0
+	var t := 0.0
+	while t < 25.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if not (e is Enemy) or not e.alive or e.behavior != "orbit" or not lvl.is_ancestor_of(e):
+				continue
+			for h in pools:
+				var d := Vector2(e.global_position.x - h.global_position.x, e.global_position.z - h.global_position.z).length() - float(h.radius)
+				worst = minf(worst, d)
+				samples += 1
+				if d < ORBIT_POOL_MIN:
+					if bad == 0:
+						_info("%s: はじめて 近すぎた のは %.1f 秒、ピロリきん (%.1f, %.1f)、いけ (%.1f, %.1f) r%.0f、ふちから %.1f m" % [where, t, e.global_position.x, e.global_position.z, h.global_position.x, h.global_position.z, h.radius, d])
+					bad += 1
+	_info("%s: ピロリきんと 水の ふちの いちばん 近い きょり %.1f m（%d コマ×いけ のうち 近すぎ %d）" % [where, worst, samples, bad])
+	if bad > 0:
+		_fail("%s: ピロリきんが いけの 上（ふちから %.1f m）を とおる" % [where, worst])
+
+
+## なかまを おうえんした ときの ハート：つぶ（GPUParticles3D）を 出さない・画面で HEART_LIMIT_PX より 大きく ならない・
+## カメラから HeartNear m より 近くで 見えない。ぜんだまきんは うれしい 顔を 画面の まん中 3 ぶんの 1 で、HUD の 札の 下で なく 見せる
+const HEART_LIMIT_PX := 30.0
+func _check_cheer_hearts() -> void:
+	var where := "cheer hearts"
+	_fr_clean_start("intestine")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.control_enabled = false
+	p.invulnerable = 9999.0
+	await _sim_wait(1.0, p)
+	var zs: Array = []
+	for n in get_tree().get_nodes_in_group("friend"):
+		if n is Friend and n.kind == "zendama" and not n.is_cheered and lvl.is_ancestor_of(n):
+			zs.append(n)
+	if zs.size() < 2:
+		_fail("%s: ぜんだまきんが 2 ひき いない" % where)
+		return
+	var cam := get_viewport().get_camera_3d()
+	var vs := get_viewport().get_visible_rect().size
+	for case in ["ship", "camera"]:
+		var f: Friend = zs[0] if case == "ship" else zs[1]
+		if case == "ship":
+			# 船の よこ うしろ（見なおしの 絵で ふくらんで いた ところ：画面の みぎ下）
+			f.global_position = p.global_position - p.heading * 1.5 + Vector3(-p.heading.z, 0, p.heading.x) * 2.5
+		else:
+			var cf := -cam.global_transform.basis.z
+			cf.y = 0.0
+			f.global_position = cam.global_position + cf.normalized() * 1.2 + Vector3.DOWN * 0.6
+		await get_tree().physics_frame
+		f.cheer()
+		var t := 0.0
+		var big := 0.0
+		var near := INF
+		var seen := 0
+		var mid_frames := 0
+		var hud_frames := 0
+		var frames := 0
+		var first_n := -1
+		while t < 1.35:
+			p.velocity = Vector3.ZERO
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			var hs: Dictionary = f.heart_stats()
+			if first_n < 0:
+				first_n = int(hs["n"])
+			if int(hs["n"]) > 0:
+				seen += 1
+				big = maxf(big, float(hs["px"]))
+				near = minf(near, float(hs["near"]))
+			if t > 0.6 and t < 1.2 and case == "ship":
+				frames += 1
+				var fp: Vector3 = f.global_position + Vector3.UP * 0.4
+				var sp := cam.unproject_position(fp)
+				if not cam.is_position_behind(fp) and sp.x > vs.x / 3.0 and sp.x < vs.x * 2.0 / 3.0 and sp.y > vs.y / 3.0 and sp.y < vs.y * 2.0 / 3.0:
+					mid_frames += 1
+				var rr: Dictionary = Game.hud.hud_rects()
+				for k in rr:
+					if (rr[k] as Rect2).has_point(sp):
+						hud_frames += 1
+						break
+		var parts := f.find_children("*", "GPUParticles3D", true, false).size()
+		_info("%s (%s): ハートの いちばん 大きい %.1f px、カメラから いちばん 近い %.1f m、見えた コマ %d、つぶ %d、顔が まん中 %d/%d コマ・札の 下 %d" % [where, case, big, near, seen, parts, mid_frames, frames, hud_frames])
+		if parts > 0:
+			_fail("%s: おうえんで つぶ（GPUParticles3D）が 出る" % where)
+		if seen == 0:
+			_fail("%s (%s): ハートが 見えない" % [where, case])
+		if big > HEART_LIMIT_PX:
+			_fail("%s (%s): ハートが 画面で %.1f px（%.0f px まで）" % [where, case, big, HEART_LIMIT_PX])
+		if near < Friend.HEART_NEAR_MIN:
+			_fail("%s (%s): カメラから %.1f m の ハートが 見える" % [where, case, near])
+		if case == "camera" and first_n > 0:
+			_fail("%s: カメラの すぐ 近くで ハートが 出た" % where)
+		if case == "ship" and (mid_frames < frames * 0.8 or hud_frames > 0):
+			_fail("%s: うれしい 顔が 画面の まん中に 出ない／札の 下（まん中 %d/%d、札の 下 %d）" % [where, mid_frames, frames, hud_frames])
+	await get_tree().process_frame
+
+
+
+# ---------------------------------------------------------------- 話の おわりと クリアの 絵（見なおし 3 の 6・11・14）
+func _check_finale_and_clear() -> void:
+	if _only_place == "" or _only_place == "mouth":
+		await _check_finale_hud()
+	if _only_place == "" or _only_place == "stomach":
+		await _check_clear_boxes()
+	if _only_place == "" or _only_place == "mouth" or _only_place == "intestine":
+		await _check_clear_all()
+	if _only_place == "" or _only_place == "mouth":
+		await _check_fold_mark()
+		await _check_title_focus()
+
+
+const FIN_EYE := Vector3(0.2394, 0.0652, -0.617)   # むしばきんの 目の まん中（blender/mushiba.py の EYE_C。メッシュの 中の 座標）
+const FIN_R := 0.665                                 # むしばきんの 体の 半径（メッシュの 中）
+
+
+## 見えて いる HUD の 札（うすく 消えた ミッションの わく・題は 入れない）
+func _fin_hud_rects() -> Dictionary:
+	var rr: Dictionary = Game.hud.hud_rects()
+	if rr.has("missions") and Game.hud._mission_panel.modulate.a < 0.02:
+		rr.erase("missions")
+	if rr.has("title") and Game.hud._top.modulate.a < 0.02:
+		rr.erase("title")
+	return rr
+
+
+func _fin_mesh(e: Enemy) -> MeshInstance3D:
+	var best: MeshInstance3D = null
+	for m in e.model.find_children("*", "MeshInstance3D", true, false):
+		if String(m.name).begins_with("mushiba") and (best == null or String(m.name).length() < String(best.name).length()):
+			best = m
+	return best
+
+
+## むしばきんの 顔の 画面の 四角（まゆから 口まで・目の 外の はしまで の 体の 面の 点）。カメラの うしろなら 空
+func _fin_face_box(mesh: MeshInstance3D, cam: Camera3D) -> Rect2:
+	var face := Rect2()
+	var first := true
+	for ix in 5:
+		for iz in 5:
+			var x := lerpf(-0.55, 0.55, ix / 4.0) * FIN_R
+			var z := lerpf(-0.3, 0.45, iz / 4.0) * FIN_R
+			var y := sqrt(maxf(FIN_R * FIN_R - x * x - z * z, 0.0))
+			var wp := mesh.global_transform * Vector3(x, z, -y)
+			if cam.is_position_behind(wp):
+				return Rect2()
+			var sp := cam.unproject_position(wp)
+			face = Rect2(sp, Vector2.ZERO) if first else face.expand(sp)
+			first = false
+	return face
+
+
+## 両目が 見えるか（画面の 中・札の 下で ない・体の おもて・は（歯）に かくれない）
+func _fin_eyes(mesh: MeshInstance3D, cam: Camera3D, rr: Dictionary, lvl: Node3D) -> bool:
+	var vs := get_viewport().get_visible_rect().size
+	var space := lvl.get_world_3d().direct_space_state
+	for sx in [-1.0, 1.0]:
+		var ep := mesh.global_transform * (Vector3(FIN_EYE.x * sx, FIN_EYE.y, FIN_EYE.z) * 1.03)
+		if cam.is_position_behind(ep):
+			return false
+		var sp := cam.unproject_position(ep)
+		if not Rect2(Vector2.ZERO, vs).has_point(sp):
+			return false
+		for k in rr:
+			if (rr[k] as Rect2).has_point(sp):
+				return false
+		if (ep - mesh.global_transform.origin).dot(cam.global_position - ep) <= 0.0:
+			return false
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(cam.global_position, ep, 1))
+		if not hit.is_empty() and (hit["position"] as Vector3).distance_to(ep) > 0.05:
+			return false
+	return true
+
+
+## 1 話の おわり：あなの 大きい むしばきんが 出て いる あいだ（出はじめ から）と やっつけた ぽん！の あいだ、
+## 顔の 四角に 見えて いる HUD の 札（ピコの ふきだしも）が かからない。出て いた 1 回ごとに 両目が 見えた コマが 半分 いじょう。
+## ぽん！の わは 画面の 中・札に かからない。入力は ↑＋うつ（みちびかれて とまる 船）と 自動操縦、乱数は 決めて ある
+## （follow_camera.gd の _finale_tilt・FINALE_RISE、enemy.gd の _peek_lean・_peek_in_view・finale_box・_finale_fx_fit、
+## hud.gd の focus_box・_title_tick・_place_msg）
+func _check_finale_hud() -> void:
+	for c in [["up+shot", 1], ["up+shot", 2], ["pilot", 1], ["pilot", 3]]:
+		var how: String = c[0]
+		var sd: int = c[1]
+		var where := "finale hud %s seed %d" % [how, sd]
+		var lvl := await _fm_start_ep01(sd)
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		var vs := get_viewport().get_visible_rect().size
+		var big: Enemy = null
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if lvl.is_ancestor_of(e) and e is Enemy and e.big:
+				big = e
+		if big == null:
+			_fail(where + ": 大きい むしばきんが いない")
+			Game.unload_level()
+			await get_tree().process_frame
+			continue
+		var mesh := _fin_mesh(big)
+		if how == "up+shot":
+			Input.action_press("move_up")
+			Input.action_press("action")
+		var outs: Array = []        # [コマ, 両目の コマ]
+		var out_now := false
+		var bad := ""
+		var ship_bad := ""      # 船の 箱が 画面から はみ出した（follow_camera.gd の FINALE_SHIP_EDGE）
+		var pop_frames := 0
+		var pop: Node3D = null
+		var t := 0.0
+		while t < 70.0 and is_instance_valid(lvl) and not lvl.finished:
+			if how == "pilot":
+				Autopilot.drive(lvl, get_tree())
+			await get_tree().physics_frame
+			t += get_physics_process_delta_time()
+			var rr := _fin_hud_rects()
+			if is_instance_valid(big) and big.alive:
+				var out: bool = not big.waiting and (big._peek == "out" or (big._peek == "rise" and big._peek_k < 0.999))
+				if out and not out_now:
+					outs.append([0, 0])
+				out_now = out
+				if not out:
+					continue
+				var face := _fin_face_box(mesh, cam)
+				var under := []
+				var shp: Rect2 = Game.hud.ship_rect()
+				if shp.has_area() and not Rect2(Vector2.ZERO, vs).encloses(shp) and ship_bad == "":
+					ship_bad = "%.2f 秒 船 %s（カメラ むけ %s・うで %.1f m）" % [t, shp, lvl.camera.get("finale_tilt"), float(lvl.camera.get("_cur_distance"))]
+				if not face.has_area() or not Rect2(Vector2.ZERO, vs).encloses(face):
+					under.append("画面の 外")
+				for k in rr:
+					if (rr[k] as Rect2).intersects(face):
+						under.append(String(k))
+				if not under.is_empty() and bad == "":
+					bad = "%.2f 秒 出て いる 顔 %s に %s" % [t, face, ",".join(PackedStringArray(under))]
+				outs[-1][0] += 1
+				if _fin_eyes(mesh, cam, rr, lvl):
+					outs[-1][1] += 1
+				continue
+			if pop == null:
+				for n in get_tree().get_nodes_in_group("focus_fx"):
+					if lvl.is_ancestor_of(n) and not n.is_queued_for_deletion():
+						pop = n
+			if pop == null or not is_instance_valid(pop) or pop.is_queued_for_deletion():
+				if pop_frames > 0:
+					break
+				continue
+			pop_frames += 1
+			var shp2: Rect2 = Game.hud.ship_rect()
+			if shp2.has_area() and not Rect2(Vector2.ZERO, vs).encloses(shp2) and ship_bad == "":
+				ship_bad = "%.2f 秒（ぽん！）船 %s" % [t, shp2]
+			var c3 := pop.global_position
+			var sp := cam.unproject_position(c3)
+			for k in pop.get_children():
+				if k is MeshInstance3D and (k as MeshInstance3D).mesh is TorusMesh:
+					var rpx := cam.unproject_position(c3 + cam.global_transform.basis.x * (k as Node3D).global_transform.basis.get_scale().x).distance_to(sp)
+					var box := Rect2(sp - Vector2(rpx, rpx), Vector2(rpx, rpx) * 2.0)
+					var why := []
+					if not Rect2(Vector2.ZERO, vs).encloses(box):
+						why.append("画面の 外")
+					for key in rr:
+						if (rr[key] as Rect2).intersects(box):
+							why.append(String(key))
+					if not why.is_empty() and bad == "":
+						bad = "%.2f 秒 ぽん！の わ %s に %s" % [t, box, ",".join(PackedStringArray(why))]
+		if how == "up+shot":
+			Input.action_release("move_up")
+			Input.action_release("action")
+		var eyes := []
+		var few := false
+		for o in outs:
+			var share := float(o[1]) / maxf(float(o[0]), 1.0)
+			eyes.append("%.2f" % share)
+			if share < 0.5:
+				few = true
+		var got := "%s: 出た %d 回・両目 %s・ぽん！ %d コマ・%s・%s" % [where, outs.size(), "/".join(PackedStringArray(eyes)), pop_frames, bad if bad != "" else "札に かからない",
+			("船が 画面の 外 " + ship_bad) if ship_bad != "" else "船は 画面の 中"]
+		if outs.size() < 2 or pop_frames < 10 or bad != "" or few or ship_bad != "":
+			_fail(got + "（話の おわりの むしばきんと ぽん！は 札の 下に ならず、両目が 見える）")
+		else:
+			_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+## クリアの 絵（2 話の い（胃）、自動操縦。前は ピコの ひとことが ミッションの わくに 0.3 秒 かさなり、ゴールの わが 画面の
+## はしを よこぎった）：おわって から 1.2 秒、ふきだしが 見えて いる わく（こさ 0.02 より 上）に かさなる コマが ない、
+## そうじゅうの てびきは 0.3 秒で 消える、ゴールの わは 0.4 秒から 画面の 中（はし・カメラの うしろに 出る 点が ない）で
+## たかさ 画面の 4 わり まで、「やったね！」の 札が 出る（hud.gd の _finish_boxes・_clear_panel_tick、goal.gd の _settle）
+func _check_clear_boxes() -> void:
+	await _check_clear_boxes_at("ep02", 2)
+
+
+## ほかの 場面でも（1 話の 口では わが 0.5 秒で ゆかの 下に もぐって 消えた。くだは しょうちょう）
+func _check_clear_all() -> void:
+	if _only_place == "" or _only_place == "mouth":
+		await _check_clear_boxes_at("ep01", 0)
+	if _only_place == "" or _only_place == "intestine":
+		await _check_clear_boxes_at("ep03", 3)
+
+
+## わの 点（32）の うち カメラから 見える（ゆか・かべ（レイヤー 1）に かくれない・画面の 中）数
+func _ring_seen(rg: MeshInstance3D, cam: Camera3D, lvl: Node3D) -> int:
+	var vs := get_viewport().get_visible_rect().size
+	var space := lvl.get_world_3d().direct_space_state
+	var n := 0
+	for i in 32:
+		var a := TAU * i / 32.0
+		var wp := rg.global_transform * Vector3(cos(a) * 2.5, 0.0, sin(a) * 2.5)
+		if cam.is_position_behind(wp) or not Rect2(Vector2.ZERO, vs).has_point(cam.unproject_position(wp)):
+			continue
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(cam.global_position, wp, 1))
+		if not hit.is_empty() and (hit["position"] as Vector3).distance_to(wp) > 0.15:
+			continue
+		n += 1
+	return n
+
+
+func _check_clear_boxes_at(ep: String, idx: int) -> void:
+	var where := "clear boxes %s:%d" % [ep, idx]
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	seed(1)
+	Game.start_episode(ep, "scene", idx)
+	var lvl: Level = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	lvl.cleared.disconnect(Game._on_level_cleared)   # クリアの あとも 場面を のこして 見る
+	var t := 0.0
+	while t < 90.0 and not lvl.finished:
+		Autopilot.drive(lvl, get_tree())
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	if not lvl.finished:
+		_fail(where + ": 自動操縦で 90 秒で おわらない（しらべが ためせない）")
+		Game.unload_level()
+		await get_tree().process_frame
+		return
+	var hud = Game.hud
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var vs := get_viewport().get_visible_rect().size
+	var over := 0
+	var guide_late := 0
+	var ring_bad := ""
+	var ring_min := 99
+	var panel_frames := 0   # おわった あと ミッションの わくが 見えて いた コマ（その コマで しまう）
+	var banner := false
+	var dt := 0.0
+	var g = hud.get_node_or_null("SteerGuide")
+	while dt < 1.2:
+		await get_tree().process_frame
+		dt += get_process_delta_time()
+		var mp: Control = hud._mission_panel
+		var mp_a: float = mp.modulate.a if mp.visible else 0.0
+		if mp_a > 0.02:
+			panel_frames += 1
+		if mp_a > 0.02 and hud._msg_panel.visible and hud._msg_panel.get_global_rect().intersects(mp.get_global_rect()):
+			over += 1
+		if dt > 0.3 and g != null and is_instance_valid(g) and (g as CanvasItem).visible and (g as CanvasItem).modulate.a > 0.02:
+			guide_late += 1
+		if hud._banner != null:
+			banner = true
+		if dt > 0.4 and lvl.goal != null and lvl.goal.ring_shown() and ring_bad == "":
+			var rg: MeshInstance3D = lvl.goal._ring
+			var box := Rect2()
+			var first := true
+			var outside := 0
+			for i in 32:
+				var a := TAU * i / 32.0
+				var wp := rg.global_transform * Vector3(cos(a) * 2.5, 0.0, sin(a) * 2.5)
+				if cam.is_position_behind(wp) or not Rect2(Vector2.ZERO, vs).has_point(cam.unproject_position(wp)):
+					outside += 1
+					continue
+				var sp := cam.unproject_position(wp)
+				box = Rect2(sp, Vector2.ZERO) if first else box.expand(sp)
+				first = false
+			if outside > 0 or box.size.y > vs.y * 0.4:
+				ring_bad = "%.2f 秒 わの %d 点が 画面の 外・四角 %s" % [dt, outside, box]
+		if dt > 0.5 and lvl.goal != null and lvl.goal.ring_shown():
+			ring_min = mini(ring_min, _ring_seen(lvl.goal._ring, cam, lvl))
+	var panel_left := panel_frames > 0
+	var got := "%s: ふきだしが わくに かさなる コマ %d・0.3 秒 あとも てびき %d コマ・ゴールの わ %s（0.5 秒から 見える 点 いちばん 少ない %d/32）・やったね %s・わくが 見えた コマ %d" % [where, over, guide_late,
+		ring_bad if ring_bad != "" else "画面の 中", ring_min, banner, panel_frames]
+	if over > 0 or guide_late > 0 or ring_bad != "" or not banner or ring_min < 8 or panel_left:
+		_fail(got + "（クリアの 絵は 船・ほし・やったね・字の 箱 1 つ）")
 	else:
 		_info(got)
 	Game.unload_level()
 	await get_tree().process_frame
 
+
+
+
+## たたんだ ミッションの わくの しるし：山がたと かくれた 行の 数を 描く（前は から の まるの ならび。見なおし 3 の 14）。
+## 高さは MORE_H の まま
+func _check_fold_mark() -> void:
+	var where := "fold mark"
+	var lvl := await _fm_start_ep01(1)
+	var hud = Game.hud
+	var n := 0
+	while n < 900 and not hud.missions_folded():
+		await get_tree().physics_frame
+		n += 1
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var hidden := 0
+	for k in hud._mission_box.get_children():
+		if not (k as Control).visible:
+			hidden += 1
+	var mm: Control = hud._mission_more
+	# エンジンが 描く もの そのもの：数の Label（文字・見えるか・こさ・わくの 中）と 山がたの Line2D（点・見えるか・こさ）。
+	# 前は 描く まえに 立てる フラグを 見て いて、字や 山がたを 消しても 通った（hud.gd の _update_more）
+	var lab: Label = hud._more_label
+	var chv: Line2D = hud._more_chev
+	var mrect := mm.get_global_rect()
+	var txt_drawn := lab.text if lab != null and lab.is_visible_in_tree() else ""
+	# Label の 箱は 行の 高さぶん（MORE_H より 高い）：よこは わくの 中、たては まん中が わくの 中
+	var lr: Rect2 = lab.get_global_rect() if lab != null else Rect2()
+	var txt_in := lab != null and lr.position.x >= mrect.position.x - 0.5 and lr.end.x <= mrect.end.x + 0.5 and absf(lr.get_center().y - mrect.get_center().y) < 3.0 and lab.get_theme_color("font_color").a > 0.4 and lab.modulate.a > 0.9 and lab.self_modulate.a > 0.9
+	var chev := false
+	if chv != null and chv.is_visible_in_tree() and chv.points.size() >= 3 and chv.default_color.a > 0.4 and chv.width >= 1.5:
+		chev = true
+		for q in chv.points:
+			if not mrect.grow(0.5).has_point(mm.global_position + q):
+				chev = false
+	if lab != null and chv != null and chev and txt_in:
+		# 山がたと 数が かさならない
+		var cx_max := 0.0
+		for q in chv.points:
+			cx_max = maxf(cx_max, mm.global_position.x + q.x)
+		if cx_max + 2.0 > lab.get_global_rect().position.x:
+			txt_in = false
+	var got := "%s: たたむ %s・かくれた 行 %d・しるしの 数 %d・描いた 字「%s」（わくの 中 %s）・山がた %s・高さ %.0f" % [where, hud.missions_folded(), hidden, hud.more_count, txt_drawn, txt_in, chev, mm.size.y]
+	if not hud.missions_folded() or hidden < 1 or hud.more_count != hidden or txt_drawn != str(hidden) or not txt_in or not chev or absf(mm.size.y - hud.MORE_H) > 0.5:
+		_fail(got + "（たたんだ しるしは 山がたと 数）")
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 題の 札（hud.gd の _title_tick）：見て ほしい ものの 四角が 題に かかる コマで すぐ 消え（うすく のこさない）、はなれても
+## FOCUS_HOLD 秒は 消えた まま、そのあと もどる。話の おわりの 走りでは 顔が 題に とどかない ことが 多く、この きまりを
+## こわしても _check_finale_hud が 通ったので、関数を じかに よぶ
+func _check_title_focus() -> void:
+	var where := "title focus"
+	await _fm_start_ep01(1)
+	var hud = Game.hud
+	var top: Control = hud._top
+	var dt := 1.0 / 60.0
+	top.modulate.a = 1.0
+	var tr: Rect2 = top.get_global_rect()
+	hud._title_tick(Rect2(tr.get_center() - Vector2(30, 10), Vector2(60, 20)), dt)
+	var a_on: float = top.modulate.a
+	var hid: bool = hud.title_hidden
+	var far := Rect2(Vector2(tr.position.x, tr.end.y + 200.0), Vector2(60, 60))
+	var held := 0.0
+	var t := 0.0
+	while t < hud.FOCUS_HOLD + 1.5:
+		hud._title_tick(far, dt)
+		t += dt
+		if top.modulate.a < 0.02:
+			held = t
+	var a_back: float = top.modulate.a
+	var got := "%s: かさなった コマ こさ %.2f（消えた %s）・はなれて %.2f 秒 消えた まま・%.1f 秒で こさ %.2f" % [where, a_on, hid, held, t, a_back]
+	if a_on > 0.01 or not hid or held < hud.FOCUS_HOLD - 0.1 or a_back < 0.95:
+		_fail(got + "（題は 顔に かかる コマで 消え、FOCUS_HOLD 秒 あとに もどる）")
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## おうえんの ハートの つづき：
+## ・ミッションの わくの すぐ 下で 出した ハートは、わくの 中に 見えない（friend.gd の _heart_hud_fade）。うえへは
+##   HEART_RISE_PX（720 で）まで
+## ・カメラから HEART_NEAR_MIN m の すぐ 外で 出た ハートが 2.1 m まで 近づくと うすい（こさ 0.2 より 下。HEART_NEAR_MAX まで の なめらかな うすれ）
+## ・顔を 見せる あいだ（show_t）は カメラの 近くの あみめが 切れて いる（顔が すけない）
+func _check_cheer_more() -> void:
+	var where := "cheer hearts more"
+	_fr_clean_start("intestine")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var p = lvl.player
+	p.control_enabled = false
+	p.invulnerable = 9999.0
+	await _sim_wait(1.0, p)
+	var zs: Array = []
+	for n in get_tree().get_nodes_in_group("friend"):
+		if n is Friend and n.kind == "zendama" and not n.is_cheered and lvl.is_ancestor_of(n):
+			zs.append(n)
+	if zs.size() < 2:
+		_fail("%s: ぜんだまきんが 2 ひき いない" % where)
+		return
+	var cam := get_viewport().get_camera_3d()
+	var hud = Game.hud
+	# 1) わくの すぐ 下
+	hud.open_missions(5.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var f: Friend = zs[0]
+	f.set_physics_process(false)
+	var mr: Rect2 = hud._mission_panel.get_global_rect()
+	var head_sp := Vector2(mr.position.x + 60.0, mr.end.y + 22.0)
+	var top := f._top_y() + 0.25
+	f.global_position = cam.project_position(head_sp, 8.0) - Vector3.UP * top
+	await get_tree().process_frame
+	f._hearts()
+	var t := 0.0
+	var under := 0
+	var shown := 0
+	var hi := 0.0
+	var vh := get_viewport().get_visible_rect().size.y
+	while t < 1.2:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		var rr: Dictionary = hud.hud_rects()
+		for mi in get_tree().get_nodes_in_group("cheer_heart"):
+			if not f.is_ancestor_of(mi) or not (mi as Node3D).visible:
+				continue
+			var a: float = ((mi as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a
+			if a < 0.05:
+				continue
+			shown += 1
+			var sp := cam.unproject_position((mi as Node3D).global_position)
+			hi = maxf(hi, (head_sp.y - sp.y) * 720.0 / vh)
+			for k in rr:
+				if (rr[k] as Rect2).has_point(sp):
+					under += 1
+					break
+	_info("%s: わくの 下で 出した ハート 見えた %d・わくの 中 %d・頭から 上へ %.0f px" % [where, shown, under, hi])
+	if shown == 0:
+		_fail("%s: わくの 下で ハートが 見えない（しらべが こわれて いる）" % where)
+	if under > 0:
+		_fail("%s: ハートが HUD の 札の 中に %d コマ 見える" % [where, under])
+	if hi > Friend.HEART_RISE_PX + 30.0:
+		_fail("%s: ハートが 頭から %.0f px 上まで とぶ（%.0f px まで）" % [where, hi, Friend.HEART_RISE_PX])
+	# 2) カメラの すぐ 外で 出して 近づける
+	var cf := -cam.global_transform.basis.z
+	f.global_position = cam.global_position + cf * 2.9 - Vector3.UP * top
+	await get_tree().process_frame
+	f._hearts()
+	t = 0.0
+	while t < 0.3:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	f.global_position = cam.global_position + cf * 1.75 - Vector3.UP * top
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var near_n := 0
+	var near_a := 0.0
+	for mi in get_tree().get_nodes_in_group("cheer_heart"):
+		if not f.is_ancestor_of(mi) or mi.get_meta("skip", false):
+			continue
+		var d := cam.global_position.distance_to((mi as Node3D).global_position)
+		if d < Friend.HEART_NEAR_MIN + 0.3:
+			near_n += 1
+			var a: float = ((mi as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a
+			near_a = maxf(near_a, a if (mi as Node3D).visible else 0.0)
+	_info("%s: カメラの そばへ 来た ハート %d こ、いちばん こい %.2f" % [where, near_n, near_a])
+	if near_n == 0:
+		_fail("%s: カメラの そばの ハートが 作れない（しらべが こわれて いる）" % where)
+	elif near_a > 0.2:
+		_fail("%s: カメラから %.1f m より 近い ハートが こい（%.2f）" % [where, Friend.HEART_NEAR_MIN + 0.3, near_a])
+	f.set_physics_process(true)
+	# 3) 顔を 見せる あいだ あみめが 切れる
+	var g: Friend = zs[1]
+	g.global_position = p.global_position + p.heading * 3.0
+	await get_tree().physics_frame
+	g.cheer()
+	var fade_on := 0
+	var frames := 0
+	t = 0.0
+	while t < Friend.SHOW_SEC - 0.1:
+		p.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if g.show_t <= 0.0:
+			break
+		frames += 1
+		for mat in g.near_mats:
+			if mat.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED:
+				fade_on += 1
+				break
+	var back_on := 0
+	await _sim_wait(0.4, p)
+	for mat in g.near_mats:
+		if mat.distance_fade_mode == BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER:
+			back_on += 1
+	_info("%s: 顔を 見せる %d コマ のうち あみめ %d、あとで もどった 材質 %d/%d" % [where, frames, fade_on, back_on, g.near_mats.size()])
+	if frames == 0 or fade_on > 0 or back_on < g.near_mats.size():
+		_fail("%s: 顔を 見せる あいだ あみめが のこる／あとで もどらない" % where)
+	Game.unload_level()
+	await get_tree().process_frame

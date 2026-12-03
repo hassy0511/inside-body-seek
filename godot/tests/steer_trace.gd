@@ -29,6 +29,11 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   --eso-log  しょくどうの できごとを 1 行ずつ 書く（道の じゅんに なにに であったか）：「MEET t= m= kind= side= ship= gap=」
 ##             （船が じゃまものの 道の m を こえた とき。gap は よこの すきま：0 より 小さいと ぶつかる 位置）・「GATE t= n= lit=」・
 ##             「FALL t=」・「SLIP t=」・「SHOVE t=」・「ZONE t= in/out」・おわりに「ESO END …」
+##   --arrow  --child と 同じ 子だが、行き先は 矢印の さす ところ（Level.arrow_waypoint：いえきの いけを まわる 道）。--child も つく
+##   --fight-more  --fight-log に 足す：「DEFEAT t= kind=」（どの てきでも やっつけた）・「RETREAT t= kind= why=hit|touch」（てきが ひきはじめた）・
+##             「POOL IN t=」「POOL OUT t=」（いけに 入った・出た）・「HURT t= src=pool|enemy」（ハートが へった わけ）・
+##             「CHEER t= kind=」（なかまを おうえんした）と、その あと 1.3 秒の あいだ 0.1 秒ごとの「CHEERV t= face=(x,y) mid=0|1 hud= px= near= n=」
+##             （顔の 画面の 点・まん中の 3 ぶんの 1 に あるか・かさなる HUD の 札・ハートの いちばん 大きい px・カメラから いちばん 近い m・ハートの 数）。--fight-log も つく
 ##   --ease=N  その 場所の やさしく する かず（SaveData の pass_ease。0〜2）を N に して から（カルテの 場面の だんが 下がる）
 ##   --lead-log  ひとつの 入力で おわりまで 行けるかを 書く：「CARRY t=」（くだの おくから はじめへ はこんだ）・「PUTBACK t= why=」
 ##             （船が 1 コマで 4 m より とんだ：もどし・チェックポイント・ハートが ぜんぶ なくなった）・「POOL IN t=」（いえきの
@@ -42,6 +47,16 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##             max_part_px=（うすく なりかけた（0〜0.9）コマの いちばん 大きい 高さ）max_px= vh=」
 ##   --touch-log  タッチの ボタンと てびき：「TOUCH t= shot= dash= pulse= ghost= over= guide_dy= faded=」（かわった とき）
 ##   --yaw=度  はじめの 船の 向きを スタートの 向きから この 度 まわす（ひだりまわりが ＋。16 の 向きで はかる ため）
+##   --finale-log  1 話の 口の おわり（あなの 大きい むしばきん）を 1 コマごとに はかる：出て いた 1 回ごとに
+##             「FINALE OUT n= sec= face_min= face_avg= eyes= hud=」（出て いた 秒・顔の 四角の うち 画面の 中で 見えて いる
+##             札（うすく 消えた 札は 入れない）の 下で ない 割合の いちばん 小さい 値と 平均・両目が 見えた コマの 割合
+##             （画面の 中・札の 下で ない・は（歯）に かくれない）・かさなった 札）、やっつけた ぽん！は「FINALE POP at=(x,y) r= hud= off=」
+##             （わの まん中の 画面の 点・わの いちばん 大きい 半径 px・かさなった 札・画面の 外へ 出た ほし）、おわりに「FINALE END」
+##   --clear-shots  --until-done の かわりに、場面が おわった あと 1.3 秒 つづけて 0.1 秒ごとに「CLEARV dt= mp_a= over= guide_a= ring= ring_out= boxes=」
+##             （ミッションの わくの こさ・ふきだしが 見えて いる わくに かさなるか・てびきの こさ・ゴールの わの 画面の 四角と
+##             画面の 外か カメラの うしろに 出た 点の 数・見えて いる 字の 箱）を 書き、--out の 下に 0.1・0.5・1.2 秒の 絵（clear_*.png）
+##   --finale-shots  --out の 下に、はじめて 出て 2.3 秒・1 回め 当たって 0.1 秒・2 回め 出て 1.0 秒・やっつけて 0.15 秒の 絵（fin_*.png）
+##   --finale-peek-at=秒  出て から 撮る までの 秒を 1 回め・2 回め とも これに（自動操縦は 出て 1 秒 たたずに 当てるので 0.75）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -63,6 +78,17 @@ var _child := false
 var _big_log := false
 var _eso_log := false
 var _ease := -1
+var _arrow := false
+var _fight_more := false
+var _finale_log := false
+var _finale_shots := false
+var _finale_v := false
+var _clear_shots := false
+var _fm_alive := {}
+var _fm_recoil := {}
+var _fm_pool := false
+var _fm_hp := {}
+var _fm_cheer := {}
 var _eso_prev := -INF
 var _eso_seen := {}
 var _eso_last := {}
@@ -138,6 +164,25 @@ func _ready() -> void:
 			_sign_log = true
 		elif a == "--touch-log":
 			_touch_log = true
+		elif a == "--arrow":
+			_arrow = true
+			_child = true
+		elif a == "--fight-more":
+			_fight_more = true
+			_fight_log = true
+		elif a == "--finale-log":
+			_finale_log = true
+		elif a == "--clear-shots":
+			_clear_shots = true
+			_until_done = true
+		elif a == "--finale-v":
+			_finale_v = true
+			_finale_log = true
+		elif a.begins_with("--finale-peek-at="):
+			_fin_peek_at = float(a.substr(17))
+		elif a == "--finale-shots":
+			_finale_shots = true
+			_finale_log = true
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -227,6 +272,8 @@ func _ready() -> void:
 		p.heading = p.heading.rotated(Vector3.UP, deg_to_rad(_yaw)).normalized()
 		lvl.camera.snap_to_target()
 		await get_tree().physics_frame
+	if _clear_shots:
+		Game.testing = false   # クリアの おいわいを ほんとうの 長さ（1.6〜2.5 秒）見せる（テストの ときは 0.2 秒）
 	var t := 0.0
 	if _dark_until > 0.0:
 		RenderingServer.render_loop_enabled = false
@@ -264,12 +311,26 @@ func _ready() -> void:
 				_sign_step(t, lvl)
 			if _touch_log and is_instance_valid(lvl):
 				_touch_step(t, lvl, p)
+			if _finale_log and is_instance_valid(lvl):
+				_finale_step(t, lvl)
+				if _finale_shots and _out != "" and not _fin_due.is_empty() and t >= float(_fin_due[0][0]):
+					await RenderingServer.frame_post_draw
+					var fimg := get_viewport().get_texture().get_image()
+					var ffile := _out.path_join("fin_%s.png" % _fin_due[0][1])
+					fimg.save_png(ffile)
+					print("saved " + ffile)
+					_fin_due.pop_front()
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
 			if _until_done and (not is_instance_valid(lvl) or lvl.finished):
-				done_t = t
-				break
+				if _clear_shots and is_instance_valid(lvl) and (_clear_t0 < 0.0 or t < _clear_t0 + 1.3):
+					if _clear_t0 < 0.0:
+						_clear_t0 = t
+					await _clear_step(t - _clear_t0, lvl)
+				else:
+					done_t = _clear_t0 if _clear_t0 >= 0.0 else t
+					break
 			var dt := get_physics_process_delta_time()
 			dt_sum += dt
 			t += dt
@@ -315,6 +376,9 @@ func _ready() -> void:
 			_ll_putbacks, _ll_pool, _ll_pool_hearts, _ll_lost, _ll_led, _ll_led_pool])
 	if _sign_log:
 		_sign_end()
+	if _finale_log:
+		_finale_close(t)
+		print("FINALE END t=%.2f outs=%d pops=%d" % [t, _fin_n, _fin_pops])
 	if _eso_log and is_instance_valid(lvl) and lvl.get("peristalsis") != null:
 		var pe = lvl.peristalsis
 		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result])
@@ -426,6 +490,8 @@ func _child_step(lvl, p) -> void:
 		_child_look = 1.5
 		_child_aim = 0.0
 	var tp: Vector3 = lvl.current_target_position()
+	if _arrow and tp != Vector3.INF and lvl.has_method("arrow_waypoint"):
+		tp = lvl.arrow_waypoint(p.global_position, tp)
 	var turn := 0.0
 	var go := false
 	if tp != Vector3.INF and _child_look <= 0.0 and p.control_enabled:
@@ -475,6 +541,8 @@ func _fight_step(t: float, lvl, p, keys: Array) -> void:
 		if _fl_hp.has(id) and int(e.hp) < int(_fl_hp[id]) and int(e.hp) > 0:
 			print("HIT t=%5.2f hp=%d pos=(%.1f, %.1f)" % [t, e.hp, e.global_position.x, e.global_position.z])
 		_fl_hp[id] = e.hp
+	if _fight_more:
+		_fight_more_step(t, lvl, p)
 	if p.hearts != _fl_hearts:
 		if _fl_hearts >= 0:
 			print("HEART t=%5.2f hearts=%d" % [t, p.hearts])
@@ -692,3 +760,328 @@ func _touch_step(t: float, lvl, p) -> void:
 	if line != _touch_last:
 		_touch_last = line
 		print("TOUCH t=%5.2f %s" % [t, line])
+
+
+## --fight-more：1 コマごと（_fight_step から。HEART の 行より 先）
+var _fm_layout := false
+func _fight_more_step(t: float, lvl, p) -> void:
+	if not _fm_layout:
+		_fm_layout = true
+		for h in get_tree().get_nodes_in_group("hazard"):
+			if h is HazardPool:
+				print("LAYOUT pool pos=(%.1f, %.1f) r=%.1f" % [h.global_position.x, h.global_position.z, h.radius])
+		for f in get_tree().get_nodes_in_group("friend"):
+			print("LAYOUT friend %s pos=(%.1f, %.1f)" % [f.kind, f.global_position.x, f.global_position.z])
+	if int(t * 60.0) % 30 == 0:
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.get("behavior") == "orbit" and e.alive:
+				var inside := ""
+				for h in get_tree().get_nodes_in_group("hazard"):
+					if h is HazardPool:
+						var d: float = Vector2(e.global_position.x - h.global_position.x, e.global_position.z - h.global_position.z).length()
+						if d < h.radius + 1.0:
+							inside = " over_pool d=%.1f r=%.1f" % [d, h.radius]
+				print("ORBIT t=%5.2f pos=(%.1f, %.1f)%s" % [t, e.global_position.x, e.global_position.z, inside])
+	for e in get_tree().get_nodes_in_group("enemy"):
+		var id: int = e.get_instance_id()
+		_fm_alive[id] = e
+		var rc: float = float(e.get("recoil")) if e.get("recoil") != null else 0.0
+		var was: float = float(_fm_recoil.get(id, 0.0))
+		if rc > 0.0 and was <= 0.0:
+			var why := "hit" if _fm_hp.has(id) and int(e.hp) < int(_fm_hp[id]) else "touch"
+			print("RETREAT t=%5.2f kind=%s why=%s len=%.1f" % [t, e.kind, why, rc])
+		_fm_recoil[id] = rc
+		_fm_hp[id] = int(e.hp)
+	for id in _fm_alive.keys():
+		var e = _fm_alive[id]
+		if not is_instance_valid(e) or e.get("alive") == false:
+			print("DEFEAT t=%5.2f kind=%s" % [t, String(e.kind) if is_instance_valid(e) else "?"])
+			_fm_alive.erase(id)
+	for f in get_tree().get_nodes_in_group("friend"):
+		var fid: int = f.get_instance_id()
+		if f.is_cheered and not _fm_cheer.has(fid):
+			_fm_cheer[fid] = t
+			print("CHEER t=%5.2f kind=%s" % [t, f.kind])
+		if _fm_cheer.has(fid) and t - float(_fm_cheer[fid]) <= 1.3 and int(round((t - float(_fm_cheer[fid])) * 60.0)) % 6 == 0:
+			var cam := get_viewport().get_camera_3d()
+			var fc: Vector3 = f.global_position + Vector3.UP * 0.4
+			var sp := cam.unproject_position(fc) if cam != null and not cam.is_position_behind(fc) else Vector2(-1, -1)
+			var vs := get_viewport().get_visible_rect().size
+			var mid := sp.x > vs.x / 3.0 and sp.x < vs.x * 2.0 / 3.0 and sp.y > vs.y / 3.0 and sp.y < vs.y * 2.0 / 3.0
+			var hud := []
+			if Game.hud != null:
+				var rr: Dictionary = Game.hud.hud_rects()
+				for k in rr:
+					if (rr[k] as Rect2).has_point(sp):
+						hud.append(k)
+			var hs: Dictionary = f.heart_stats() if f.has_method("heart_stats") else {"px": 0.0, "near": 0.0, "n": 0}
+			print("CHEERV t=%5.2f kind=%s face=(%d,%d) mid=%d hud=%s px=%.1f near=%.1f n=%d" % [t, f.kind, sp.x, sp.y, 1 if mid else 0, ",".join(PackedStringArray(hud)), hs["px"], hs["near"], hs["n"]])
+	var inp: bool = float(p.get("pool_time")) > 0.0
+	if inp != _fm_pool:
+		print("POOL %s t=%5.2f" % ["IN" if inp else "OUT", t])
+		_fm_pool = inp
+	if _fl_hearts >= 0 and p.hearts < _fl_hearts:
+		print("HURT t=%5.2f src=%s" % [t, "pool" if inp else "enemy"])
+
+
+# ---------------------------------------------------------------- --finale-log
+var _fin_big: Node3D = null
+var _fin_state := ""
+var _fin_n := 0
+var _fin_t0 := 0.0
+var _fin_frames := 0
+var _fin_face_min := 1.0
+var _fin_face_sum := 0.0
+var _fin_eyes := 0
+var _fin_hud := {}
+var _fin_pops := 0
+var _fin_pop: Node3D = null
+var _fin_pop_live := false
+var _fin_pop_r := 0.0
+var _fin_pop_at := Vector2.ZERO
+var _fin_pop_hud := {}
+var _fin_pop_off := 0
+var _fin_pop_frames := 0
+var _fin_hits := 0
+var _fin_due: Array = []
+var _fin_peek_at := -1.0
+const FIN_EYE := Vector3(0.2394, 0.0652, -0.617)   # むしばきんの 目の まん中（blender/mushiba.py の EYE_C。メッシュの 中の 座標）
+const FIN_R := 0.665
+
+
+## 見えて いる 札だけ（うすく 消した ミッションの わく・題は 入れない）
+func _fin_rects() -> Dictionary:
+	var rr: Dictionary = Game.hud.hud_rects()
+	var mp = Game.hud.get("_mission_panel")
+	if rr.has("missions") and mp != null and (mp as Control).modulate.a < 0.02:
+		rr.erase("missions")
+	var tp = Game.hud.get("_top")
+	if tp != null and (tp as Control).modulate.a < 0.02:
+		rr.erase("title")
+	return rr
+
+
+func _fin_mesh(e: Node3D) -> MeshInstance3D:
+	var best: MeshInstance3D = null
+	for m in e.get("model").find_children("*", "MeshInstance3D", true, false):
+		if String(m.name).begins_with("mushiba") and (best == null or String(m.name).length() < String(best.name).length()):
+			best = m
+	return best
+
+
+func _finale_step(t: float, lvl) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var vs := get_viewport().get_visible_rect().size
+	if _fin_big == null:
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.get("big") and lvl.is_ancestor_of(e):
+				_fin_big = e
+	# やっつけた ぽん！（わ）
+	if not _fin_pop_live or not is_instance_valid(_fin_pop):
+		if _fin_pop_live:
+			_fin_pop_live = false
+			print("FINALE POP at=(%d,%d) r=%d hud=%s off=%d frames=%d" % [_fin_pop_at.x, _fin_pop_at.y, _fin_pop_r, ",".join(PackedStringArray(_fin_pop_hud.keys())), _fin_pop_off, _fin_pop_frames])
+		if _fin_big != null and (not is_instance_valid(_fin_big) or not _fin_big.get("alive")):
+			for n in lvl.find_children("DefeatFx*", "Node3D", true, false):
+				if not n.has_meta("fin_seen"):
+					n.set_meta("fin_seen", true)
+					_fin_pop = n
+					_fin_pop_live = true
+					_fin_pops += 1
+					_fin_pop_r = 0.0
+					_fin_pop_hud = {}
+					_fin_pop_off = 0
+					_fin_pop_frames = 0
+					_fin_pop_at = cam.unproject_position(n.global_position)
+	if _fin_pop_live and is_instance_valid(_fin_pop):
+		_fin_pop_frames += 1
+		var c: Vector3 = _fin_pop.global_position
+		var sp := cam.unproject_position(c)
+		var rr := _fin_rects()
+		for k in _fin_pop.get_children():
+			if k is MeshInstance3D and (k as MeshInstance3D).mesh is TorusMesh:
+				var rm: float = (k as Node3D).global_transform.basis.get_scale().x
+				var e2 := cam.unproject_position(c + cam.global_transform.basis.x * rm)
+				var rpx := e2.distance_to(sp)
+				_fin_pop_r = maxf(_fin_pop_r, rpx)
+				var box := Rect2(sp - Vector2(rpx, rpx), Vector2(rpx, rpx) * 2.0)
+				for key in rr:
+					if (rr[key] as Rect2).intersects(box):
+						_fin_pop_hud[key] = true
+			elif k is Node3D and not (k is MeshInstance3D):
+				var stp := cam.unproject_position((k as Node3D).global_position)
+				if not Rect2(Vector2.ZERO, vs).has_point(stp):
+					_fin_pop_off += 1
+				for key in rr:
+					if (rr[key] as Rect2).has_point(stp):
+						_fin_pop_hud["star:" + key] = true
+	if _fin_big == null or not is_instance_valid(_fin_big):
+		_finale_close(t)
+		return
+	var st: String = _fin_big.get("_peek")
+	# 出て いる ＝ 出て いる か、あなから 出はじめた（まだ おくで まって いる rise の はじめは 入れない）
+	var out: bool = _fin_big.get("alive") and (st == "out" or (st == "rise" and float(_fin_big.get("_peek_k")) < 0.999)) and not _fin_big.get("waiting")
+	if int(_fin_big.get("peek_hits")) > _fin_hits:
+		_fin_hits = int(_fin_big.get("peek_hits"))
+		if _fin_hits == 1:
+			_fin_due.append([t + 0.1, "2hit1"])
+		else:
+			_fin_due.append([t + 0.15, "4defeat"])
+	if out and _fin_state == "":
+		_fin_state = "out"
+		_fin_n += 1
+		_fin_t0 = t
+		_fin_frames = 0
+		_fin_face_min = 1.0
+		_fin_face_sum = 0.0
+		_fin_eyes = 0
+		_fin_hud = {}
+		_fin_due.append([t + (_fin_peek_at if _fin_peek_at >= 0.0 else (2.3 if _fin_n == 1 else 1.0)), "1peek" if _fin_n == 1 else "3peek2"])
+	elif not out and _fin_state != "":
+		_finale_close(t)
+	_fin_due.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	if _fin_state == "" or cam == null:
+		return
+	var mesh := _fin_mesh(_fin_big)
+	if mesh == null:
+		return
+	if _fin_frames == 0 and _fin_n == 1:
+		print("FINALE MESH %s aabb=%s scale=%s" % [mesh.name, mesh.get_aabb(), mesh.global_transform.basis.get_scale()])
+	_fin_frames += 1
+	var rr := _fin_rects()
+	# 顔の 四角：まゆから 口まで・目の 外の はしまで（体の 面の 点）
+	var face := Rect2()
+	var first := true
+	for ix in 5:
+		for iz in 5:
+			var x := lerpf(-0.55, 0.55, ix / 4.0) * FIN_R
+			var z := lerpf(-0.3, 0.45, iz / 4.0) * FIN_R
+			var y := sqrt(maxf(FIN_R * FIN_R - x * x - z * z, 0.0))
+			var wp := mesh.global_transform * Vector3(x, z, -y)
+			if cam.is_position_behind(wp):
+				continue
+			var sp := cam.unproject_position(wp)
+			face = Rect2(sp, Vector2.ZERO) if first else face.expand(sp)
+			first = false
+	var ok := 0
+	if first:
+		face = Rect2(-9999, -9999, 1, 1)   # カメラの うしろ：見えない
+	for gx in 10:
+		for gy in 10:
+			var pt := face.position + face.size * Vector2((gx + 0.5) / 10.0, (gy + 0.5) / 10.0)
+			var good := Rect2(Vector2.ZERO, vs).has_point(pt)
+			for key in rr:
+				if (rr[key] as Rect2).has_point(pt):
+					good = false
+					_fin_hud[key] = true
+			if good:
+				ok += 1
+	var share := ok / 100.0
+	_fin_face_min = minf(_fin_face_min, share)
+	_fin_face_sum += share
+	var eyes := 0
+	var why := []
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	for sx in [-1.0, 1.0]:
+		var ep := mesh.global_transform * (Vector3(FIN_EYE.x * sx, FIN_EYE.y, FIN_EYE.z) * 1.03)
+		if cam.is_position_behind(ep):
+			continue
+		var sp := cam.unproject_position(ep)
+		if not Rect2(Vector2.ZERO, vs).has_point(sp):
+			why.append("off(%d,%d)" % [sp.x, sp.y])
+			continue
+		var under := false
+		for key in rr:
+			if (rr[key] as Rect2).has_point(sp):
+				under = true
+		if under:
+			why.append("hud")
+			continue
+		var ctr := mesh.global_transform * Vector3.ZERO
+		if (ep - ctr).dot(cam.global_position - ep) <= 0.0:
+			why.append("back")
+			continue
+		var q := PhysicsRayQueryParameters3D.create(cam.global_position, ep, 1)
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty() and (hit["position"] as Vector3).distance_to(ep) > 0.05:
+			why.append("hidden:" + String((hit["collider"] as Node).name))
+			continue
+		eyes += 1
+	if eyes == 2:
+		_fin_eyes += 1
+	if _finale_v and _fin_frames % 6 == 1:
+		var fc = get_viewport().get_camera_3d().get_parent()
+		var tilt = Vector2.ZERO
+		while fc != null and fc.get("finale_tilt") == null:
+			fc = fc.get_parent()
+		if fc != null:
+			tilt = fc.finale_tilt
+		var tocam := (get_viewport().get_camera_3d().global_position - mesh.global_position).normalized()
+		var fwd := -(mesh.global_transform.basis.z).normalized()
+		var od: Vector3 = _fin_big.get("open_dir")
+		print("FINA t=%.2f face_vs_cam=%.0f open_vs_cam=%.0f open_vs_face=%.0f camh=%.2f eyeh=%.2f open=%s fwd=%s" % [t, rad_to_deg(fwd.angle_to(tocam)), rad_to_deg(od.angle_to(tocam)), rad_to_deg(od.angle_to(fwd)), get_viewport().get_camera_3d().global_position.y, mesh.global_position.y, str(od), str(fwd)])
+		print("FINV t=%.2f peek=%s k=%.2f face=(%d,%d)-(%d,%d) share=%.2f eyes=%d %s tilt=(%.2f,%.2f) rise=%.2f ship=%s" % [t, _fin_big.get("_peek"), float(_fin_big.get("_peek_k")), face.position.x, face.position.y, face.end.x, face.end.y, share, eyes, ",".join(PackedStringArray(why)), tilt.x, tilt.y, float(fc.get("_rise")) if fc != null else -1.0, str(Game.hud.ship_rect())])
+
+
+func _finale_close(t: float) -> void:
+	if _fin_state == "":
+		return
+	_fin_state = ""
+	print("FINALE OUT n=%d t0=%.2f sec=%.2f face_min=%.2f face_avg=%.2f eyes=%.2f hud=%s" % [_fin_n, _fin_t0, t - _fin_t0, _fin_face_min,
+		_fin_face_sum / maxf(_fin_frames, 1), float(_fin_eyes) / maxf(_fin_frames, 1), ",".join(PackedStringArray(_fin_hud.keys()))])
+
+
+# ---------------------------------------------------------------- --clear-shots
+var _clear_t0 := -1.0
+var _clear_next := 0.0
+var _clear_due := [0.1, 0.5, 1.2]
+func _clear_step(dt: float, lvl) -> void:
+	var hud = Game.hud
+	if dt >= _clear_next - 0.0001:
+		_clear_next += 0.1
+		var cam := get_viewport().get_camera_3d()
+		var vs := get_viewport().get_visible_rect().size
+		var mp: Control = hud.get("_mission_panel")
+		var msg: Control = hud.get("_msg_panel")
+		var mp_a: float = mp.modulate.a if mp.visible else 0.0
+		var over: bool = mp_a > 0.02 and msg.visible and msg.get_global_rect().intersects(mp.get_global_rect())
+		var g = hud.get_node_or_null("SteerGuide")
+		var g_a: float = (g as CanvasItem).modulate.a if g != null and (g as CanvasItem).visible else 0.0
+		var ring_box := Rect2()
+		var ring_out := 0
+		var gl = lvl.get("goal")
+		if gl != null and is_instance_valid(gl) and gl.ring_shown():
+			var rg: MeshInstance3D = gl.get("_ring")
+			var first := true
+			for i in 32:
+				var a := TAU * i / 32.0
+				var wp := rg.global_transform * Vector3(cos(a) * 2.5, 0.0, sin(a) * 2.5)
+				if cam.is_position_behind(wp):
+					ring_out += 1
+					continue
+				var sp := cam.unproject_position(wp)
+				if not Rect2(Vector2.ZERO, vs).has_point(sp):
+					ring_out += 1
+				ring_box = Rect2(sp, Vector2.ZERO) if first else ring_box.expand(sp)
+				first = false
+		var boxes := []
+		if msg.visible and msg.modulate.a > 0.02:
+			boxes.append("pico")
+		if mp_a > 0.02:
+			boxes.append("missions%.2f" % mp_a)
+		if g_a > 0.02:
+			boxes.append("guide%.2f" % g_a)
+		var chip = hud.card_chip() if hud.has_method("card_chip") else null
+		if chip != null and is_instance_valid(chip) and chip.visible:
+			boxes.append("chip")
+		var ban = hud.get("_banner")
+		print("CLEARV dt=%.2f mp_a=%.2f over=%s guide_a=%.2f ring=(%d,%d)-(%d,%d) ring_out=%d boxes=%s banner=%s" % [dt, mp_a, over, g_a,
+			ring_box.position.x, ring_box.position.y, ring_box.end.x, ring_box.end.y, ring_out, ",".join(PackedStringArray(boxes)),
+			str((ban as Control).get_global_rect()) if ban != null and is_instance_valid(ban) else "-"])
+	if _out != "" and not _clear_due.is_empty() and dt >= float(_clear_due[0]) - 0.0001:
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var file := _out.path_join("clear_%.1f.png" % float(_clear_due[0]))
+		img.save_png(file)
+		print("saved " + file)
+		_clear_due.pop_front()

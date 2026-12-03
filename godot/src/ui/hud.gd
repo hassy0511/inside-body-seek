@@ -62,7 +62,6 @@ const POCKET_POS := Vector2(24, 84)
 const POCKET_PIC := 34.0
 var _mission_more: Control
 const MORE_H := 22.0
-const MORE_DOT := 18.0   # かくれた 行の しるしの 1 辺（ミッションの しるしの 絵。前は 8 px の まるで、よごれに 見えた）
 ## ミッションの わく：しずかな ときは「いま やる 行」（矢印が さす もの）だけに たたむ。
 ## ひらく とき：場面の はじめ（MISSION_OPEN_START 秒）・ミッションが 1 つ おわった とき（MISSION_OPEN_POP 秒）・
 ## ピコが 物語の ひとこと（ミッションの こと）を 言って いる あいだ（MISSION_OPEN_SAY 秒まで）・ポーズの あいだ。
@@ -181,6 +180,7 @@ func _ready() -> void:
 	_mission_more.visible = false
 	_mission_more.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # しるしの 絵を ちぢめて 描く
 	_mission_more.draw.connect(_draw_mission_more)
+	_mission_more.resized.connect(_update_more)
 	mvb.add_child(_mission_more)
 	add_child(mp)
 	_mission_panel = mp
@@ -500,6 +500,7 @@ func _apply_fold() -> void:
 		(rows[i] as Control).visible = not fold or i == lead or _row_recent.has(i)
 	_mission_more.visible = fold
 	_mission_more.queue_redraw()
+	_update_more()
 	_mission_folded = fold
 	_mission_lead = lead if fold else -1
 	# 高さだけ 中身に 合わせる（はばは 右に よせた 496 px の まま）
@@ -518,34 +519,75 @@ func open_missions(sec: float) -> void:
 		_apply_fold()
 
 
-## たたんだ ときの かくれた 行の しるし：右よせの うすい 札に、かくれた 行の ぶんの ミッションの しるし（18 px の 絵。
-## おわった 行は おわりの 絵）。かさなった 札の ように 見せる。絵が 無ければ コードの まる
-var _more_art: Array[Texture2D] = []
+## たたんだ ときの かくれた 行の しるし：右よせの うすい 札に、下向きの 山がた（たたんで ある）と かくれた 行の 数。
+## 前は かくれた 行の ぶん ミッションの しるし（から の まる）を ならべて いて、空の チェック らんに 見えた（見なおし 3 の 14）。
+## 高さは MORE_H の まま。字は 数字 だけ（新しい 文は 足さない）
+const MORE_SIZE := 18          # 数の 字の 大きさ
+const MORE_CHEV := 13.0        # 山がたの はば px
+const MORE_GAP := 8.0          # 山がたと 数の あいだ（せまいと「v3」と 読めた）
+var more_count := 0            # いま 出して いる 数（テストが 見る）
+var _more_label: Label         # 数（Label。テストが 文字・見えるか・わくの 中かを 見る）
+var _more_chev: Line2D         # 山がた（Line2D。テストが 点・見えるかを 見る）
+## 数と 山がたは 子ノード（Label と Line2D）で 出す。前は _draw の 中で draw_string・draw_polyline を よび、描く まえに
+## 立てる フラグを テストが 見て いて、字や 山がたを 消しても しらべが 通った。ノードなら テストが
+## エンジンが 描く もの そのもの（文字・見えるか・場所）を 見られる。札の 地（うすい 丸い 四角）だけ _draw で 描く
+func _more_tab_w(n: int) -> float:
+	var font: Font = Game.font_bold
+	var tw := font.get_string_size(str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, MORE_SIZE).x
+	return 10.0 + MORE_CHEV + MORE_GAP + tw + 10.0
+
+
+func _more_hidden_rows() -> int:
+	var n := 0
+	for k in _mission_box.get_children():
+		if not k.is_queued_for_deletion() and not (k as Control).visible:
+			n += 1
+	return n
+
+
+func _update_more() -> void:
+	if _more_label == null:
+		_more_label = Label.new()
+		_more_label.name = "MoreCount"
+		_more_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_more_label.add_theme_font_override("font", Game.font_bold)
+		_more_label.add_theme_font_size_override("font_size", MORE_SIZE)
+		_more_label.add_theme_color_override("font_color", Color(T.INK, 0.7))
+		_more_label.add_theme_constant_override("outline_size", 0)
+		_mission_more.add_child(_more_label)
+		_more_chev = Line2D.new()
+		_more_chev.name = "MoreChevron"
+		_more_chev.width = 2.5
+		_more_chev.default_color = Color(T.INK, 0.7)
+		_more_chev.joint_mode = Line2D.LINE_JOINT_ROUND
+		_more_chev.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		_more_chev.end_cap_mode = Line2D.LINE_CAP_ROUND
+		_more_chev.antialiased = true
+		_mission_more.add_child(_more_chev)
+	var n := _more_hidden_rows() if (level != null and _mission_folded) else 0
+	more_count = n
+	_more_label.visible = n > 0
+	_more_chev.visible = n > 0
+	if n <= 0:
+		return
+	var tab_x := _mission_more.size.x - _more_tab_w(n)
+	_more_label.text = str(n)
+	_more_label.size = _more_label.get_combined_minimum_size()
+	_more_label.position = Vector2(tab_x + 10.0 + MORE_CHEV + MORE_GAP, (MORE_H - _more_label.size.y) * 0.5)
+	var cx := tab_x + 10.0 + MORE_CHEV * 0.5
+	var cy := MORE_H * 0.5
+	var hw := MORE_CHEV * 0.5
+	_more_chev.points = PackedVector2Array([Vector2(cx - hw, cy - 3.5), Vector2(cx, cy + 3.5), Vector2(cx + hw, cy - 3.5)])
+
+
 func _draw_mission_more() -> void:
 	if level == null or not _mission_folded:
 		return
-	if _more_art.is_empty() and T.art("mission_dot_todo") != null and T.art("mission_dot_done") != null:
-		_more_art = [T.art("mission_dot_todo"), T.art("mission_dot_done")]
-	var n: int = level.missions.size() - 1
+	var n := _more_hidden_rows()
 	if n <= 0:
 		return
-	var step := MORE_DOT + 4.0
-	var tab_w := n * step + 12.0
-	var tab := Rect2(_mission_more.size.x - tab_w, 0.0, tab_w, MORE_H)
-	_mission_more.draw_style_box(T.rounded(Color(T.INK, 0.08), 10, 0), tab)
-	var x := _mission_more.size.x - 6.0 - MORE_DOT
-	for i in range(level.missions.size() - 1, -1, -1):
-		if i == _mission_lead:
-			continue   # 数が かわって 見えて いる 行（_row_recent）の しるしは のこす：行が 消える とき 札の はばが うごかない
-		var done: bool = level.missions[i].done
-		var r := Rect2(x, (MORE_H - MORE_DOT) * 0.5, MORE_DOT, MORE_DOT)
-		if _more_art.size() == 2:
-			_mission_more.draw_texture_rect(_more_art[1 if done else 0], r, false)
-		else:
-			var c := r.get_center()
-			_mission_more.draw_circle(c, MORE_DOT * 0.4, Color(0.45, 0.7, 0.5) if done else Color(1, 1, 1, 0.9))
-			_mission_more.draw_arc(c, MORE_DOT * 0.4, 0.0, TAU, 20, Color(0.45, 0.7, 0.5) if done else Color(T.INK, 0.55), 2.0, true)
-		x -= step
+	var tab_w := _more_tab_w(n)
+	_mission_more.draw_style_box(T.rounded(Color(T.INK, 0.08), 10, 0), Rect2(_mission_more.size.x - tab_w, 0.0, tab_w, MORE_H))
 
 
 const MISSION_SIZE := 24
@@ -563,10 +605,9 @@ func _mark_width() -> float:
 const FOCUS_HOLD := 3.0
 const FOCUS_GROW := 8.0             # てきの 四角を この px ひろげて くらべる（わくの ふちが 体に ふれて 見えない）
 var _focus_hold := 0.0
+var _focus_now := Rect2()           # この コマの focus_box()
 func _focus_under_missions(delta: float) -> bool:
-	var fr := Rect2()
-	if level != null and is_instance_valid(level) and level.has_method("focus_rect"):
-		fr = level.focus_rect()
+	var fr := _focus_now
 	if not fr.has_area():
 		_focus_hold = 0.0
 		return false
@@ -575,6 +616,53 @@ func _focus_under_missions(delta: float) -> bool:
 	else:
 		_focus_hold = maxf(_focus_hold - delta, 0.0)
 	return _focus_hold > 0.0
+
+
+## 見て ほしい ものの 画面の 四角：出て いる 大きい むしばきん（Level.focus_rect()）に、その むしばきんの「おわりの 絵」の 四角
+## （Enemy.finale_box()：顔と、やっつけた ときに ぽん！の わが ひろがる ところ）と、やっつけた ぽん！の わ（enemy.gd が
+## グループ focus_fx に 入れる。わの 半径 "focus_r" m）を 足す。出て いる あいだから ぽん！まで わくと 題を どけた まま
+## （前は やっつけた とたんに わくが「4 / 4」で ひらいて、ぽん！の わと むしばきんの 顔に 字が かさなった。見なおし 3 の 6）。
+## ピコの ふきだしも これを よける（_place_msg）
+func focus_box() -> Rect2:
+	var fr := Rect2()
+	if level == null or not is_instance_valid(level):
+		return fr
+	if level.has_method("focus_rect"):
+		fr = level.focus_rect()
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return fr
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.has_method("finale_box") and level.is_ancestor_of(e):
+			var b: Rect2 = e.finale_box(cam)
+			if b.has_area():
+				fr = b if not fr.has_area() else fr.merge(b)
+	for n in get_tree().get_nodes_in_group("focus_fx"):
+		if not level.is_ancestor_of(n) or n.is_queued_for_deletion():
+			continue
+		var c: Vector3 = (n as Node3D).global_position
+		if cam.is_position_behind(c):
+			continue
+		var sp := cam.unproject_position(c)
+		var rpx := cam.unproject_position(c + cam.global_transform.basis.x * float(n.get_meta("focus_r", 1.0))).distance_to(sp)
+		var rb := Rect2(sp - Vector2(rpx, rpx), Vector2(rpx, rpx) * 2.0)
+		fr = rb if not fr.has_area() else fr.merge(rb)
+	return fr
+
+
+## 題の 札も、見て ほしい ものに かさなる あいだ 消す（もどすのは はなれて FOCUS_HOLD 秒 あと。ミッションの わくと 同じ）。
+## 消す ときは その コマで（うすく なる とちゅうも 字が 顔に かかる）、もどす ときは MISSION_HIDE_SEC で
+var _title_hold := 0.0
+var title_hidden := false   # テストが 見る
+func _title_tick(fr: Rect2, delta: float) -> void:
+	if fr.has_area() and fr.grow(FOCUS_GROW).intersects(_top.get_global_rect()):
+		_title_hold = FOCUS_HOLD
+	elif not fr.has_area():
+		_title_hold = 0.0
+	else:
+		_title_hold = maxf(_title_hold - delta, 0.0)
+	title_hidden = _title_hold > 0.0
+	_top.modulate.a = 0.0 if title_hidden else move_toward(_top.modulate.a, 1.0, delta / MISSION_HIDE_SEC)
 
 
 func _process(delta: float) -> void:
@@ -594,11 +682,21 @@ func _process(delta: float) -> void:
 	# ふきだしが ミッションの わくに かさなって いる あいだ（船が 画面の 下に 大きく うつって 上しか あいて いない とき）は
 	# わくを うすく 消す：ふきだしの 下から 行が はみ出して 見えると、こわれた 画面に 見える。
 	# クリアの おいわいが わくを 消して いる とき（celebrate）は さわらない
-	if _banner == null and not _party_waiting and _mission_panel.visible:
+	if level != null and is_instance_valid(level) and level.get("finished") == true:
+		_finish_boxes()   # とおりみち（おいわい なし）も 同じ
+	if _banner != null or _party_waiting or _finish_done:
+		_clear_panel_tick(delta)
+	_focus_now = focus_box()
+	if _banner == null and not _party_waiting:
+		_title_tick(_focus_now, delta)
+	if _banner == null and not _party_waiting and not _finish_done and _mission_panel.visible:
 		var over := _msg_panel.visible and _msg_panel.get_global_rect().intersects(_mission_panel.get_global_rect())
-		over = _focus_under_missions(delta) or over
+		var focus := _focus_under_missions(delta)
+		over = focus or over
 		missions_hidden = over
 		_mission_panel.modulate.a = move_toward(_mission_panel.modulate.a, 0.0 if over else 1.0, delta / MISSION_HIDE_SEC)
+		if focus:
+			_mission_panel.modulate.a = 0.0   # 見て ほしい ものの 上では その コマで 消す（うすい 字を 顔に のせない）
 	if level and level.player:
 		var n := 0
 		for it in level.player.inventory:
@@ -868,6 +966,11 @@ func _place_msg(instant: bool) -> void:
 	if ship.has_area():
 		for lvl in 3:
 			sets[lvl].append(ship.grow(MSG_SHIP_PAD))
+	# 見て ほしい もの（話の おわりの 大きい むしばきんと ぽん！。focus_box）も 船と 同じに よける
+	var focus := _focus_now
+	if focus.has_area():
+		for lvl in 3:
+			sets[lvl].append(focus.grow(MSG_SHIP_PAD))
 	var hr := hud_rects()
 	for k in hr:
 		# ほしは とんで いく とちゅう：よけると ふきだしが ちらちら 動く（ほしは ふきだしを よけて 出る）
@@ -924,6 +1027,8 @@ func _place_msg(instant: bool) -> void:
 					continue
 				# 船に かかる ぶんを いちばん おもく、つぎに てびき・カードの しらせ・ボタン など（段 1 の もの）
 				var a := r.intersection(ship.grow(MSG_SHIP_PAD)).get_area() * 1000.0 if ship.has_area() else 0.0
+				if focus.has_area():
+					a += r.intersection(focus.grow(MSG_SHIP_PAD)).get_area() * 1000.0
 				for h in sets[1]:
 					a += r.intersection(h).get_area()
 				if a < best - 0.5:
@@ -1026,6 +1131,39 @@ var title_mood := "sick"   # 題の 顔（テストが 見る）
 var _party_waiting := false
 
 
+const CLEAR_HIDE_SEC := 0.12   # クリアで てびきが 消える・題が もどる 秒
+var _clear_mt: Tween = null
+var _finish_done := false
+## 場面が おわった ときの 字の 箱（おいわいの ある 場面は celebrate から、とおりみちは _process が level.finished を 見て）：
+## ミッションの わくは その コマで しまう（前は 字の 上に 字が 0.5 秒 のこり、はんぶん 消えた 行が ふきだしから はみ出した。
+## 見なおし 3 の 11）。そうじゅうの てびきも しまう（クリアの あとは そうじゅう しない。画面の 字の 箱は ピコの ひとこと 1 つ）
+func _finish_boxes() -> void:
+	if _finish_done:
+		return
+	_finish_done = true
+	# ミッションの わくは その コマで しまう（前は ● を 0.25 秒 見せて から うすく 消して いて、1 話の おわりでは 大きい
+	# むしばきんの ために 消して いた わくが こい まま 0.25 秒 もどった。おわった ことは ほし・やったね！・ピコが 言う）
+	if _mission_panel.visible:
+		_mission_panel.modulate.a = 0.0
+		_mission_panel.visible = false
+	_clear_panel_tick(0.0)
+	var g := get_node_or_null("SteerGuide") as CanvasItem
+	if g != null and g.visible:
+		var gt := g.create_tween()
+		gt.tween_property(g, "modulate:a", 0.0, CLEAR_HIDE_SEC)
+		gt.tween_callback(func(): g.visible = false)
+## クリアの あいだ：ピコの ふきだしが ミッションの わくに かさなったら、わくを その コマで 消す（うすく のこさない）
+func _clear_panel_tick(delta: float) -> void:
+	if not _mission_panel.visible or not _msg_panel.visible:
+		return
+	if not _msg_panel.get_global_rect().intersects(_mission_panel.get_global_rect()):
+		return
+	if _clear_mt != null and _clear_mt.is_valid():
+		_clear_mt.kill()
+	_mission_panel.modulate.a = 0.0   # その コマで 消す（うすく なる とちゅうも 字の 上に 字）
+	_mission_panel.visible = false
+
+
 func celebrate(last: bool) -> void:
 	if _banner != null or _party_waiting:
 		return
@@ -1041,11 +1179,12 @@ func celebrate(last: bool) -> void:
 			_title_face.pivot_offset = Vector2(TITLE_FACE, TITLE_FACE) * 0.5
 			_title_face.scale = Vector2(1.4, 1.4)
 			create_tween().tween_property(_title_face, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	# ミッションの わく：ぜんぶ ● に なった ところを 少し 見せてから うすく 消す
-	var mt := create_tween()
-	mt.tween_interval(0.25)
-	mt.tween_property(_mission_panel, "modulate:a", 0.0, 0.25)
-	mt.tween_callback(func(): _mission_panel.visible = false)
+	_finish_boxes()
+	# 大きい てきの ために 消して いた 題は もどす（げんきな 顔を 見せる）
+	_title_hold = 0.0
+	title_hidden = false
+	if _top.modulate.a < 1.0:
+		create_tween().tween_property(_top, "modulate:a", 1.0, CLEAR_HIDE_SEC)
 	_party_waiting = true
 	# 札と ほしは つぎの コマで 置く（いま 出した ピコの クリアの ひとこと の わくの 大きさが まだ きまって いない）
 	get_tree().process_frame.connect(_place_party, CONNECT_ONE_SHOT)

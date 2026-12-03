@@ -1017,8 +1017,9 @@ func respawn_heading(at: Vector3) -> Vector3:
 
 ## やりなおした 船が ↑ の まま 3 びょう ほど すすむ 道（RESPAWN_LOOK m）が いけを とおる ときは、近い がわへ 10° ずつ まわして よける
 ## （い（胃）の 入口から 行き先への まっすぐの 道に いけが あり、↑ を おした ままの 子どもが すぐ ハートを へらして いた）。
-## 90° まわしても だめなら はじめの 向きの まま
-const RESPAWN_LOOK := 20.0
+## 90° まわしても だめなら はじめの 向きの まま。20 m だと、いけの ふちを まわる ピロリきんを ねらった 船が 2.6 びょうで いけに 入り、
+## 24・36 m だと 2 話の い（胃）で ↑＋うつ だけの 子が 150 びょうで おわらなかった（2026-12-03 に はかった）
+const RESPAWN_LOOK := 22.0
 func _clear_of_pools(at: Vector3, want: Vector3) -> Vector3:
 	var pools: Array = []
 	for c in get_children():

@@ -83,6 +83,8 @@ func _process(delta: float) -> void:
 	_t += delta
 	_hint_cd = maxf(_hint_cd - delta, 0.0)
 	_ring.rotation.y += delta * (1.5 if not locked else 0.3)
+	if settled:
+		return   # ゆかに ねかせた まま（上下に ゆらさない。まわるのは 台の 上で：_settle）
 	_ring.rotation.x = sin(_t) * 0.2
 	_ring.position.y = 1.6 + sin(_t * 1.5) * 0.15
 
@@ -96,7 +98,62 @@ func on_player_touch(_player: Node) -> void:
 			else:
 				Sfx.play("locked")
 		return
+	_settle(_player)
 	reached.emit()
+
+
+## とどいた：わっかを 船の 足もとへ ねかせて 小さく し、ゆかの 上の 光の 輪に する（SETTLE_SEC）。光の 柱も うすく 消す。
+## 前は わっかが 船の まわりの 高さ 1.6 m で まわった まま で、船の すぐ うしろの カメラから 見ると 太い 黄色い 帯が 画面の
+## はしを よこぎった（クリアの 絵。見なおし 3 の 11）
+const SETTLE_SEC := 0.35
+const SETTLE_SCALE := 0.45       # わっかの 半径 2.5 m → 約 1.1 m（船の まわり）
+const SETTLE_Y := 0.18           # ゆかからの 高さ（m）
+var settled := false             # テストが 見る
+var _settle_pivot: Node3D = null
+## ゆかは 船の 真下を 線で さがす（ゴールの 高さで なく）。わっかは その ゆかの かたむきに そって ねかせる。
+## 前は ゴールの 高さ ＋ SETTLE_Y に 平らに 置いて いて、口（1 話）の 坂では 0.5 秒で ゆかの 下に もぐって 消えた
+func _settle(player: Node) -> void:
+	if settled:
+		return
+	if level != null and level.has_method("_non_reach_done") and not level._non_reach_done():
+		return   # まだ おわらない（ほかの ミッションが のこって いる）：わっかは その まま
+	settled = true
+	var at := global_position
+	var up := Vector3.UP
+	if player is Node3D:
+		at = (player as Node3D).global_position
+		var q := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.0, at + Vector3.DOWN * 8.0, 1)
+		if player is CollisionObject3D:
+			q.exclude = [(player as CollisionObject3D).get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.35:
+			at = hit["position"]
+			up = (hit["normal"] as Vector3).normalized()
+		else:
+			at.y = global_position.y
+	# ゆかの 点に、ゆかの むきへ かたむけた 台を 置いて、わっかを その 子に する（台の 上で まわる）
+	_settle_pivot = Node3D.new()
+	_settle_pivot.name = "SettlePivot"
+	add_child(_settle_pivot)
+	var x := up.cross(Vector3.FORWARD)
+	if x.length() < 0.1:
+		x = up.cross(Vector3.RIGHT)
+	x = x.normalized()
+	_settle_pivot.global_transform = Transform3D(Basis(x, up, x.cross(up)).orthonormalized(), at)
+	var g := _ring.global_transform
+	remove_child(_ring)
+	_settle_pivot.add_child(_ring)
+	_ring.global_transform = g
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(_ring, "position", Vector3(0.0, SETTLE_Y, 0.0), SETTLE_SEC).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_ring, "rotation", Vector3.ZERO, SETTLE_SEC)
+	tw.tween_property(_ring, "scale", Vector3(1.0, 0.25, 1.0) * SETTLE_SCALE, SETTLE_SEC).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_beam, "scale", Vector3(1.0, 0.0, 1.0), SETTLE_SEC)
+
+
+## わっかの いちばん 大きい 半径（m。テストが 見る）
+func ring_radius() -> float:
+	return 2.5 * _ring.scale.x
 
 
 ## わっかの中に いるときに ゴールが ひらいても すぐ クリアできるように

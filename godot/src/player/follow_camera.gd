@@ -181,10 +181,14 @@ func _step(delta: float) -> void:
 		rotation.x = _cur_pitch - _rise
 		_short = 0.0
 		_arm.spring_length = _cur_distance
+		_finale_tilt(delta)
 		return
 	# かべで きょりが たりない ときは まず 上がる。なめらかに（めあてが かわっても ぐらっと しない）
 	_arm.collision_mask = 0
 	var want_rise := _want_rise(_cur_distance)
+	# おわりの 大きい てきを うつす あいだは 上がって 見おろす（あなの 中が 見える 高さ。_finale_tilt の 説明）
+	if _finale_on:
+		want_rise = maxf(want_rise, FINALE_RISE)
 	# 俯瞰から もどる とちゅう（うでが まだ ふつうより ずっと 長い）は、なめらかに せず すぐ 合わせる。なめらかに よると、
 	# 36 m 先（場所の 外）から SNAP_SPEED で もどる 1〜2 秒、外が 見えて 船が 見えなかった（のうの しんけいの 見本の あと）
 	var settling := _cur_distance > distance * SETTLE_OVER
@@ -216,6 +220,7 @@ func _step(delta: float) -> void:
 	_arm.spring_length = arm
 	# SpringArm3D は つぎの フレームで カメラを うごかす ので、ここで おいて おく（1 フレーム おくれて 近よらない）
 	_cam.position = Vector3(0, 0, _arm.spring_length)
+	_finale_tilt(delta)
 
 
 ## かべを よけて きょりを たもつ のは ひろい 場所の ふつうの ときだけ
@@ -339,3 +344,141 @@ func _min_length(dist: float) -> float:
 
 func camera() -> Camera3D:
 	return _cam
+
+
+# ---------------------------------------------------------------- おわりの 大きい てきを うつす（1 話の むしばの は（歯））
+## あなの 大きい むしばきん（Enemy の big・behavior "peek"）が 出て いる あいだと、やっつけた ぽん！の あいだ（FINALE_AFTER 秒）、
+## カメラだけを その 場で 上・よこへ むけて（うでも 船の 向きも かえない）、むしばきんの 顔を 画面の FINALE_Y（上から の 割合）、
+## よこは まん中へ よせる。船は 画面の 下の FINALE_SHIP_LOW（NDC）より 上に のこす（船と は（歯）が いっしょに 見える）。
+## 前は 見おろす 角 19 どの まま：船を は（歯）の そばまで 寄せると、むしばきんは 画面の いちばん 上、題と ミッションの わくの 下で
+## 片目だけ、やっつけた わと ほしは 題の うしろに 出た（見なおし 3 の 6）。むしばきんと あなの 高さは 上げない（ためした。CLAUDE.md）。
+## 出て くる はじめ（まって いる 子の 前で 出る）から むける。船から FINALE_RANGE m より 遠い・カメラの まえ FINALE_CONE 度の 外の ときは むけない
+const FINALE_Y := 0.42
+const FINALE_X_KEEP := 0.25       # よこは NDC で この はばまで よせれば よい（まん中に ぴったり あわせると 船が 画面の はしへ 行く）
+const FINALE_SHIP_LOW := -0.62    # 船（の まん中）の いちばん 下（NDC。−1 が 画面の 下の はし）：ピコの ふきだしの 上
+const FINALE_SHIP_EDGE := 24.0    # 船の 箱の いちばん 下は 画面の 下の はしから この px より 上（720 の とき）
+const FINALE_SHIP_SIDE := 0.7     # 船の よこの いちばん はし（NDC）
+const FINALE_RANGE := 20.0
+const FINALE_CONE := 75.0
+const FINALE_AFTER := 1.2         # やっつけて から この 秒は むけた まま（ぽん！と わが ひろがる あいだ）
+const FINALE_RATE := 3.0          # むく はやさ（1/秒）
+const FINALE_MAX := 0.7           # むける いちばん 大きい 角（rad。上へ 40 ど）
+const FINALE_DOWN := 0.2          # 船が ちかくて 下の はしに かかる ときは 下へも この 角まで むける（rad）
+const FINALE_RISE := 0.35        # その あいだ カメラを 上げる 角（rad。見おろす 角 19 ど → 39 ど）：あなの 中の 顔が 見える 高さ
+var _finale_on := false           # まえの コマで うつして いた（_step の 上がる 角に つかう）
+var finale_tilt := Vector2.ZERO   # いま むけて いる 角（x ＝ 上へ、y ＝ よこ。rad。テストが 見る）
+var _finale_e: Node3D = null
+var _finale_pt := Vector3.INF
+var _finale_after := 0.0
+
+
+## いま うつす 点（顔の まん中）。無ければ INF
+func finale_point() -> Vector3:
+	if _finale_e != null and is_instance_valid(_finale_e) and _finale_e.get("alive"):
+		if _finale_e.get("waiting") == true:
+			return Vector3.INF
+		_finale_pt = _finale_face(_finale_e)
+		_finale_after = FINALE_AFTER
+		return _finale_pt
+	_finale_e = null
+	if level != null and is_instance_valid(level):
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if e.get("big") == true and e.get("behavior") == "peek" and e.get("alive") and level.is_ancestor_of(e):
+				_finale_e = e
+				if e.get("waiting") != true:
+					_finale_pt = _finale_face(e)
+					_finale_after = FINALE_AFTER
+					return _finale_pt
+				return Vector3.INF
+	if _finale_after > 0.0:
+		return _finale_pt
+	return Vector3.INF
+
+
+func _finale_face(e: Node3D) -> Vector3:
+	var m = e.get("model")
+	if m is Node3D:
+		return (m as Node3D).global_position
+	return e.global_position
+
+
+func _finale_tilt(delta: float) -> void:
+	var want := Vector2.ZERO
+	var pt := finale_point()
+	_finale_after = maxf(_finale_after - delta, 0.0)
+	_finale_on = false
+	if pt != Vector3.INF and target != null and overview_center == Vector3.INF:
+		var b := Basis.from_euler(rotation)
+		var cpos := global_position + b * _cam.position
+		var flat := Vector2(pt.x - target.global_position.x, pt.z - target.global_position.z)
+		var d := b.inverse() * (pt - cpos)
+		if flat.length() < FINALE_RANGE and d.z < 0.0 and absf(atan2(d.x, -d.z)) < deg_to_rad(FINALE_CONE):
+			_finale_on = true
+			var ty := tan(deg_to_rad(_cam.fov) * 0.5)
+			var vs := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16, 9)
+			var tx := ty * vs.x / maxf(vs.y, 1.0)
+			var av := atan2(d.y, -d.z)
+			var ah := atan2(d.x, -d.z)
+			var up := av - atan((1.0 - 2.0 * FINALE_Y) * ty)
+			# よこ：NDC で FINALE_X_KEEP の 中に 入る だけ むける
+			var keep := atan(FINALE_X_KEEP * tx)
+			var side := 0.0
+			if ah > keep:
+				side = ah - keep
+			elif ah < -keep:
+				side = ah + keep
+			# 船を 画面に のこす：まん中は FINALE_SHIP_LOW より 上、船の 箱（hud.ship_rect と 同じ 8 すみ。うしろの プロペラの
+			# はしまで）の いちばん 下は 画面の 下から FINALE_SHIP_EDGE px より 上（前は まん中だけ 見て いて、船が 画面の
+			# 下の はしで プロペラと 体の 下が 切れた）
+			var c0 := target.global_position + Vector3.UP * 0.3
+			var s := b.inverse() * (c0 - cpos)
+			if s.z < 0.0:
+				var sv := atan2(s.y, -s.z)
+				var sh := atan2(s.x, -s.z)
+				up = minf(up, sv - atan(FINALE_SHIP_LOW * ty))
+				var low := -(1.0 - 2.0 * FINALE_SHIP_EDGE / maxf(vs.y, 1.0))
+				for i in 8:
+					var q := c0 + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.7, 0.7 if i & 4 else -0.7)
+					var qs := b.inverse() * (q - cpos)
+					if qs.z < -0.05:
+						up = minf(up, atan2(qs.y, -qs.z) - atan(low * ty))
+				side = clampf(side, sh - atan(FINALE_SHIP_SIDE * tx), sh + atan(FINALE_SHIP_SIDE * tx))
+			want = Vector2(clampf(up, -FINALE_DOWN, FINALE_MAX), clampf(side, -FINALE_MAX, FINALE_MAX))
+	var k := 1.0 - exp(-FINALE_RATE * delta)
+	finale_tilt = finale_tilt.lerp(want, k)
+	if _finale_on or finale_tilt.length() > 0.001:
+		finale_tilt.x = minf(finale_tilt.x, _ship_up_limit(finale_tilt))
+	_cam.rotation = Vector3(finale_tilt.x, -finale_tilt.y, 0.0)
+
+
+## むけた カメラ（tilt）で 船の 箱（hud.ship_rect と 同じ 8 すみ）の いちばん 下が 画面の 下から FINALE_SHIP_EDGE px より
+## 上に のこる、いちばん 大きい 上むきの 角。よこに むけると すみの ふかさが かわるので、むけた あとの 向きで はかる
+## （まえの コマの むきが なめらかに おいつく あいだも 船を 切らない）
+func _ship_up_limit(tilt: Vector2) -> float:
+	if target == null:
+		return FINALE_MAX
+	var b := Basis.from_euler(rotation)
+	var cpos := global_position + b * _cam.position
+	var ty := tan(deg_to_rad(_cam.fov) * 0.5)
+	var vs := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16, 9)
+	var low := -(1.0 - 2.0 * FINALE_SHIP_EDGE / maxf(vs.y, 1.0))
+	var c0 := target.global_position + Vector3.UP * 0.3
+	var qs: Array[Vector3] = []
+	for i in 8:
+		var q := c0 + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.7, 0.7 if i & 4 else -0.7)
+		qs.append(b.inverse() * (q - cpos))
+	var up := tilt.x
+	for n in 40:
+		var rot := Basis.from_euler(Vector3(up, -tilt.y, 0.0)).inverse()
+		var ok := true
+		for v in qs:
+			var l := rot * v
+			if l.z > -0.05:
+				continue
+			if (l.y / -l.z) / ty < low:
+				ok = false
+				break
+		if ok or up <= -FINALE_DOWN:
+			return up
+		up -= 0.02
+	return up

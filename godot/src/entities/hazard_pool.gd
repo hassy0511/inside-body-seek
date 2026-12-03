@@ -31,6 +31,13 @@ const WARN_CD := 6.0
 ## しらせが 出て から ハートが へるまで 少なくとも この 秒（物語の 文の hold で しらせが おくれた とき、
 ## しらせより 先に へらない）
 const WARN_FIRST := 0.5
+## いけの ふちで てきに 当てた・やっつけた（Enemy.last_win_frame）あと この 秒は ハートを へらさない（しらせは 出す）。
+## ピロリきんは いけの 上の かべの さいぼうを まわるので、矢印に ついて いって うつ 子は ふちに 入る：前は やっつけた
+## ぽん！と「いえきだ！」が いっしょに 出て、0.9 秒 あとに ハートが へった（見なおし 3 の 9）。この 秒が すぎても いけに
+## いる 船からは へる（いけに いすわる 船は いつもと 同じ）。当てた ときの 船が この いけの 水の ふちから KILL_NEAR m より
+## 外に いたら まもらない（よそで やっつけて から いけに 入った 船は いつもと 同じ）
+const KILL_GRACE := 2.0
+const KILL_NEAR := 3.0
 ## いけに いる あいだ ゆげを 出す 間かく（秒）
 const STEAM_EVERY := 0.22
 
@@ -135,6 +142,8 @@ func on_player_stay(player: Node, _delta: float) -> void:
 		var warned := WARN_CD - _warn_cd if _warn_cd > 0.0 else -1.0
 		if Game.hud == null or not is_instance_valid(Game.hud):
 			warned = WARN_CD
+		if in_kill_grace():
+			warned = -1.0   # ふちで やっつけた すぐ あと：まだ へらさない（player.gd の pool_hurt は しらせの 前と 同じに あつかう）
 		player.pool_hurt(global_position, warned)
 
 
@@ -165,3 +174,12 @@ func _steam(at: Vector3) -> void:
 		t.tween_property(puff, "scale", Vector3.ONE * 1.4, 0.8)
 		t.tween_property(m, "albedo_color:a", 0.0, 0.8).set_ease(Tween.EASE_IN)
 		t.chain().tween_callback(puff.queue_free)
+
+
+## いま ふちで やっつけた あとの まもりの 中か（KILL_GRACE）
+func in_kill_grace() -> bool:
+	var since := float(Engine.get_physics_frames() - Enemy.last_win_frame) / float(Engine.physics_ticks_per_second)
+	if since >= KILL_GRACE or Enemy.last_win_ship == Vector3.INF:
+		return false
+	var d := Vector2(Enemy.last_win_ship.x - global_position.x, Enemy.last_win_ship.z - global_position.z).length()
+	return d < radius + KILL_NEAR

@@ -150,6 +150,77 @@ func set_hit_radius(r: float) -> void:
 	((hit_area.get_child(0) as CollisionShape3D).shape as SphereShape3D).radius = r
 
 
+## おいはらわれた てきの 見た目：頭の 上を まわる 小さい ほし DIZZY_STARS こ（画面に むく。てきの 色と クリーム色）、
+## 体を すこし 小さく（DIZZY_SHRINK）・左右に ふらふら（DIZZY_TILT rad）。ひきおわると 消える
+const DIZZY_STARS := 3
+const DIZZY_R := 0.55          # まわる 輪の 半径（m）
+const DIZZY_UP := 0.55         # 頭の てっぺんから 上へ（m）
+const DIZZY_SPIN := 4.0        # まわる はやさ（rad/秒）
+const DIZZY_STAR := 0.5        # ほしの 大きさ（_star_mesh の 倍率）
+const DIZZY_SHRINK := 0.85
+const DIZZY_TILT := 0.22
+const DIZZY_MIN_PX := 30.0     # ほし 1 つの 画面での はば（720 px の とき）は この px より 小さく しない（遠い ほど 輪ごと 大きく）
+const DIZZY_MAX_SCALE := 3.0
+var _dizzy: Node3D
+## 遠くでも ほしが 読める 大きさに（カメラからの きょりで 輪ごと 大きく する。前は 10〜15 px で 見えなかった）
+func _dizzy_fit() -> void:
+	if _dizzy == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var d := maxf(cam.global_position.distance_to(_dizzy.global_position), 0.1)
+	var vh := get_viewport().get_visible_rect().size.y
+	var px := 0.62 * DIZZY_STAR * vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * d)
+	var want := DIZZY_MIN_PX * vh / 720.0
+	var k := clampf(want / maxf(px, 0.01), 1.0, DIZZY_MAX_SCALE)
+	# 体（model）は DIZZY_SHRINK で 小さい：輪は 体と べつに 大きさを きめる
+	_dizzy.scale = Vector3.ONE * k
+
+
+## 画面での ほし 1 つの はば（px。テストが 見る）
+func dizzy_star_px() -> float:
+	var cam := get_viewport().get_camera_3d()
+	if _dizzy == null or cam == null:
+		return 0.0
+	var d := maxf(cam.global_position.distance_to(_dizzy.global_position), 0.1)
+	return 0.62 * DIZZY_STAR * _dizzy.scale.x * get_viewport().get_visible_rect().size.y / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * d)
+func _show_dizzy(on: bool) -> void:
+	if not on:
+		if _dizzy != null:
+			_dizzy.queue_free()
+			_dizzy = null
+		return
+	if _dizzy != null:
+		return
+	_dizzy = Node3D.new()
+	_dizzy.name = "Dizzy"
+	add_child(_dizzy)
+	var top := radius
+	if model != null:
+		var box := ModelLib._aabb(model)
+		if box.size.length() > 0.01:
+			top = (box.position.y + box.size.y) * model_scale
+	_dizzy.position = Vector3(0.0, top + DIZZY_UP, 0.0)
+	# 色は あかるい 黄色と クリーム色（前は てきの むらさきで、むらさきの 体の 上で 見えなかった）
+	var tint := Color("#FFD93D")
+	var star_out := _star_mesh(0.62 * DIZZY_STAR, 0.0)
+	var star_in := _star_mesh(0.46 * DIZZY_STAR, 0.02 * DIZZY_STAR)
+	var outline := _fx_material(Color.WHITE, 1.0, true)
+	for i in DIZZY_STARS:
+		var a := TAU * float(i) / DIZZY_STARS
+		var st := Node3D.new()
+		st.position = Vector3(cos(a) * DIZZY_R, 0.0, sin(a) * DIZZY_R)
+		st.add_to_group("dizzy_star")
+		_dizzy.add_child(st)
+		for pair in [[star_out, outline], [star_in, _fx_material(tint if i % 2 == 0 else Color("#FFF1B8"), 1.0, true)]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = pair[0]
+			mi.material_override = pair[1]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			st.add_child(mi)
+
+
 ## ふれて ハートが へる ときの きまり（player.gd の touch_excused）を つかう てきか。だいおう（boss.gd）は じぶんの きまり
 func fair_touch() -> bool:
 	return CONFIG.has(kind)
@@ -170,6 +241,7 @@ var recoil := 0.0
 var _recoil_dir := Vector3.ZERO
 var _let_go := false
 var _recoil_len := RECOIL
+var _recoil_move := RECOIL_MOVE
 func touched_ship(player: Node3D, hurt_now: bool) -> void:
 	if recoil > 0.0:
 		return
@@ -177,7 +249,38 @@ func touched_ship(player: Node3D, hurt_now: bool) -> void:
 	if hurt_now and behavior == "chase":
 		recoil = RECOIL_HURT_CHASE
 		_let_go = true
-	_recoil_len = recoil
+	_start_recoil(player, recoil, RECOIL_MOVE)
+
+
+## おいはらう（おいかける てき（chase）に おくすりが 当たって、まだ やっつけて いない とき。take_hit が よぶ）。
+## 前は ちかちか する だけで おいかけ つづけ、0.2〜0.5 秒 あとに ハートを へらした（「おいはらおう！」と 言って いるのに）。
+## いまは ふれて ハートを へらした ときと 同じ ながさ ひき（RECOIL_HURT_CHASE 秒。そのあいだ ふれても へらない：
+## player.gd の touch_excused の "recoil"）、はじめの FLEE_MOVE 秒は FLEE_SPEED 倍の はやさで 船の すすむ 線の よこへ にげる
+## （せなかを 船に むける）。にげて いる あいだ 頭の 上で 小さい ほしが まわる（DIZZY_*：くる てきと ちがう 見た目）。
+## そのあとも 船が LET_GO_FAR m より はなれるまで おいかけない。もう 1 回 当たると やっつけ
+const FLEE_MOVE := 1.6
+const FLEE_SPEED := 1.5
+var driven_off := false        # おくすりで おいはらわれて ひいて いる あいだ（テストが 見る）
+var drive_offs := 0            # おいはらった 回数（テストが 見る）
+func _drive_off() -> void:
+	var player := _player()
+	if player == null:
+		return
+	recoil = RECOIL_HURT_CHASE
+	_let_go = true
+	driven_off = true
+	drive_offs += 1
+	_start_recoil(player, recoil, FLEE_MOVE)
+	_spawn_hit_fx()
+	_show_dizzy(true)
+	_dizzy_fit()
+
+
+
+
+func _start_recoil(player: Node3D, length: float, move_len: float) -> void:
+	_recoil_len = length
+	_recoil_move = move_len
 	var away := global_position - player.global_position
 	away.y = 0.0
 	if away.length() < 0.01:
@@ -214,8 +317,11 @@ func _physics_process(delta: float) -> void:
 	if recoil > 0.0:
 		recoil -= delta
 	var recoiling := recoil > 0.0
-	if recoiling and recoil > _recoil_len - RECOIL_MOVE:
-		move = _recoil_dir * speed * 1.2
+	if driven_off and not recoiling:
+		driven_off = false
+		_show_dizzy(false)
+	if recoiling and recoil > _recoil_len - _recoil_move:
+		move = _recoil_dir * speed * (FLEE_SPEED if driven_off else 1.2)
 	elif recoiling:
 		move = Vector3.ZERO
 	else:
@@ -273,6 +379,7 @@ func _move_step(delta: float, player: Node3D) -> Vector3:
 			var center := _orbit_center if _orbit_center != Vector3.INF else home
 			_orbit_angle += delta * 0.9
 			var want := center + Vector3(cos(_orbit_angle) * ORBIT_R, 0, sin(_orbit_angle) * ORBIT_R)
+			want = _pool_clear_route(global_position, want)
 			var to := want - global_position
 			to.y = 0.0
 			if to.length() > 0.3:
@@ -301,11 +408,19 @@ func _after_move(delta: float, player: Node3D, move: Vector3) -> void:
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, minf(1.0, 6.0 * delta))
 	if behavior == "jitter" and face_player <= 0.0:
 		model.rotate_y(delta * 2.0)
+	var shrink := DIZZY_SHRINK if driven_off else 1.0
 	if _flash > 0.0:
 		_flash -= delta
-		model.scale = Vector3.ONE * model_scale * (1.0 + _flash * 0.6)
+		model.scale = Vector3.ONE * model_scale * shrink * (1.0 + _flash * 0.6)
 	else:
-		model.scale = Vector3.ONE * model_scale
+		model.scale = Vector3.ONE * model_scale * shrink
+	if driven_off:
+		model.rotation.z = sin(_bob * 2.3) * DIZZY_TILT
+		if _dizzy != null:
+			_dizzy.rotation.y += delta * DIZZY_SPIN
+			_dizzy_fit()
+	elif model.rotation.z != 0.0:
+		model.rotation.z = 0.0
 
 
 ## face_player の 向き：船が face_player m より 近いと 船の ほう、遠いと うごく 向き。あいだ（FACE_BLEND m）は まぜる。
@@ -329,6 +444,58 @@ func _face(player: Node3D, move: Vector3, delta: float) -> void:
 
 
 const ORBIT_R := 3.5
+## まわる てき（orbit。ピロリきん）は いえきの いけの 上へ 行かない：水の ふち（radius）から POOL_CLEAR m 外を とおる。
+## 前は かべの さいぼうへ むかう とちゅうで いけを よこぎり、いけの そばの さいぼうを まわる 輪が ふちに かかった。
+## 矢印に ついて いって うつ 子が いけに 入り、やっつけた ぽん！と「いえきだ！」が いっしょに 出て ハートが へった（見なおし 3 の 9）
+## 3 m だと 輪が 大きく なって ↑ だけの 子に ぶつかる ことが ふえた（16 向きで ピロリきんの ハート 7 → 14）。2 m で 32 向き 49 → 50
+const POOL_CLEAR := 2.0
+var _pools: Array = []
+var _pools_found := false
+## from から want へ むかう 道が いけの あぶない 円（radius ＋ POOL_CLEAR）に かかる ときの かわりの 行き先：
+## want が 円の 中なら 円の ふちへ おしだし、道が 円を よこぎるなら 円に ふれる 線（接線）の 先へ
+func _pool_clear_route(from: Vector3, want: Vector3) -> Vector3:
+	if not _pools_found:
+		_pools_found = true
+		for h in get_tree().get_nodes_in_group("hazard"):
+			if h is HazardPool and (level == null or level.is_ancestor_of(h)):
+				_pools.append(h)
+	if _pools.is_empty():
+		return want
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(want.x, want.z)
+	for pool in _pools:
+		if not is_instance_valid(pool):
+			continue
+		var c := Vector2(pool.global_position.x, pool.global_position.z)
+		var R: float = float(pool.radius) + POOL_CLEAR
+		if b.distance_to(c) < R:
+			var out := (b - c).normalized() if b.distance_to(c) > 0.01 else (a - c).normalized()
+			b = c + out * R
+	for pool in _pools:
+		if not is_instance_valid(pool):
+			continue
+		var c := Vector2(pool.global_position.x, pool.global_position.z)
+		var R: float = float(pool.radius) + POOL_CLEAR
+		var ab := b - a
+		var L := ab.length()
+		if L < 0.3:
+			break
+		var d := ab / L
+		var ac := c - a
+		var dist := ac.length()
+		if dist < R:
+			# もう 円の 中（はじめの 場所が 円の 中・よこから おされた）：いちばん 近い 外へ
+			var o := (a - c).normalized() if dist > 0.01 else Vector2(1, 0)
+			b = c + o * (R + 0.3)
+			break
+		var t := ac.dot(d)
+		if t <= 0.0 or t >= L or (a + d * t).distance_to(c) >= R:
+			continue
+		var side := 1.0 if d.cross(ac) > 0.0 else -1.0
+		var ang := asin(clampf(R / dist, 0.0, 1.0))
+		b = a + (ac / dist).rotated(-ang * side) * maxf(sqrt(maxf(dist * dist - R * R, 0.0)), 2.0)
+		break
+	return Vector3(b.x, want.y, b.y)
 ## まわりはじめ：いまの 場所の 角度から（みんな 0 から だと 同じ なかまを まわる 2 ひきが 1 つに かさなる）。
 ## 同じ なかまを もう まわって いる なかまと 1/3 周より 近ければ、いちばん ひろい すきまの まん中へ ずらす
 func _start_orbit() -> void:
@@ -380,6 +547,16 @@ func _nearest_friend_position() -> Vector3:
 	return best
 
 
+## さいごに てきに おくすりが 当たった（やっつけた ことも ふくむ）ときの 物理の コマと、その ときの 船の 場所。
+## いえきの いけ（hazard_pool.gd の KILL_GRACE）が 見る：いけの ふちで やっつけた すぐ あとに ハートを へらさない
+static var last_win_frame := -1000000
+static var last_win_ship := Vector3.INF
+func _note_win() -> void:
+	last_win_frame = Engine.get_physics_frames()
+	var p := _player()
+	last_win_ship = p.global_position if p != null else Vector3.INF
+
+
 func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 	if not alive:
 		return
@@ -387,6 +564,7 @@ func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 	# いつも false で、おくすり（ふたが ひらいた とき）と たいあたりは boss.gd が きめて ここへ くる（ここで はじくと たおせない）
 	if behavior == "peek" and not targetable:
 		return
+	_note_win()
 	hp -= amount
 	if behavior == "peek":
 		_peek_hit()
@@ -403,10 +581,14 @@ func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 		_die()
 	else:
 		Sfx.play("hit", 1.2)
+		if behavior == "chase" and fair_touch():
+			_drive_off()
 
 
 func _die() -> void:
 	alive = false
+	driven_off = false
+	_show_dizzy(false)
 	targetable = false
 	collision_layer = 0
 	collision_mask = 0
@@ -454,6 +636,19 @@ func _spawn_defeat_fx() -> void:
 	var player := _player()
 	if player != null:
 		ring_r = clampf(player.global_position.distance_to(center) - 1.2, 1.0, DEFEAT_RING * k)
+	# あなの 大きい むしばきん（話の おわり）：わと ほしを は（歯）の カメラがわに 出し、画面で 題の 札の 下・画面の 中に おさまる
+	# 大きさに する（_finale_fx_fit）。ほしは カメラの 面で まわりへ ひろげる（上へ とぶと 題の うしろ）
+	var finale := behavior == "peek" and cam != null
+	var star_r := 0.0
+	if finale:
+		center = finale_fx_center(cam)
+		fx.global_position = center
+		var fit := _finale_fx_fit(cam, center)
+		ring_r = minf(ring_r, fit)
+		star_r = ring_r * 0.85
+		# HUD が この あいだ 題と ミッションの わくを どける（hud.gd の _focus_under_missions）
+		fx.add_to_group("focus_fx")
+		fx.set_meta("focus_r", ring_r)
 	# けむりの 玉（うすい てきの 色 → きえる）
 	var puff := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -498,6 +693,8 @@ func _spawn_defeat_fx() -> void:
 		fx.add_child(st)
 		var a := TAU * (float(i) + rng.randf_range(-0.2, 0.2)) / DEFEAT_STARS
 		var dir := Vector3(cos(a), rng.randf_range(0.5, 1.1), sin(a)).normalized()
+		if finale:
+			dir = (cam.global_transform.basis.x * cos(a) + cam.global_transform.basis.y * sin(a)).normalized()
 		var o := MeshInstance3D.new()
 		o.mesh = star_out
 		o.material_override = outline
@@ -510,10 +707,54 @@ func _spawn_defeat_fx() -> void:
 			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		st.scale = Vector3.ONE * 0.2
 		var dist := rng.randf_range(2.4, 3.4) * sqrt(k) * minf(1.0, ring_r / (DEFEAT_RING * k) + 0.2)
+		if finale:
+			dist = star_r * rng.randf_range(0.8, 1.0)
 		tw.tween_property(st, "position", dir * dist, DEFEAT_FX_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw.tween_property(st, "scale", Vector3.ONE * rng.randf_range(0.9, 1.2) * sqrt(k), 0.12).set_ease(Tween.EASE_OUT)
 		tw.tween_property(st, "scale", Vector3.ONE * 0.05, DEFEAT_FX_TIME - 0.15).set_delay(0.15).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(fx.queue_free)
+
+
+const FINALE_FX_FRONT := 1.2    # 大きい むしばきんの ぽん！の まん中を カメラの ほうへ 体の 半径の この 倍（は（歯）の 前に 出す）
+const FINALE_FX_TOP := 110.0    # わと ほしは 画面の 上から この px より 下（題の 札は 〜78 px）
+const FINALE_FX_EDGE := 24.0    # 画面の よこの はしから この px より 中
+const FINALE_FX_BOTTOM := 190.0 # 画面の 下から この px より 上（ピコの ふきだし「むしばきんを ぜんぶ やっつけた！」の 帯を のこす）
+const FINALE_FX_MIN := 1.4      # どんなに せまくても この m（話の おわりの ぽん！が 見える 大きさ）
+## まん中 center の わの 半径（m）を、画面の 上で 題の 札の 下・画面の 中に おさまる 大きさに する
+static func _finale_fx_fit(cam: Camera3D, center: Vector3) -> float:
+	var vs := cam.get_viewport().get_visible_rect().size
+	if cam.is_position_behind(center):
+		return FINALE_FX_MIN
+	var sp := cam.unproject_position(center)
+	var room := minf(minf(sp.y - FINALE_FX_TOP, vs.y - FINALE_FX_BOTTOM - sp.y), minf(sp.x - FINALE_FX_EDGE, vs.x - FINALE_FX_EDGE - sp.x))
+	var depth := -(cam.global_transform.affine_inverse() * center).z
+	var m_per_px := 2.0 * depth * tan(deg_to_rad(cam.fov) * 0.5) / maxf(vs.y, 1.0)
+	return maxf(room * m_per_px, FINALE_FX_MIN)
+
+
+## 話の おわりの ぽん！の まん中（は（歯）の カメラがわ）
+func finale_fx_center(cam: Camera3D) -> Vector3:
+	var c := fx_center()
+	if cam == null or cam.global_position.distance_to(c) < 0.1:
+		return c
+	return c + (cam.global_position - c).normalized() * radius * model_scale * FINALE_FX_FRONT
+
+
+## あなの 大きい むしばきんが 出て いる あいだ、画面で 見て ほしい 四角：体と、やっつけた ときに ぽん！の わが ひろがる ところ
+## （_finale_fx_fit の 大きさ）。HUD が 題・ミッションの わくを どけ、ピコの ふきだしが よける（hud.gd の focus_box）。
+## ほかの てき・まって いる あいだ・カメラの うしろでは 空
+func finale_box(cam: Camera3D) -> Rect2:
+	if behavior != "peek" or not alive or waiting or cam == null:
+		return Rect2()
+	var b := screen_box(cam)
+	if not b.has_area():
+		return Rect2()
+	var c := finale_fx_center(cam)
+	if cam.is_position_behind(c):
+		return b
+	var sp := cam.unproject_position(c)
+	var rpx := cam.unproject_position(c + cam.global_transform.basis.x * _finale_fx_fit(cam, c)).distance_to(sp)
+	return b.merge(Rect2(sp - Vector2(rpx, rpx), Vector2(rpx, rpx) * 2.0))
 
 
 ## やっつけた 見た目の 大きさの 倍率：FX_AT_MODEL の てきは モデルの はこの 半分（いちばん 長い 辺）÷ 1.2 m（1 〜 2.5）。
@@ -639,6 +880,10 @@ func _peek_step(delta: float) -> void:
 				waiting = false
 				Sfx.play("peek_out")   # さいごの 1 ぴきが 出て くる（音で「まだ いる」と わかる。矢印も ここへ 向く）
 		"rise":
+			# はじめて 出る ときは、カメラが あなを 見て いる あいだに 出る（見て いない うちは あなの おくで まつ。PEEK_HOLD_MAX 秒まで）
+			if peek_hits == 0 and _peek_t <= delta + 0.0001 and _peek_hold < PEEK_HOLD_MAX and not _peek_in_view():
+				_peek_hold += delta
+				_peek_t = 0.0
 			var dur := PEEK_WAIT_RISE if peek_hits == 0 else PEEK_RISE
 			_peek_k = 1.0 - smoothstep(0.0, dur, _peek_t)
 			if _peek_t >= dur:
@@ -658,6 +903,7 @@ func _peek_step(delta: float) -> void:
 	model.position = open_dir * sin(_bob) * (0.05 if _peek == "wait" else 0.07)   # 出て いる ときも 小さく（頭が 上の 札に とどかない）
 	if player != null:
 		_face(player, Vector3.ZERO, delta)
+	_peek_lean(delta)
 	if _flash > 0.0:
 		_flash -= delta
 		# 当たった：よこに ぎゅっと つぶれて もどる
@@ -666,6 +912,59 @@ func _peek_step(delta: float) -> void:
 	else:
 		model.scale = Vector3.ONE * model_scale
 	_count_seen(delta, player)
+
+
+## 音（peek_out）の あと、はじめて 出て くるのは カメラが あなを 見て いる とき（画面の 中・PEEK_VIEW_R m より 近い）。
+## 前は ほかの てきを たおした その コマから 2 秒で 出て、うしろを 向いて いる 子は 出て くる ところを 見なかった
+## （--child の 走りで 出て いた 4 秒の うち 2 秒 近く 顔が 画面の 外）。見ない まま でも PEEK_HOLD_MAX 秒で 出る
+const PEEK_HOLD_MAX := 6.0
+const PEEK_VIEW_R := 20.0
+const PEEK_VIEW_EDGE := Vector2(0.25, 0.1)   # 画面の はしから この 割合 より 内がわ（よこは まん中の 半分：左上の てびきの 下で 出はじめない）
+var _peek_hold := 0.0
+func _peek_in_view() -> bool:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return true
+	var c := home
+	if cam.is_position_behind(c) or cam.global_position.distance_to(c) > PEEK_VIEW_R:
+		return false
+	var vs := get_viewport().get_visible_rect().size
+	var sp := cam.unproject_position(c)
+	return Rect2(vs * PEEK_VIEW_EDGE, vs * (Vector2.ONE - 2.0 * PEEK_VIEW_EDGE)).has_point(sp)
+
+
+## 出て いる あいだ（rise・out）の 顔の 向き：あなは は（歯）の 上と した（舌）の あいだへ ひらく（open_dir）ので、船の ほうを
+## まっすぐ 見ると、船が あなの よこに いる とき 手前の ふちが 片目を かくした（見なおし 3 の 6。--finale-log で 両目が 見えた コマは
+## 子の 走りで 0〜45 ％）。よこは カメラの 向きから ひらく 向きへ PEEK_YAW_MAX まで よせ、たては カメラを 見上げる（＋ PEEK_LEAN）。
+## 体の 高さ（PEEK_OUT・あなの 高さ）は かえない（CLAUDE.md：上げると 画面の 上の 札に かくれた）
+const PEEK_LEAN := 0.35          # カメラを 見上げる 角に 足す rad
+const PEEK_LEAN_MAX := 0.7      # 見上げる いちばん 大きい 角（rad）
+const PEEK_YAW_MAX := deg_to_rad(45.0)   # これ より よせると 遠い ほうの 目が 体の うらへ まわる
+const PEEK_TURN := 4.0          # むきが かわる はやさ（1/秒）
+var peek_lean := 0.0            # いまの 見上げる 角（テストが 見る）
+var _peek_open_w := 0.0         # ひらく 向きへ よせる 割合（0〜1。出はじめに なめらかに）
+func _peek_lean(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var on := cam != null and _peek != "wait" and not waiting
+	var k := 1.0 - exp(-PEEK_TURN * delta)
+	var want := 0.0
+	if on:
+		var to := cam.global_position - model.global_position
+		want = clampf(atan2(to.y, maxf(Vector2(to.x, to.z).length(), 0.1)) + PEEK_LEAN, 0.0, PEEK_LEAN_MAX)
+	peek_lean = lerpf(peek_lean, want, k)
+	model.rotation.x = peek_lean
+	# よこの 向きは まって いる あいだも（出はじめから 両目が ふちの 上に 来る）
+	_peek_open_w = lerpf(_peek_open_w, 1.0 if cam != null else 0.0, k)
+	if _peek_open_w < 0.001 or cam == null:
+		return
+	var tc := cam.global_position - global_position
+	var oh := Vector3(open_dir.x, 0.0, open_dir.z)
+	if Vector2(tc.x, tc.z).length() < 0.1 or oh.length() < 0.1:
+		return
+	var ys := HoverBody.yaw_for(Vector3(tc.x, 0.0, tc.z).normalized())
+	var yo := HoverBody.yaw_for(oh.normalized())
+	var dy := clampf(angle_difference(ys, yo), -PEEK_YAW_MAX, PEEK_YAW_MAX)
+	model.rotation.y = lerp_angle(model.rotation.y, ys + dy, _peek_open_w)
 
 
 ## ねらえる・当たる・ふれる を まとめて きりかえる（まつ・もぐる あいだは どれも なし）
@@ -730,8 +1029,8 @@ func _spawn_hit_fx() -> void:
 	fx.name = "HitFx"
 	parent.add_child(fx)
 	fx.global_position = global_position   # 体の まん中（fx_center は すこし 上）
-	var base: Color = ModelLib.PLACEHOLDER_COLORS.get(kind, Color(0.9, 0.85, 1.0))
-	var tint := Color.from_hsv(base.h, maxf(base.s, 0.4), maxf(base.v, 0.82))
+	# 色は あかるい 黄色と クリーム色（前は てきの むらさきで、むらさきの 体の 上で 見えなかった）
+	var tint := Color("#FFD93D")
 	var star_out := _star_mesh(0.62, 0.0)
 	var star_in := _star_mesh(0.46, 0.02)
 	var outline := _fx_material(Color.WHITE, 1.0, true)
