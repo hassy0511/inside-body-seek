@@ -245,6 +245,8 @@ func _ready() -> void:
 			await _check_fair_play()
 			await _check_tooth_pack()
 			await _check_chip_wait()
+			await _check_one_input_pack()
+			await _check_touch_pack()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -2699,16 +2701,18 @@ func _check_sign_fade() -> void:
 		for sg in lvl.signs:
 			var d: float = cam.global_position.distance_to(sg.global_position)
 			var a: float = sg.modulate.a if sg.visible else 0.0
+			# 遠くても 画面で 大きい（SIGN_TALL より 高い）かんばんは うすく なって よい（Level.sign_tall_alpha。見なおし 3 の D2 で かえた）
+			var small: bool = lvl.sign_screen_h(cam, sg) / get_viewport().get_visible_rect().size.y <= Level.SIGN_TALL
 			if not cam.is_position_behind(sg.global_position):
 				near_seen = minf(near_seen, d)
 			if d < Level.SIGN_HIDE_NEAR - 0.6 and a > 0.01 and bad == "":
 				bad = "カメラから %.1f m で こさ %.2f（%.1f m より 近くは 見えない はず）" % [d, a, Level.SIGN_HIDE_NEAR]
-			if d > Level.SIGN_FADE_FAR + 0.6 and a < 0.99 and bad == "":
+			if d > Level.SIGN_FADE_FAR + 0.6 and small and a < 0.99 and bad == "":
 				bad = "カメラから %.1f m で こさ %.2f（%.1f m より 遠くは そのまま 読める はず）" % [d, a, Level.SIGN_FADE_FAR]
 			if d > Level.SIGN_FADE_FAR + 0.6 and a >= 0.99:
 				far_ok = true
-			if d > 5.0 and d < 8.0 and a > 0.05 and a < 0.95:
-				mid_ok = true
+			if a > 0.05 and a < 0.95:
+				mid_ok = true   # うすく なりかけ（前は 5〜8 m。いまは 画面の 大きさで それより 遠くで うすく なる）
 			var k: int = sg.get_instance_id()
 			if last.has(k) and d < last[k][0] - 0.05 and a > last[k][1] + 0.02 and bad == "":
 				bad = "カメラが %.1f m → %.1f m と 近づいたのに こさが %.2f → %.2f と こく なった" % [last[k][0], d, last[k][1], a]
@@ -2738,7 +2742,7 @@ func _check_sign_fade() -> void:
 	elif near_seen > Level.SIGN_HIDE_NEAR - 0.6 or not far_ok:
 		_fail("sign fade: カメラが かんばんに 近づかなかった（いちばん 近くて %.1f m）。しらべに ならない" % near_seen)
 	elif not mid_ok:
-		_fail("sign fade: カメラから 5〜8 m で うすく なりかけた かんばんを 見なかった（近づくと きゅうに 消える？）")
+		_fail("sign fade: うすく なりかけた かんばんを 見なかった（近づくと きゅうに 消える？）")
 	else:
 		_info("sign fade: ok (closest camera %.1f m)" % near_seen)
 	Game.show_episode_select()
@@ -8056,7 +8060,8 @@ func _check_tube_end() -> void:
 		_said.clear()
 		await _start_place_wait("vessel", 1)
 		var lvl = Game.level
-		var line: String = lv.TUBE_END_TEXT_TOUCH if plan == "touch" else lv.TUBE_END_TEXT
+		# しらせは のこって いる ものを 言う（Level.tube_end_text。見なおし 3 の パック B で 前の 決まった 文から かえた）
+		var line: String = lvl.tube_end_text(plan == "touch")
 		if plan == "up":
 			Input.action_press("move_up")
 		var says := 0
@@ -9121,7 +9126,7 @@ func _fm_fire_texts() -> Array:
 
 ## ↑ だけ（3 本・40 びょう）：3 びょう いないに むしばきんが 船の まえに 見える・ハートが へらない（もどした あと むしばきんの
 ## 前で とまる）・うちかたの ヒントは 出る コマに てきが まえに いる（テストが 自分で はかる）・20 びょう までに 1 回・2 回めは
-## みじかい 文・3 回めは ない
+## みじかい 文・3 回めからは とまって いる あいだ Level.PARKED_AGAIN 秒ごと
 func _check_fm_up_only() -> void:
 	var fires := _fm_fire_texts()
 	if fires.is_empty():
@@ -9173,8 +9178,13 @@ func _check_fm_up_only() -> void:
 		if not no_germ.is_empty():
 			_fail("%s（うちかたの ヒントが てきの まえに いない ときに 出た）" % got)
 			bad = true
-		if hint_at.is_empty() or hint_at[0] > 20.0 or hint_at.size() > 2 or not second_short:
-			_fail("%s（うちかたの ヒントは 20 びょう までに 1 回、2 回めは みじかい 文、3 回めは ない）" % got)
+		# 3 回めからは みちびきで とまって いる あいだ Level.PARKED_AGAIN 秒ごと（見なおし 3 の A5 で かえた。前は「3 回めは ない」）
+		var gaps_ok := true
+		for i in range(2, hint_at.size()):
+			if hint_at[i] - hint_at[i - 1] < Level.PARKED_AGAIN - 0.2:
+				gaps_ok = false
+		if hint_at.is_empty() or hint_at[0] > 20.0 or not second_short or not gaps_ok:
+			_fail("%s（うちかたの ヒントは 20 びょう までに 1 回、2 回めは みじかい 文、3 回めからは %.0f びょうごと）" % [got, Level.PARKED_AGAIN])
 			bad = true
 		if lvl.lead_parked < 5.0:
 			_fail("%s（もどした あと むしばきんの 前で とまらない）" % got)
@@ -9408,13 +9418,13 @@ func _check_fm_tube_end(id: String) -> void:
 				arrive = lvl.elapsed
 			if lvl.tube_end_backs > 0:
 				back = lvl.elapsed
-			if lines_n < 0 and Game.hud.is_busy() and String(Game.hud._msg_label.text).replace("\u2060", "") == Level.TUBE_END_TEXT:
+			if lines_n < 0 and Game.hud.is_busy() and Level.is_tube_end_line(String(Game.hud._msg_label.text)):
 				await get_tree().process_frame
-				lines_n = Game.hud.msg_lines(Level.TUBE_END_TEXT)   # いちばん ひろい はばで
+				lines_n = Game.hud.msg_lines(String(Game.hud._msg_label.text).replace("\u2060", ""))   # いちばん ひろい はばで
 		Input.action_release("move_up")
 		var says := 0
 		for s2 in _said:
-			if s2[1] == Level.TUBE_END_TEXT:
+			if Level.is_tube_end_line(String(s2[1])):   # のこりを 言う しらせ（見なおし 3 の パック B）
 				says += 1
 		var got := "tube end %s %s: おくに %.1f 秒・はじめへ %.1f 秒（%.1f 秒 まった）・しらせ %d 回 %d 行" % [id, plan, arrive, back, back - arrive, says, lines_n]
 		if arrive < 0.0:
@@ -13157,3 +13167,814 @@ func _check_pause_volume() -> void:
 	SaveData.set_setting("volume", 0.0)
 	Sfx.set_volume(0.0)
 	Game.unload_level()
+
+
+# ---------------------------------------------------------------- 見なおし 3 の パック B（ひとつの 入力の 子を おわりまで）
+## 1 つの 入口（--stage= の 場所だけ 回す）
+func _check_one_input_pack() -> void:
+	_check_ep02_fire_hint_data()
+	if _only_place == "" or _only_place == "intestine":
+		await _check_tube_end_line()
+		await _check_tube_lead_finish()
+	if _only_place == "" or _only_place == "stomach":
+		await _check_exit_lead()
+		await _check_ep02_fire_hint()
+
+
+## 2 話の い（胃）の ヒントに うちかたの できごとの ヒント（"on": "aim"・"unless": "shot"・タッチの 文・2 回めの みじかい 文）が
+## あり、ピロリきんの 名前を 言う
+func _check_ep02_fire_hint_data() -> void:
+	var where := "ep02 stomach fire hint data"
+	var found := {}
+	for h in EpisodeDB.get_episode("ep02")["scenes"][2]["hints"]:
+		if String(h.get("on", "")) == "aim":
+			found = h
+	if found.is_empty():
+		_fail("%s：\"on\": \"aim\" の ヒントが ない" % where)
+		return
+	var miss := []
+	for k in ["again", "text_touch", "again_text", "again_text_touch"]:
+		if not found.has(k):
+			miss.append(k)
+	if String(found.get("unless", "")) != "shot":
+		miss.append("unless: shot")
+	if not String(found["text"]).contains("ピロリきん") or not String(found.get("text_touch", "")).contains("ピロリきん"):
+		miss.append("ピロリきんの 名前")
+	if not miss.is_empty():
+		_fail("%s：%s が ない" % [where, ", ".join(PackedStringArray(miss))])
+	else:
+		_info("%s：ある" % where)
+
+
+## くだの おくの しらせ（Level.tube_end_text）：のこって いる ものを 言う・文の きまり・ふきだしで 1 行（キーと タッチ、
+## しょうちょうの ミッション 1 つずつ と けっかんの おうえん）。のこりが 無い ときは 前の 文
+func _check_tube_end_line() -> void:
+	var where := "tube end line"
+	var lvl: Level = null
+	var bad := 0
+	# [ミッションの ようす, キーの 文の はじめ, タッチの 文の はじめ]
+	var cases := [["collect", "えいようが あと 6こ", "えいよう あと 6こ"], ["deliver", "じゅうもうに とどけよう", "じゅうもうに とどけよう"],
+		["cheer", "ぜんだまきんが あと 1ぴき", "ぜんだまきん あと 1ぴき"]]
+	for touch in [false, true]:
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		SaveData.set_setting("touch", "on" if touch else "off")
+		Game.start_episode("ep03", "scene", 3)
+		lvl = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		var cm = lvl._mission("collect")
+		var dm = lvl._mission("deliver")
+		var zm = lvl._mission("cheer")
+		for c in cases:
+			if c[0] == "deliver":
+				cm.current = cm.count
+				cm.done = true
+				lvl.player.inventory.append("nutrient")
+			elif c[0] == "cheer":
+				lvl.player.inventory.clear()
+				dm.current = dm.count
+				dm.done = true
+				zm.current = zm.count - 1
+			var t: String = lvl.tube_end_text(touch)
+			var probs := EpisodeDB.text_problems(t)
+			var n: int = Game.hud.msg_lines(t)   # いまの はば（タッチは 720）で
+			var ok: bool = t.begins_with(c[2] if touch else c[1]) and probs.is_empty() and n == 1 and Level.is_tube_end_line(t) \
+					and (not touch or t.contains("まるを "))   # タッチは スティックを「まる」と 名ざす（「まるで」は「〜の ようだ」と 読める）
+			var got := "%s %s touch=%s：「%s」%d 行 %s" % [where, c[0], touch, t, n, " ".join(PackedStringArray(probs))]
+			if not ok:
+				bad += 1
+				_fail(got + "（のこりを 言う・1 行・文の きまり）")
+			else:
+				_info(got)
+		for t in [Level.TUBE_PAST_GOAL_TEXT]:
+			if Game.hud.msg_lines(t) != 1 or not EpisodeDB.text_problems(t).is_empty():
+				_fail("%s touch=%s：「%s」（1 行・文の きまり）" % [where, touch, t])
+		zm.current = zm.count
+		zm.done = true
+		if lvl.tube_end_text(false) != Level.TUBE_END_TEXT:
+			_fail("%s：のこりが 無い ときは 前の 文（%s）" % [where, lvl.tube_end_text(false)])
+		if not touch:
+			Game.unload_level()
+			await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+	# ひらいた ゴールを とおりすぎた ↑ だけの 船（おくの ふたの 前）は ゴールの 手前へ もどって おわる（Level._check_past_goal）
+	for m in lvl.missions:
+		if not m.is_reach():
+			m.current = m.count
+			m.done = true
+	lvl._update_goal_lock()
+	var endp: Vector3 = lvl.path.sample(lvl.path.total - 1.0)["position"]
+	lvl.player.global_position = endp + Vector3.UP * 1.0
+	lvl.player.velocity = Vector3.ZERO
+	lvl.camera.snap_to_target()
+	Input.action_press("move_up")
+	var t0 := lvl.elapsed
+	while is_instance_valid(lvl) and lvl.elapsed < t0 + 20.0 and not lvl.finished:
+		await get_tree().physics_frame
+	Input.action_release("move_up")
+	var got := "%s past goal：%s %.1f 秒・もどした %d 回" % [where, "おわった" if lvl.finished else "おわらない", lvl.elapsed - t0, lvl.past_goal_backs]
+	if not lvl.finished or lvl.past_goal_backs < 1:
+		_fail(got + "（ゴールを とおりすぎた 船を ゴールの 手前へ もどす）")
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+	await _start_place_wait("vessel", 1)
+	var vt: String = Game.level.tube_end_text(false)
+	if not vt.begins_with("せっけっきゅうが あと 5こ") or Game.hud.msg_lines(vt) != 1 or not EpisodeDB.text_problems(vt).is_empty():
+		_fail("%s vessel：「%s」" % [where, vt])
+	else:
+		_info("%s vessel：「%s」" % [where, vt])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## しょうちょう（3 話の 場面 3）：↑ だけ・↑＋うつ の 船が TUBE_LEAD_FINISH 秒 いないに おわる（1 しゅうめで のこした ものへ、
+## はじめへ はこんだ あと Level._tube_lead が よせる）。はこぶのは 2 回まで。乱数 3 つ
+const TUBE_LEAD_FINISH := 90.0
+func _check_tube_lead_finish() -> void:
+	for plan in ["up", "up+action"]:
+		for sd in [1, 2, 3]:
+			SaveData.reset()
+			SaveData.set_setting("volume", 0.0)
+			SaveData.set_setting("touch", "off")
+			seed(sd)
+			Game.start_episode("ep03", "scene", 3)
+			var lvl: Level = Game.level
+			while not lvl.started:
+				await get_tree().physics_frame
+			Input.action_press("move_up")
+			if plan == "up+action":
+				Input.action_press("action")
+			var led := 0.0
+			while is_instance_valid(lvl) and lvl.elapsed < TUBE_LEAD_FINISH + 5.0 and not lvl.finished:
+				await get_tree().physics_frame
+				if lvl.tube_lead_on:
+					led += get_physics_process_delta_time()
+			Input.action_release("move_up")
+			Input.action_release("action")
+			var got := "tube lead ep03:3 %s seed %d：%s %.1f 秒・はこんだ %d 回・よせた %.1f 秒" % [plan, sd, "おわった" if lvl.finished else "おわらない", lvl.elapsed, lvl.tube_end_backs, led]
+			if not lvl.finished or lvl.elapsed > TUBE_LEAD_FINISH or lvl.tube_end_backs > 2:
+				_fail(got + "（%.0f 秒 いないに おわる・はこぶのは 2 回まで）" % TUBE_LEAD_FINISH)
+			elif lvl.tube_end_backs > 0 and led < 0.5:
+				_fail(got + "（はこんだ のに よせて いない：この しらべが よせを 見て いない）")
+			else:
+				_info(got)
+			Game.unload_level()
+			await get_tree().process_frame
+
+
+## い（胃）の ゴールが ひらいた あと：↑ だけ（3 話）・↑＋うつ（2 話）の 船を ゴールへ みちびく（Level._exit_lead）。
+## 16 の 向きから 30 びょう：いけに 入らない・20 びょう いないに おわる。← を 0.5 秒 おすと はなし、LEAD_RESUME 秒で また
+func _check_exit_lead() -> void:
+	var where := "exit lead"
+	var worst := 0.0
+	var fails := 0
+	for ep in [["ep03", "up"], ["ep02", "up+action"]]:
+		for i in 16:
+			SaveData.reset()
+			SaveData.set_setting("volume", 0.0)
+			SaveData.set_setting("touch", "off")
+			seed(1)
+			Game.start_episode(ep[0], "scene", 2)
+			var lvl: Level = Game.level
+			while not lvl.started:
+				await get_tree().physics_frame
+			for m in lvl.missions:
+				if not m.is_reach():
+					m.current = m.count
+					m.done = true
+			lvl._update_goal_lock()
+			var p = lvl.player
+			p.heading = p.heading.rotated(Vector3.UP, deg_to_rad(22.5 * i)).normalized()
+			lvl.camera.snap_to_target()
+			Input.action_press("move_up")
+			if ep[1] == "up+action":
+				Input.action_press("action")
+			var pools := 0
+			var inside := false
+			var t0 := lvl.elapsed
+			var led := 0.0
+			while is_instance_valid(lvl) and lvl.elapsed < t0 + 30.0 and not lvl.finished:
+				await get_tree().physics_frame
+				if lvl.exit_lead_on:
+					led += get_physics_process_delta_time()
+				var now := false
+				for c in lvl.get_children():
+					if c is HazardPool and Vector2(p.global_position.x - c.global_position.x, p.global_position.z - c.global_position.z).length() < float(c.radius):
+						now = true
+				if now and not inside:
+					pools += 1
+				inside = now
+			Input.action_release("move_up")
+			Input.action_release("action")
+			var took: float = lvl.elapsed - t0
+			worst = maxf(worst, took if lvl.finished else 99.0)
+			if not lvl.finished or took > 20.0 or pools > 0 or led < 0.5:
+				fails += 1
+				_fail("%s %s 向き %.1f：%s %.1f 秒・いけに %d 回・みちびいた %.1f 秒（20 びょう いない・いけ 0）" % [where, ep[0], 22.5 * i, "おわった" if lvl.finished else "おわらない", took, pools, led])
+			Game.unload_level()
+			await get_tree().process_frame
+	if fails == 0:
+		_info("%s：32 本 ぜんぶ いけに 入らず おわった（いちばん おそい %.1f 秒）" % [where, worst])
+	# ← で はなす
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	Game.start_episode("ep03", "scene", 2)
+	var lv: Level = Game.level
+	while not lv.started:
+		await get_tree().physics_frame
+	for m in lv.missions:
+		if not m.is_reach():
+			m.current = m.count
+			m.done = true
+	lv._update_goal_lock()
+	Input.action_press("move_up")
+	for i in 30:
+		await get_tree().physics_frame
+	var on_up: bool = lv.exit_lead_on
+	Input.action_press("move_left")
+	for i in 6:
+		await get_tree().physics_frame
+	var on_left: bool = lv.exit_lead_on
+	Input.action_release("move_left")
+	for i in 30:
+		await get_tree().physics_frame
+	var on_soon: bool = lv.exit_lead_on
+	for i in int(Level.LEAD_RESUME * 60.0) + 10:
+		await get_tree().physics_frame
+	var on_later: bool = lv.exit_lead_on or lv.finished
+	Input.action_release("move_up")
+	var got2 := "%s ←：↑ %s・← の あいだ %s・はなして 0.5 秒 %s・%.1f 秒 %s" % [where, on_up, on_left, on_soon, Level.LEAD_RESUME + 0.2, on_later]
+	if not on_up or on_left or on_soon or not on_later:
+		_fail(got2 + "（↑ で みちびき、← で はなし、LEAD_RESUME 秒で また）")
+	else:
+		_info(got2)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 2 話の い（胃）、↑ だけ 60 びょう：うちかたの ヒントは ピロリきんが まえに 入って（Level._aim_now。ふきだしが あいて いる
+## コマ）2 秒 いないに 出て、出た コマに ピロリきんが まえに 見えて いる。うったら もう 出ない
+func _check_ep02_fire_hint() -> void:
+	var where := "ep02 stomach fire hint"
+	var fire := ""
+	for h in EpisodeDB.get_episode("ep02")["scenes"][2]["hints"]:
+		if String(h.get("on", "")) == "aim":
+			fire = String(h["text"])
+	for plan in ["up", "shoot"]:
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		SaveData.set_setting("touch", "off")
+		seed(1)
+		Game.start_episode("ep02", "scene", 2)
+		var lvl: Level = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		_said.clear()
+		Input.action_press("move_up")
+		var first_aim := -1.0
+		var said_at := -1.0
+		var seen_then := false
+		var n_before := 0
+		while lvl.elapsed < 60.0 and not lvl.finished:
+			if plan == "shoot" and lvl.elapsed > 3.0 and lvl.shots == 0:
+				Input.action_press("action")
+			elif plan == "shoot" and lvl.shots > 0:
+				Input.action_release("action")
+			await get_tree().physics_frame
+			# ふきだしが あいて いる コマから 数える（はじめの ひとことの 上には 出さない：Game.hud_busy()。2 話は 3.5 秒に
+			# ピロリきんが まえに 来るが、はじめの ひとことが 出て いる）
+			if first_aim < 0.0 and lvl._aim_now() != null and not Game.hud_busy():
+				first_aim = lvl.elapsed
+			if said_at < 0.0:
+				for s2 in _said:
+					if s2[1] == fire:
+						said_at = lvl.elapsed
+						seen_then = lvl._aim_now() != null
+						n_before = 0 if lvl.shots == 0 else 1
+		Input.action_release("move_up")
+		Input.action_release("action")
+		var got := "%s %s：まえに %.1f 秒・ヒント %.1f 秒（見えて %s）・うった %d" % [where, plan, first_aim, said_at, seen_then, lvl.shots]
+		if plan == "up":
+			if first_aim < 0.0:
+				_fail(got + "（ピロリきんが まえに 来ない：この しらべが 何も 見て いない）")
+			elif said_at < 0.0 or said_at - first_aim > 2.0 or not seen_then:
+				_fail(got + "（まえに 来て 2 秒 いないに、見えて いる コマで）")
+			else:
+				_info(got)
+		else:
+			if said_at >= 0.0 and n_before > 0:
+				_fail(got + "（うった あとに うちかたを 言った）")
+			else:
+				_info(got)
+		Game.unload_level()
+		await get_tree().process_frame
+
+
+# ---------------------------------------------------------------- タッチの 子（見なおし 3 の 4・10・12・14）
+func _check_touch_pack() -> void:
+	if _only_place == "" or _only_place == "mouth":
+		await _check_stick_nudge(true)
+		await _check_stick_nudge(false)
+		await _check_parked_reminders()
+		await _check_guide_yield(false)
+		await _check_guide_yield(true)
+		await _check_guide_yield_up(false)
+		await _check_guide_yield_up(true)
+		for fr in [5, 15, 30]:
+			await _check_guide_yield_hud(false, fr)
+			await _check_guide_yield_hud(true, fr)
+		await _check_sign_tall()
+		await _check_mini_shot_key()
+		await _check_guide_calm()
+		await _check_shot_fade()
+	await _check_shot_offer()
+
+
+## ボタンだけ たたく 子（タッチ。スティックを さわらない）：10 秒 いないに タッチの うごかしかたの ひとこと（場所の
+## "unless": "steered" の ヒントの "text_touch"）が 1 回、スティックの 手本の まる（ゴースト）が 出つづけ、スティックを
+## うごかすと きえる。キーボード（touch = false）では 何も かわらない（その ひとことは 出ない）
+func _check_stick_nudge(touch: bool) -> void:
+	var lvl := await _hp_start("ep01", 0, false, touch)
+	var where := "stick nudge %s" % ("touch" if touch else "keys")
+	var tc = Game.touch_controls
+	tc.stick_used = false   # まえの しらべで スティックを つかった（この あそびの あいだ おぼえる）
+	var want := ""
+	for h in lvl.stage.get("hints", []):
+		if String(h.get("unless", "")) == "steered":
+			want = String(h.get("text_touch", ""))
+	var ghost_frames := 0
+	var frames := 0
+	var t := 0.0
+	while t < 12.0:
+		var k := fmod(t, 1.5)
+		if k < 0.2:
+			Input.action_press("action")
+		else:
+			Input.action_release("action")
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		frames += 1
+		if touch and tc.ghost_on:
+			ghost_frames += 1
+	Input.action_release("action")
+	var said_at := -1.0
+	for s2 in _said:
+		if s2[1] == want and said_at < 0.0:
+			said_at = 1.0
+	var got := "%s：ひとこと %d 回（%.1f 秒）・ゴースト %d／%d コマ・うった %d" % [where, lvl.stick_nudges, lvl.stick_nudge_t, ghost_frames, frames, lvl.shots]
+	if touch:
+		if lvl.stick_nudges != 1 or lvl.stick_nudge_t < 0.0 or lvl.stick_nudge_t > 10.0 or said_at < 0.0:
+			_fail(got + "（10 秒 いないに 1 回「%s」）" % want)
+		elif ghost_frames < frames - 2:
+			_fail(got + "（スティックを さわる まで ゴーストが 出て いない）")
+		else:
+			_info(got)
+		for pr in EpisodeDB.text_problems(want):
+			_fail("%s：文「%s」: %s" % [where, want, pr])
+		if Game.hud.msg_lines(want) > 2:
+			_fail("%s：文「%s」が %d 行" % [where, want, Game.hud.msg_lines(want)])
+		# スティックを うごかすと ゴーストは きえて、もう 出ない
+		await _hold(["move_up"], 0.3)
+		await _sim_wait(0.5)
+		if tc.ghost_on or not tc.stick_used:
+			_fail("%s：スティックを うごかしても ゴーストが きえない" % where)
+	else:
+		if lvl.stick_nudges != 0:
+			_fail(got + "（キーボードでは 言わない）")
+		else:
+			_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## みちびきで てきの 前に とまって うたない 子（タッチ、↑ だけ）：うちかたの ヒントが 15 秒より あかずに くりかえし、
+## とまって いる あいだ おくすりの ボタンが ふくらみ、矢印は てきの 画面の 四角の 上（ふきだしが あれば よこ）で、てきの 顔にも
+## ふきだしにも かからない。1 回 うつと もう 言わない
+func _check_parked_reminders() -> void:
+	var lvl := await _hp_start("ep01", 0, true, true)
+	var where := "parked reminders"
+	var tc = Game.touch_controls
+	var fire_texts := []
+	for h in lvl.stage.get("hints", []):
+		if String(h.get("on", "")) == "aim":
+			fire_texts = [String(h.get("text_touch", h["text"])), String(h.get("again_text_touch", h.get("again_text", "")))]
+	var times: Array[float] = []
+	var seen := {}
+	var pulse_frames := 0
+	var over_frames := 0
+	var over_bad := 0
+	var parked_frames := 0
+	var t := 0.0
+	Input.action_press("move_up")
+	while t < 75.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		for s2 in _said:
+			if fire_texts.has(s2[1]) and not seen.has(s2[0]):
+				seen[s2[0]] = true
+				times.append(lvl.elapsed)
+		if lvl.lead_parked_now():
+			parked_frames += 1
+			if tc.pulse > 0.3:
+				pulse_frames += 1
+			var p = lvl.player
+			if p.arrow_over and p.arrow.visible:
+				over_frames += 1
+				var e: Node3D = lvl.lead_parked_enemy()
+				var cam := get_viewport().get_camera_3d()
+				if e != null and cam != null:
+					var box: Rect2 = e.screen_box(cam)
+					# 矢印の 四角が てきの 顔（画面の 四角）にも ピコの ふきだしにも かからない（ふきだしの 下に かくれた 矢印は
+					# 見えない：ながい ヒントの ふきだしが てきの すぐ 上に 来る）
+					var ah: float = p.ARROW_HALF * get_viewport().get_visible_rect().size.y
+					var arr := Rect2(p.turn_spot - Vector2(ah, ah), Vector2(ah, ah) * 2.0)
+					var msg: Rect2 = Game.hud.msg_rect()
+					if (box.has_area() and arr.intersects(box)) or (msg.has_area() and arr.intersects(msg)):
+						over_bad += 1
+	var gaps := []
+	var worst := 0.0
+	for i in range(1, times.size()):
+		gaps.append(snappedf(times[i] - times[i - 1], 0.1))
+		worst = maxf(worst, times[i] - times[i - 1])
+	var tail := 75.0 - (times[-1] if not times.is_empty() else 0.0)
+	var got := "%s：ヒント %s 秒（あいだ %s）・とまって %d コマ・ふくらみ %d・てきの 上の 矢印 %d（顔に かかる %d）" % [where, times, gaps, parked_frames, pulse_frames, over_frames, over_bad]
+	if times.size() < 4 or worst > 15.0 or tail > 15.0:
+		_fail(got + "（とまって いる あいだ 15 秒 いないごとに）")
+	elif parked_frames == 0 or pulse_frames < parked_frames / 4:
+		_fail(got + "（とまって いる あいだ ボタンが ふくらまない）")
+	elif over_frames < parked_frames / 2 or over_bad > 0:
+		_fail(got + "（矢印が てきの 上に ない）")
+	else:
+		_info(got)
+	# 1 回 うつと もう 言わない
+	Input.action_press("action")
+	await _sim_wait(0.3)
+	Input.action_release("action")
+	var n := times.size()
+	await _sim_wait(16.0)
+	Input.action_release("move_up")
+	var after := 0
+	for s2 in _said:
+		if fire_texts.has(s2[1]) and not seen.has(s2[0]):
+			after += 1
+	if lvl.shots == 0 or after > 0:
+		_fail("%s：うった あとも うちかたを 言った（%d 回、うった %d）" % [where, after, lvl.shots])
+	else:
+		_info("%s：うった あとは 言わない（それまで %d 回）" % [where, n])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## 1 話の 口の はじめ 3 秒（何も おさない）：そうじゅうの てびきが てきの 画面の 四角の YIELD_HIDE（はんぶん）より 多くを
+## かくす コマでは、てびきは うすい（SteerGuide.YIELD_ALPHA）か、てきに かからない 所へ ずれて いる。
+## （見なおしの しらべの あと かえた：前は はしが すこし かかる だけでも うすく する ことを もとめた。いまは はしだけ なら
+## てきは 見えて いるので うすく しない。うろうろ する てきの 前で てびきが ぱちぱち うすく なった）
+func _check_guide_yield(touch: bool) -> void:
+	var lvl := await _hp_start("ep01", 0, false, touch)
+	var where := "guide yield %s" % ("touch" if touch else "keys")
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	if g == null:
+		_fail("%s：てびきが ない" % where)
+		Game.unload_level()
+		return
+	var cam := get_viewport().get_camera_3d()
+	var bad := 0
+	var under := 0
+	var frames := 0
+	var streak := 0.0
+	var t := 0.0
+	while t < 4.0:
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		frames += 1
+		var gr: Rect2 = g.get_global_rect()
+		var hit := false
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if not e.has_method("screen_box") or not e.get("alive") or not lvl.is_ancestor_of(e) or e.get("waiting") == true:
+				continue
+			var b: Rect2 = e.screen_box(cam)
+			if b.has_area() and b.intersection(gr).get_area() > g.YIELD_HIDE * b.get_area():
+				hit = true
+		streak = streak + dt if hit else 0.0
+		if hit:
+			under += 1
+			# かかって 0.5 秒 たっても こい まま（しらべる 0.1 秒 ＋ うすく なる 0.26 秒 ＋ すべる 時間を まつ）
+			if streak > 0.5 and g.modulate.a > g.YIELD_ALPHA + 0.1:
+				bad += 1
+	var got := "%s：%d コマ・てきに かかる %d・こい まま かかる %d・ずれ %.0f px・うすい %s" % [where, frames, under, bad, g.yield_dy, g.yield_faded]
+	if bad > 0:
+		_fail(got)
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## ↑ だけで「のど」の かんばんへ：うすく なりかけた（こさ 0〜0.9）かんばんは 画面の 高さの SIGN_TALL_GONE より 大きく
+## 描かない（前は 3〜4 倍の 大きさで はんぶん うすく 出た）。はじめは こい まま 見える
+func _check_sign_tall() -> void:
+	var lvl := await _hp_start("ep01", 0, true, false)
+	var where := "sign tall"
+	var cam := get_viewport().get_camera_3d()
+	var vh := get_viewport().get_visible_rect().size.y
+	var worst := 0.0
+	var full_seen := false
+	var t := 0.0
+	Input.action_press("move_up")
+	while t < 6.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		for s in lvl.signs:
+			if not s.visible:
+				continue
+			var a: float = (s.get("modulate") as Color).a
+			var share: float = lvl.sign_screen_h(cam, s) / vh
+			if a >= 0.99 and share > 0.04:
+				full_seen = true
+			if a > 0.0 and a < 0.9:
+				worst = maxf(worst, share)
+	Input.action_release("move_up")
+	var got := "%s：うすい かんばんの いちばん 大きい 高さ %.0f ％（%.0f ％ まで）・こい かんばん %s" % [where, worst * 100.0, Level.SIGN_TALL_GONE * 100.0, full_seen]
+	if worst > Level.SIGN_TALL_GONE + 0.01 or not full_seen:
+		_fail(got)
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## たたんだ てびき（小さい しるし）の うつ キーに うつ ものの 名前を 書く（前は 白い からの キー）
+func _check_mini_shot_key() -> void:
+	var lvl := await _hp_start("ep01", 0, false, false)
+	var where := "mini shot key"
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	await _hold(["move_left"], 0.2)
+	await _hold(["move_up"], 0.2)
+	await _hold(["action"], 0.2)
+	await _sim_wait(1.5)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if g == null or not g.is_mini():
+		_fail("%s：小さく ならない" % where)
+	elif g.mini_shot_word != preload("res://src/ui/touch_controls.gd").SHOT_WORD or not Rect2(Vector2.ZERO, g._mini.size).encloses(g.mini_shot_rect):
+		_fail("%s：うつ キーの 字「%s」・キー %s・しるし %s" % [where, g.mini_shot_word, g.mini_shot_rect, g._mini.size])
+	else:
+		_info("%s：「%s」 %s" % [where, g.mini_shot_word, g.mini_shot_rect])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## うつ ものが いない 場面（とおりみち・しょくどう・3 話の い（胃））は「おくすり」を 出さず、おしても うたない。うつ ものが
+## いる 場面には かならず 出す。なみの しょくどうは「ダッシュ」を 出さない。1〜3 話の ぜんぶの 場面と はい（だいおう）
+func _check_shot_offer() -> void:
+	var where := "shot offer"
+	var rows := []
+	var cases := []
+	for ep in ["ep01", "ep02", "ep03"]:
+		for i in EpisodeDB.get_episode(ep)["scenes"].size():
+			cases.append([ep, i])
+	cases.append(["lungs", -1])
+	for c in cases:
+		var lvl: Level = null
+		if c[1] < 0:
+			SaveData.reset()
+			SaveData.set_setting("volume", 0.0)
+			SaveData.set_setting("touch", "on")
+			SaveData.data["steer_guide_seen"] = true
+			seed(7)
+			Game.start_stage(c[0])
+			lvl = Game.level
+			while not lvl.started:
+				await get_tree().physics_frame
+		else:
+			lvl = await _hp_start(c[0], c[1], true, true)
+		await _sim_wait(0.3)
+		var tc = Game.touch_controls
+		var foes := 0
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if lvl.is_ancestor_of(e) and e.get("alive"):
+				foes += 1
+		var name := "%s:%d %s" % [c[0], c[1], lvl.stage_id]
+		var waves := lvl.peristalsis != null
+		rows.append("%s うつ %s・ダッシュ %s（てき %d）" % [name, tc.offer_shot, tc.offer_dash, foes])
+		if tc.offer_shot != (foes > 0) or lvl.can_shoot() != (foes > 0):
+			_fail("%s %s：てき %d で おくすりの ボタン %s" % [where, name, foes, tc.offer_shot])
+		if tc.offer_dash == waves:
+			_fail("%s %s：なみ %s で ダッシュの ボタン %s" % [where, name, waves, tc.offer_dash])
+		if foes == 0:
+			var before: int = lvl.shots
+			await _hold(["action"], 0.6)
+			if lvl.shots != before:
+				_fail("%s %s：うつ ものが ない のに うった（%d）" % [where, name, lvl.shots - before])
+		Game.unload_level()
+		await get_tree().process_frame
+	_info("%s：%s" % [where, "、".join(PackedStringArray(rows))])
+
+
+## てびきが てきに ゆずって すべる とき、ほかの HUD（カードの しらせ・ピコの ながい ふきだし）の 上へ すべらない。口を
+## はじめて、frames コマ めに 4 行の ふきだしと カードの しらせを 出し、4 秒 てびきの 四角と ほかの 部品の 重なりを 数える
+## （前は しらせが てびきの 下に 置かれた あと、てびきが しらせの 上へ すべって きた：全テストの chip mouth mushiba）
+func _check_guide_yield_hud(touch: bool, frames: int) -> void:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "on" if touch else "off")
+	SaveData.data["steer_guide_seen"] = false
+	seed(7)
+	Game.start_stage("mouth")
+	for i in frames:
+		await get_tree().process_frame
+	var where := "guide yield hud touch=%s at %d" % [touch, frames]
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	if g == null:
+		_fail("%s：てびきが ない" % where)
+		Game.show_episode_select()
+		return
+	Game.say("これは とても ながい ひとことの ためしだよ。しらせと かさならないか みるよ。もう すこし ながく して、4 ぎょうに なるかな？ まだ まだ つづくよ。", 5.0)
+	Game.find_card("mouth", "mushiba")
+	var bad := 0
+	var first := ""
+	var moved := 0.0
+	var n := 0
+	var t := 0.0
+	while t < 4.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		n += 1
+		moved = maxf(moved, g.yield_dy)
+		if n < 3 or not g.visible:
+			continue
+		var gr: Rect2 = g.get_global_rect()
+		var rects: Dictionary = Game.hud.hud_rects()
+		var chip: Control = Game.hud.card_chip()
+		if chip != null and chip.visible and chip.modulate.a > 0.01:
+			rects["chip"] = chip.get_global_rect()
+		for k in rects:
+			if k != "guide" and gr.intersects(rects[k]):
+				bad += 1
+				if first == "":
+					first = "%.2f 秒 %s %s" % [t, k, rects[k]]
+	var got := "%s：かさなった コマ %d（%s）・いちばん ずれた %.0f px・てびき %s" % [where, bad, first, moved, g.get_global_rect()]
+	if bad > 0:
+		_fail(got)
+	else:
+		_info(got)
+	Game.show_episode_select()
+	await get_tree().process_frame
+
+
+## ↑ だけ（5 秒）：カメラが まえへ 出ると ひだりの は（歯）の むしばきんは 画面の 下へ うごく。下へ すべった てびきは、
+## もとの 所が あいたら すぐ もどり、てきに かさなりつづけない（前は YIELD_BACK まで 下で まち、うすい まま てきに
+## かさなって いた：キー 1.00 秒・タッチ 0.83 秒）。下の 置き場で てきに かさなる 秒の 合計を GUIDE_UP_COVER_MAX まで
+## （キー・タッチ。いまは 0.83・0.43 秒：カメラの よこを とおる むしばきんは 画面で 500 px に なり、どこに いても かかる）
+const GUIDE_UP_COVER_MAX := [0.9, 0.6]
+func _check_guide_yield_up(touch: bool) -> void:
+	var lvl := await _hp_start("ep01", 0, false, touch)
+	var where := "guide yield up %s" % ("touch" if touch else "keys")
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	var cam := get_viewport().get_camera_3d()
+	var cover := 0.0
+	var low_cover := 0.0
+	var t := 0.0
+	Input.action_press("move_up")
+	while t < 5.0 and g != null and is_instance_valid(g):
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		var gr: Rect2 = g.get_global_rect()
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if not e.has_method("screen_box") or not e.get("alive") or not lvl.is_ancestor_of(e) or e.get("waiting") == true:
+				continue
+			var b: Rect2 = e.screen_box(cam)
+			if b.has_area() and b.intersects(gr):
+				cover += dt
+				if g.yield_dy > 1.0:
+					low_cover += dt
+				break
+	Input.action_release("move_up")
+	var lim: float = GUIDE_UP_COVER_MAX[1 if touch else 0]
+	var got := "%s：てきに かさなった %.2f 秒（下の 置き場で %.2f 秒。%.1f 秒 まで）" % [where, cover, low_cover, lim]
+	if g == null or low_cover > lim:
+		_fail(got)
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## タッチで ボタンだけ たたく 子（1.5 秒ごとに 0.2 秒。スティックは さわらない）の 1 話の 口を 120 秒：そうじゅうの てびきは
+## とまった 船の 前で いったり きたり しない（すべる 回数 GUIDE_CALM_SLIDES まで・うすく なる 回数 GUIDE_CALM_FADES まで）。
+## ピコが うごかしかたを 言って いる あいだ（Level.steer_line_up()。言いはじめて 0.3 秒 あと から）てびきは こい まま。
+## 前は 120 秒に 14 回 すべり 19 回 うすく なり、うごかしかたを 言う ときに うすかった（見なおしの しらべ）
+const GUIDE_CALM_SLIDES := 3
+const GUIDE_CALM_FADES := 10
+func _check_guide_calm() -> void:
+	var lvl := await _hp_start("ep01", 0, false, true)
+	var where := "guide calm touch taps"
+	var g = Game.hud.get_node_or_null("SteerGuide")
+	var tc = Game.touch_controls
+	tc.stick_used = false
+	if g == null:
+		_fail("%s：てびきが ない" % where)
+		Game.unload_level()
+		return
+	var line_t := 0.0
+	var line_frames := 0
+	var line_faint := 0
+	var faded_s := 0.0
+	var first10_faded := 0.0
+	var t := 0.0
+	while t < 120.0 and is_instance_valid(g) and not g.is_queued_for_deletion():
+		if fmod(t, 1.5) < 0.2:
+			Input.action_press("action")
+		else:
+			Input.action_release("action")
+		await get_tree().physics_frame
+		var dt := get_physics_process_delta_time()
+		t += dt
+		if g.modulate.a < 0.99:
+			faded_s += dt
+			if t < 10.0:
+				first10_faded += dt
+		if lvl.steer_line_up():
+			line_t += dt
+			if line_t > 0.3:
+				line_frames += 1
+				if g.modulate.a < 0.99:
+					line_faint += 1
+		else:
+			line_t = 0.0
+	Input.action_release("action")
+	var got := "%s：すべった %d 回（%d まで）・うすく なった %d 回（%d まで）・うすい %.1f 秒（はじめ 10 秒で %.1f）・うごかしかたの ひとこと %d 回 %d コマ（うすい %d）" % [
+		where, g.yield_slides, GUIDE_CALM_SLIDES, g.yield_fades, GUIDE_CALM_FADES, faded_s, first10_faded, lvl.stick_nudges, line_frames, line_faint]
+	if g.yield_slides > GUIDE_CALM_SLIDES or g.yield_fades > GUIDE_CALM_FADES:
+		_fail(got + "（いったり きたり する）")
+	elif lvl.stick_nudges != 1 or line_frames == 0 or line_faint > 0:
+		_fail(got + "（うごかしかたを 言う あいだ てびきが こい まま）")
+	else:
+		_info(got)
+	# きめた ようす：むしばきんを 1 ぴき てびきの まん中の 奥へ おいて とめる。うすく なる（おいた ことの たしかめ）→
+	# うごかしかたを 言って いる ことに する → こく もどる → 言いおわると また うすく
+	var cam := get_viewport().get_camera_3d()
+	var foe: Node3D = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e.get("alive") and e.get("waiting") != true:
+			foe = e
+	var a0 := -1.0
+	var a1 := -1.0
+	var a2 := -1.0
+	if foe != null and cam != null:
+		foe.set_physics_process(false)
+		var c: Vector2 = g.get_global_rect().get_center()
+		foe.global_position = cam.project_position(c, 7.0)
+		await _sim_wait(0.8)
+		a0 = g.modulate.a
+		lvl._steer_line_until = lvl.elapsed + 2.0
+		await _sim_wait(0.6)
+		a1 = g.modulate.a
+		await _sim_wait(2.0)
+		a2 = g.modulate.a
+	var got2 := "%s：てきを てびきの 下に おく → こさ %.2f・うごかしかたを 言う あいだ %.2f・言いおわって %.2f" % [where, a0, a1, a2]
+	if a0 < 0.0 or a0 > g.YIELD_ALPHA + 0.1 or a1 < 0.99 or a2 > g.YIELD_ALPHA + 0.1:
+		_fail(got2)
+	else:
+		_info(got2)
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## おくすりの ボタンは、場面の とちゅうで さいごの てきを やっつけると TouchControls.SHOT_FADE 秒で うすく 消える（ゆびの 下で
+## 1 コマで 消えない）。うつ ものが いない 場面は はじめから 出さない（うすく 消えて いくのを 見せない）
+func _check_shot_fade() -> void:
+	var where := "shot fade"
+	var lvl := await _hp_start("ep01", 0, true, true)
+	await _sim_wait(0.3)
+	var tc = Game.touch_controls
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e) and e.get("alive"):
+			e._die()
+	await _sim_wait(0.15)
+	var mid: float = tc.shot_alpha
+	var mid_offer: bool = tc.offer_shot
+	await _sim_wait(0.6)
+	var after: float = tc.shot_alpha
+	Game.unload_level()
+	await get_tree().process_frame
+	tc.offer_shot = true   # 前の 場面で ボタンが 出て いた ことに する
+	tc.shot_alpha = 1.0
+	lvl = await _hp_start("ep02", 0, true, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var start: float = tc.shot_alpha
+	var got := "%s：やっつけて 0.15 秒 こさ %.2f（offer %s）・0.75 秒 %.2f・うつ ものが いない 場面の はじめ %.2f" % [where, mid, mid_offer, after, start]
+	if mid_offer or mid <= 0.2 or mid >= 0.95 or after > 0.0 or start > 0.0:
+		_fail(got)
+	else:
+		_info(got)
+	Game.unload_level()
+	await get_tree().process_frame
+

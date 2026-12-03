@@ -234,6 +234,10 @@ func _hud_texts() -> void:
 				says.append(["hint%d" % k, h["text"], false])
 				if h.has("text_touch"):
 					says.append(["hint%d_touch" % k, h["text_touch"], true])
+				if h.has("again_text"):
+					says.append(["hint%d_again" % k, h["again_text"], false])
+				if h.has("again_text_touch"):
+					says.append(["hint%d_again_touch" % k, h["again_text_touch"], true])
 			for k in st.get("missions", []).size():
 				var d: Dictionary = st["missions"][k]
 				for e in d.get("each_say", []).size():
@@ -263,6 +267,40 @@ func _hud_texts() -> void:
 			hud.queue_free()
 			fake.queue_free()
 			await get_tree().process_frame
+	await _code_texts()
+
+
+## コードで 組みたてる ふきだしの 文（データに 無い）：くだの おくの しらせ（のこりを 言う 文・キーと タッチ）、
+## ゴールを とおりすぎた ときの 文、タッチの うごかしかたの ひとこと。ほかの HUD と 同じ ように 出す
+func _code_texts() -> void:
+	var ep: Dictionary = EpisodeDB.get_episode("ep03")
+	var st: Dictionary = EpisodeDB.scene_stage(ep, 3)
+	var fake := FakeLevel.new()
+	fake.stage = st
+	add_child(fake)
+	var hud = HudScene.new()
+	hud.theme = Game.theme
+	Game.ui_layer.add_child(hud)
+	hud.bind_level(fake)
+	var says := []
+	for what in ["えいようが あと 6こ", "じゅうもうに とどけよう", "ぜんだまきんが あと 1ぴき", "せっけっきゅうが あと 5こ"]:
+		says.append(["tube_end:%s" % what, what + "。" + Level.TUBE_END_HOW, false])
+		says.append(["tube_end_touch:%s" % what, what.replace("が あと", " あと") + "。" + Level.TUBE_END_HOW_TOUCH, true])
+	says.append(["tube_end_plain", Level.TUBE_END_TEXT, false])
+	says.append(["tube_past_goal", Level.TUBE_PAST_GOAL_TEXT, false])
+	says.append(["tube_past_goal_touch", Level.TUBE_PAST_GOAL_TEXT, true])
+	says.append(["stick_text_touch", Level.STICK_TEXT, true])
+	for s in says:
+		Game.touch_controls.visible = s[2]
+		hud.say(s[1], 1000.0)
+		for f in SETTLE_FRAMES:
+			await get_tree().process_frame
+		_screens += 1
+		_out(_record("hud:code:%s" % s[0], 0, hud._msg_label))
+	Game.touch_controls.visible = false
+	hud.queue_free()
+	fake.queue_free()
+	await get_tree().process_frame
 
 
 func _out(d: Dictionary) -> void:

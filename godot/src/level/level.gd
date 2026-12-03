@@ -188,6 +188,8 @@ func setup(s: Dictionary) -> void:
 			_event_hints.append({"h": h, "shown": 0, "when": -100.0})
 		else:
 			_hints.append(h)
+			if String((h as Dictionary).get("unless", "")) == "steered" and (h as Dictionary).has("text_touch") and _stick_text == "":
+				_stick_text = String(h["text_touch"])
 
 
 func _ready() -> void:
@@ -738,8 +740,11 @@ func _fade_signs() -> void:
 		return
 	var cp := cam.global_position
 	var fwd := -cam.global_transform.basis.z
+	var vh := get_viewport().get_visible_rect().size.y
 	for s in signs:
 		var a := sign_alpha(cp.distance_to(s.global_position)) * sign_back_alpha(s, fwd)
+		if a > 0.0 and vh > 0.0:
+			a *= sign_tall_alpha(sign_screen_h(cam, s) / vh)
 		s.visible = a > 0.0
 		var m: Color = s.get("modulate")
 		m.a = a
@@ -750,6 +755,7 @@ func _fade_signs() -> void:
 
 func _process(_delta: float) -> void:
 	_fade_signs()
+	_touch_buttons()
 
 
 ## ものしりカードの 点：もの 1 つずつ ぜんぶ おぼえる（前は key ごとに はじめの 1 つだけで、その そばを
@@ -980,6 +986,10 @@ func is_last_scene() -> bool:
 
 
 func respawn_position() -> Vector3:
+	if _respawn_at != Vector3.INF:
+		var at := _respawn_at
+		_respawn_at = Vector3.INF
+		return at + Vector3.UP * 1.0
 	if _to_path_start and path.is_valid():
 		_to_path_start = false
 		return path.start() + Vector3.UP * 1.0
@@ -1304,9 +1314,14 @@ func _physics_process(delta: float) -> void:
 		var ht := _hint_text(h)
 		Game.say(ht, read_time(ht, 5.0))
 		_hint_shown = h if h.has("unless") else {}
+		if String(h.get("unless", "")) == "steered":
+			_steer_line_until = elapsed + read_time(ht, 5.0)
 	_event_hint_tick()   # 時間の ヒントの あと（同じ コマで 出る 時に なって いれば 時間の ヒントが 先）
+	_stick_nudge_tick()
 	_goal_back(delta)
 	_check_tube_end(delta)
+	_tube_lead(delta)
+	_exit_lead(delta)
 	# カード
 	_card_cd = maxf(_card_cd - delta, 0.0)
 	_card_check -= delta
@@ -1351,16 +1366,21 @@ func _event_hint_tick() -> void:
 	for eh in _event_hints.duplicate():
 		var h: Dictionary = eh["h"]
 		var times := 2 if h.has("again") else 1
-		if hint_dropped(h) or int(eh["shown"]) >= times:
+		# 2 回 出した あとも、みちびきで てきの 前に とまって いる あいだは PARKED_AGAIN 秒ごとに（_parked_remind の 説明）
+		var parked_rep := h.has("again") and int(eh["shown"]) >= times and String(h.get("unless", "")) == "shot"
+		if hint_dropped(h) or (int(eh["shown"]) >= times and not (parked_rep and goal_back_on())):
 			_event_hints.erase(eh)
 			continue
 		if elapsed < float(h.get("at", 0.0)) or Game.hud_busy():
 			continue
-		if int(eh["shown"]) > 0 and elapsed - float(eh["when"]) < float(h["again"]):
+		if parked_rep:
+			if not lead_parked_now() or elapsed - float(eh["when"]) < PARKED_AGAIN:
+				continue
+		elif int(eh["shown"]) > 0 and elapsed - float(eh["when"]) < float(h["again"]):
 			continue
 		match String(h["on"]):
 			"aim":
-				if _aim_now() == null:
+				if _aim_now() == null and not (parked_rep and player._auto_aim(true) != null):
 					continue
 			_:
 				continue
@@ -1371,6 +1391,8 @@ func _event_hint_tick() -> void:
 			continue   # 物語の ひとことの hold で 出なかった（数えない）
 		eh["shown"] = int(eh["shown"]) + 1
 		eh["when"] = elapsed
+		if parked_rep:
+			parked_reminders += 1
 		_hint_shown = h if h.has("unless") else {}
 
 
@@ -1587,6 +1609,8 @@ func _lead_tick(delta: float, steering: bool) -> void:
 	player.speed_mult = minf(player.speed_mult, clampf((bd - stop) / (LEAD_SLOW - stop), 0.0, 1.0))
 	if bd <= stop + 0.5:
 		lead_parked += delta
+		_parked_t = elapsed
+		_parked_enemy = best
 
 
 ## ゴールが ひらいた あと：道を GOAL_BACK_PATH m 先の ほうへ 向ける（LEAD_SLOW の 説明）
@@ -1647,6 +1671,7 @@ func _touch_on() -> bool:
 func _check_tube_end(delta: float) -> void:
 	if stage.get("kind", "arena") != "tube" or peristalsis != null or not path.is_valid() or player == null:
 		return
+	_check_past_goal(delta)
 	var got := 0
 	for m in missions:
 		if not m.is_reach():
@@ -1674,7 +1699,7 @@ func _check_tube_end(delta: float) -> void:
 		return
 	# しらせは 1 回。ヒント・とっさの ひとことの 上には 出す（3 秒しか ない）。物語の ひとことの hold の あいだは つぎの コマで
 	if _end_wait >= TUBE_END_FIRST and _end_says < TUBE_END_SAYS:
-		var t := TUBE_END_TEXT_TOUCH if _touch_on() else TUBE_END_TEXT
+		var t := tube_end_text(_touch_on())
 		if _say_now(t, TUBE_END_BACK - _end_wait + 0.5):
 			_end_says += 1
 
@@ -1863,3 +1888,394 @@ func _on_neuron_touched(n: Neuron) -> void:
 ## テスト用：いまの正解の順番
 func sequence_expected() -> Array[int]:
 	return _seq
+
+
+# ---------------------------------------------------------------- ひとつの 入力の 子を おわりまで つれて いく
+## くだの おくの しらせ（_check_tube_end）：のこって いる いちばん はじめの ものと、とりかたを 1 行で。
+## 「えいようが あと 2こ。← → キーで よってね！」（タッチは「えいよう あと 2こ。まるを よこへ！」：スティックの 名前「まる」を
+## 言う。前の「まるで よろう！」は「まるで（〜の ようだ）」と 読めた。タッチは はばが 720 なので「が」を はぶく：「が」を のこすと
+## 「ぜんだまきんが あと 1ぴき。」で 2 行に なった）。
+## どちらも ふきだしの ふつうの はばで 1 行（キーは 860、タッチは 720。smoke.gd の _check_tube_end_line）。
+## のこりが ない（ゴール いがいが みんな おわった）ときは 前の TUBE_END_TEXT。
+## 前は「まだ のこって いるよ。はじめへ もどるね！」だけで、↑ だけの 子は 同じ ものを 同じ 線で 見のがし つづけた
+## （しょうちょうで 150 びょうに 5 しゅう）
+const TUBE_END_HOW := "← → キーで よってね！"
+const TUBE_END_HOW_TOUCH := "まるを よこへ！"
+## きん（いきもの）は ひき、ほかは こ
+const LIVING_KINDS := ["zendama", "akudama", "mushiba", "pylori", "virus", "boss_virus"]
+## くだの おくの しらせか（前の 文・のこりを 言う 文。テストが 見る）
+static func is_tube_end_line(t: String) -> bool:
+	t = t.replace("\u2060", "")
+	return t == TUBE_END_TEXT or t == TUBE_END_TEXT_TOUCH or t.ends_with(TUBE_END_HOW) or t.ends_with(TUBE_END_HOW_TOUCH)
+
+
+func tube_end_text(touch := false) -> String:
+	var what := tube_end_missing(touch)
+	if what == "":
+		return TUBE_END_TEXT_TOUCH if touch else TUBE_END_TEXT
+	return what + "。" + (TUBE_END_HOW_TOUCH if touch else TUBE_END_HOW)
+
+
+## のこって いる いちばん はじめの もの（ミッションの じゅん）：「えいようが あと 2こ」「ぜんだまきんが あと 1ぴき」
+## 「じゅうもうに とどけよう」。タッチは「が」を はぶく（はばが せまい）。無ければ ""
+func tube_end_missing(touch := false) -> String:
+	var ga := " " if touch else "が "
+	for m in missions:
+		if m.done or m.is_reach():
+			continue
+		match m.type:
+			"collect", "deliver":
+				var dm := _mission("deliver")
+				if player != null and player.inventory.size() > 0 and dm != null and not dm.done:
+					return "%sに とどけよう" % _thing_name(dm.target)
+				if m.type == "deliver":
+					continue   # ひろう ほうの ミッションが 言う
+				return "%s%sあと %s" % [_thing_name(m.target), ga, count_word(m.count - m.current, m.target)]
+			"cheer", "defeat":
+				return "%s%sあと %s" % [_thing_name(m.target), ga, count_word(m.count - m.current, m.target)]
+	return ""
+
+
+## ものしりカードの 題から（ ）を とった 名前（「えいよう（栄養）」→「えいよう」）。無ければ キー
+func _thing_name(key: String) -> String:
+	var c: Dictionary = stage.get("cards", {}).get(key, {})
+	var t := String(c.get("title", key))
+	var i := t.find("（")
+	return t.substr(0, i) if i > 0 else t
+
+
+## 「2こ」「1ぴき」「3びき」
+static func count_word(n: int, key: String) -> String:
+	if not LIVING_KINDS.has(key):
+		return "%dこ" % n
+	if n in [1, 6, 8, 10]:
+		return "%dぴき" % n
+	if n == 3:
+		return "%dびき" % n
+	return "%dひき" % n
+
+
+## くだの おくから はじめへ はこんだ あと（tube_end_backs が 1 いじょう。1 しゅうめは その 子の もの）、←→ を おして いない 子の
+## 船を、道の 先に ある のこりの もの（いちばん 近い えいよう・おうえん して いない なかま・ポケットに えいようが あれば
+## じゅうもう）の よこの 位置へ ゆっくり よせる（player.lead_side。船の はなが よる がわへ 向くので 見える）。
+## ←→ を おすと すぐ やめ、はなして LEAD_RESUME 秒で また よせる（口の みちびきと 同じ）。
+## とどけの ために とまって いる あいだ（player._hold_for_delivery）・かべを すべって いる あいだ（_flow_wall_slide）は よせない。
+## よせる 先の 線が、道の 先 TUBE_LEAD_FOE m いないの てきに TUBE_LEAD_CLEAR m より 近いと、てきの よこ TUBE_LEAD_CLEAR m の
+## 線へ ずらす（よけて とおれる てきへ はこばない）。かべの もりへは TUBE_LEAD_EDGE m より 外へ よせない
+const TUBE_LEAD_SIDE := 0.6      # よせる つよさ（よこの 入力。0.6 で よこ 約 4.6 m/s）
+const TUBE_LEAD_FULL := 2.0      # この m より はなれて いれば TUBE_LEAD_SIDE、ちかづくと よわく
+const TUBE_LEAD_DEAD := 0.3      # この m より 近ければ よせない
+const TUBE_LEAD_LOOK := 32.0     # 道の 先 この m までの ものを 見る
+const TUBE_LEAD_EDGE := 5.0      # まんなかから この m より 外へ よせない（見えない さくは 約 6.2 m）
+const TUBE_LEAD_FOE := 22.0       # 道の 先 この m までの てきを よける（よこ 4.6 m/s で 3 m よけるのに 0.7 秒。てきも 2.8 m/s で よって くる）
+const TUBE_LEAD_CLEAR := 3.0     # てき（半径 0.8・ふれる 0.6）と 船（0.7）の あいだを あける
+const TUBE_LEAD_DELIVER_IN := 1.4   # じゅうもうへは まんなかがわ この m 手前の 線（とどけ先の 輪 2.6 m の 中）
+var _tube_lead_pause := 0.0
+var _tube_lead_was := false
+var tube_lead_on := false        # いま よせて いる（テストが 見る）
+var tube_lead_target := Vector3.INF
+func _tube_lead(delta: float) -> void:
+	tube_lead_on = false
+	tube_lead_target = Vector3.INF
+	if tube_end_backs < 1 or player == null or stage.get("kind", "arena") != "tube" or peristalsis != null or is_pass() \
+			or not path.is_valid() or not player.control_enabled or bool(player.get("_respawning")) or player.autopilot_target != Vector3.INF:
+		return
+	if absf(Input.get_axis("move_left", "move_right")) > 0.05:
+		_tube_lead_pause = LEAD_RESUME
+		return
+	if _tube_lead_pause > 0.0:
+		_tube_lead_pause = maxf(_tube_lead_pause - delta, 0.0)
+		return
+	if player.deliver_hold != null or player.wall_sliding:
+		return
+	var pp := path.progress_at(player.global_position)
+	var best := Vector3.INF
+	var best_at := INF
+	var best_in := 0.0
+	for c in _tube_lead_candidates():
+		var cp: Vector3 = c[0]
+		var at := path.progress_at(cp)
+		if at < pp + 1.5 or at > pp + TUBE_LEAD_LOOK or at >= best_at:
+			continue
+		best = cp
+		best_at = at
+		best_in = c[1]
+	var me := _lat(player.global_position)
+	var want := me   # よせる 先が ない（ゴールへ いく だけ）：いまの 線の まま、てきだけ よける
+	if best != Vector3.INF:
+		want = _lat(best)
+		want -= signf(want) * minf(best_in, absf(want))
+		want = clampf(want, -TUBE_LEAD_EDGE, TUBE_LEAD_EDGE)
+	# よけて とおれる てきへ はこばない
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not (e is Node3D) or not e.get("alive") or not is_ancestor_of(e):
+			continue
+		var ep: Vector3 = (e as Node3D).global_position
+		var ea := path.progress_at(ep)
+		if ea < pp - 1.0 or ea > pp + TUBE_LEAD_FOE:
+			continue
+		var el := _lat(ep)
+		if absf(want - el) >= TUBE_LEAD_CLEAR:
+			continue
+		var side := signf(want - el) if absf(want - el) > 0.3 else signf(me - el)
+		if side == 0.0:
+			side = 1.0
+		var w2 := el + side * TUBE_LEAD_CLEAR
+		if absf(w2) > TUBE_LEAD_EDGE:
+			w2 = el - side * TUBE_LEAD_CLEAR
+		want = clampf(w2, -TUBE_LEAD_EDGE, TUBE_LEAD_EDGE)
+	var gap := want - me
+	tube_lead_target = best
+	# 線の ちかくで ついたり きえたり しない（つける のは TUBE_LEAD_DEAD より 遠い とき、やめるのは その 半分より 近い とき）
+	var dead := TUBE_LEAD_DEAD * (0.5 if _tube_lead_was else 1.0)
+	_tube_lead_was = absf(gap) >= dead
+	if absf(gap) < dead:
+		return
+	tube_lead_on = true
+	player.lead_side = signf(gap) * TUBE_LEAD_SIDE * clampf(absf(gap) / TUBE_LEAD_FULL, 0.35, 1.0)
+
+
+## よせる 先の こうほ：[位置, じゅうもうなら まんなかがわへ ずらす m]
+func _tube_lead_candidates() -> Array:
+	var out := []
+	var dm := _mission("deliver")
+	var carrying := player.inventory.size() > 0 and dm != null and not dm.done
+	for m in missions:
+		if m.done or m.is_reach():
+			continue
+		match m.type:
+			"collect":
+				for n in get_tree().get_nodes_in_group("pickup"):
+					if n is Node3D and is_ancestor_of(n) and not n.is_queued_for_deletion() and n.get("kind") == m.target:
+						out.append([(n as Node3D).global_position, 0.0])
+			"cheer":
+				for n in get_tree().get_nodes_in_group("friend"):
+					if n is Node3D and is_ancestor_of(n) and n.get("kind") == m.target and not n.get("is_cheered"):
+						out.append([(n as Node3D).global_position, 0.0])
+	if carrying:
+		for n in get_tree().get_nodes_in_group("deliver"):
+			if n is Node3D and is_ancestor_of(n):
+				out.append([(n as Node3D).global_position, TUBE_LEAD_DELIVER_IN])
+	if goal != null and not goal.locked:
+		out.append([goal.global_position, 0.0])   # ひらいた ゴールの わっかを はずさない
+	return out
+
+
+## 道の まんなかの 線からの よこの ずれ（m。右が ＋。player._tube_heading と 同じ 右）
+func _lat(p: Vector3) -> float:
+	var at := path.progress_at(p)
+	var c: Vector3 = path.sample(at).get("position", p)
+	var f := path.direction_at(p)
+	f.y = 0.0
+	if f.length() < 0.01:
+		return 0.0
+	f = f.normalized()
+	return (p - c).dot(Vector3(-f.z, 0.0, f.x))
+
+
+## ゴールが ひらいた あとの いけの ある ひろい 場所（いまは い（胃））：↑ だけ（と うつ だけ）の 子の 船を、矢印と 同じ
+## いけを よける 道（arrow_waypoint）で ゴールへ むける。←→・↓ を おすと すぐ やめ、はなして LEAD_RESUME 秒で また
+## （口の みちびきと 同じ）。まがる はやさ・まがる あいだ おそく するのは 口の もどしと 同じ（GOAL_BACK_TURN・GOAL_BACK_SLOW）。
+## ゴールが ひらく 前は なにも しない（前に 胃で ↑ だけの 子を むしばきんの ように みちびいたら いけへ はこんだ）。
+## 前は ひらいた あとも ↑ だけの 船が おわんの 中を はねまわり、いけに すべりこんだ（3 話 114 びょう、2 話 ↑＋うつ 48 びょう）
+var _exit_pause := 0.0
+var exit_lead_on := false        # いま ゴールへ みちびいて いる（テストが 見る）
+func _exit_lead(delta: float) -> void:
+	exit_lead_on = false
+	if goal == null or goal.locked or player == null or finished or stage.get("kind", "arena") != "arena" or is_pass() or goal_back_on() \
+			or not player.control_enabled or bool(player.get("_respawning")) or player.autopilot_target != Vector3.INF:
+		return
+	if not _has_pools():
+		return
+	if _lead_steering(absf(Input.get_axis("move_left", "move_right")) > 0.05):
+		_exit_pause = LEAD_RESUME
+		return
+	if _exit_pause > 0.0:
+		_exit_pause = maxf(_exit_pause - delta, 0.0)
+		return
+	if Input.get_action_strength("move_up") < 0.3:
+		return
+	var wp := arrow_waypoint(player.global_position, goal.global_position)
+	var to := wp - player.global_position
+	to.y = 0.0
+	if to.length() < 0.5:
+		return
+	exit_lead_on = true
+	var ang := player.heading.signed_angle_to(to.normalized(), Vector3.UP)
+	player.heading = player.heading.rotated(Vector3.UP, signf(ang) * minf(absf(ang), GOAL_BACK_TURN * delta)).normalized()
+	if absf(ang) > deg_to_rad(60.0):
+		player.speed_mult = minf(player.speed_mult, GOAL_BACK_SLOW)
+
+
+func _has_pools() -> bool:
+	for c in get_children():
+		if c is HazardPool:
+			return true
+	return false
+
+
+## いま どの みちびきが はたらいて いるか（テストと 記録）："mouth"（口の もどした あと）・"tube"（くだの よせ）・"exit"（ゴールへ）・""
+func lead_kind() -> String:
+	if exit_lead_on:
+		return "exit"
+	if tube_lead_on:
+		return "tube"
+	if _gb_lead:
+		return "mouth"
+	return ""
+
+
+## くだの ひらいた ゴールを とおりすぎて、おくの ふたの 前に いる（↑ だけでは もどれない）：TUBE_END_BACK 秒で ゴールの
+## PAST_GOAL_BACK m 手前の 道の まん中へ もどす（ひとこと TUBE_PAST_GOAL_TEXT）。
+## 前は ゴールの わっかの よこを とおった ↑ だけの 船が おくで ずっと まった（しょうちょう。のこりが ないので おくの しらせも ない）
+const PAST_GOAL_BACK := 14.0
+const TUBE_PAST_GOAL_TEXT := "ゴールを とおりすぎたよ。もどるね！"
+var _past_goal_wait := 0.0
+var _respawn_at := Vector3.INF        # つぎの respawn_position()（一度だけ）
+var past_goal_backs := 0              # テストが 見る
+func _check_past_goal(delta: float) -> void:
+	if goal == null or goal.locked or finished or bool(player.get("_respawning")):
+		_past_goal_wait = 0.0
+		return
+	var gp := path.progress_at(goal.global_position)
+	var at := path.progress_at(player.global_position)
+	if at < gp + 2.0 or at < path.total - TUBE_END_ZONE:
+		_past_goal_wait = 0.0
+		return
+	_past_goal_wait += delta
+	if _past_goal_wait >= TUBE_END_FIRST and _past_goal_wait - delta < TUBE_END_FIRST:
+		_say_now(TUBE_PAST_GOAL_TEXT, TUBE_END_BACK - TUBE_END_FIRST + 0.5)
+	if _past_goal_wait >= TUBE_END_BACK:
+		_past_goal_wait = 0.0
+		past_goal_backs += 1
+		_respawn_at = path.sample(maxf(gp - PAST_GOAL_BACK, 0.0)).get("position", goal.global_position)
+		player._respawn()
+
+
+# ---------------------------------------------------------------- タッチの 子（見なおし 3 の 4・10・12）
+## かんばんを 画面での 大きさでも うすく する（_fade_signs）：画面の 高さの SIGN_TALL より 大きく うつる かんばんは うすく しはじめ、
+## SIGN_TALL_GONE で 消す（大きく うつった まま はんぶん うすい 板を 描かない）。前は きょり（SIGN_FADE_FAR〜SIGN_HIDE_NEAR）だけで、
+## ↑ だけの 子が 3 秒で「のど」に 着くと、7 m の 板が ふだんの 3〜4 倍の 大きさで はんぶん うすく、カードの ふだの うしろに
+## 見えた（見なおし 3 の D2）
+const SIGN_TALL := 0.12          # 720 px の 画面で 86 px
+const SIGN_TALL_GONE := 0.17     # 122 px（↑ だけの 子が「のど」に 3.6 秒で ここまで くる）
+static func sign_tall_alpha(h_share: float) -> float:
+	return 1.0 - smoothstep(SIGN_TALL, SIGN_TALL_GONE, h_share)
+
+
+## かんばんが 画面に うつる 高さ（px。画像の しっぽと よはくも 入れた 高さ）。上か 下の はしが カメラの うしろ（カメラが 板の
+## すぐ そば）なら とても 大きい 数（消す）
+func sign_screen_h(cam: Camera3D, s: Node3D) -> float:
+	var h := 0.0
+	var off := 0.0
+	if s is Sprite3D:
+		var sp := s as Sprite3D
+		if sp.texture == null:
+			return 0.0
+		h = sp.texture.get_height() * sp.pixel_size
+		off = sp.offset.y * sp.pixel_size
+	elif s is Label3D:
+		var l := s as Label3D
+		h = l.font_size * l.pixel_size * 1.4
+	else:
+		return 0.0
+	var up := cam.global_transform.basis.y.normalized()
+	var c := s.global_position + up * off
+	var top := c + up * h * 0.5
+	var bot := c - up * h * 0.5
+	if cam.is_position_behind(top) or cam.is_position_behind(bot):
+		return 1.0e6
+	return absf(cam.unproject_position(top).y - cam.unproject_position(bot).y)
+
+
+## うてる ものが いるか（ひとつの ところで きめる）：この 場面に いきて いる てき（あなで まつ 大きい むしばきん・だいおうも）が
+## いれば true。タッチの「おくすり」ボタン（_touch_buttons）・船が うつか（player.gd）・そうじゅうの てびきの うつ 行（steer_guide.gd）が
+## これを 見る。とおりみち・しょくどう・3 話の い（胃）では false（前は ボタンが 出て、おしても 何も ない ところに とんだ。見なおし 3 の A4）。
+## あとから 出る てき（だいおうの ウイルス）も その とき いきて いれば 入る
+func can_shoot() -> bool:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.get("alive") and is_ancestor_of(e):
+			return true
+	return false
+
+
+## タッチの ボタンを この 場面に 合わせる：うつ ものが いない 場面は「おくすり」を 出さない。なみに はこばれる しょくどう
+## （↑ ↓ が きかない）は「ダッシュ」を 出さない。うてる てきが まえに いる あいだ「おくすり」を ふくらませる（pulse）：
+## まだ 一度も うって いない 子と、みちびきで てきの 前に とまって いる 子（_parked_remind の 説明）
+var _touch_snapped := false
+func _touch_buttons() -> void:
+	var tc: Control = Game.touch_controls
+	if tc == null or not is_instance_valid(tc) or not tc.visible or not ("offer_shot" in tc):
+		return
+	if Game.level != self:
+		return
+	tc.offer_shot = can_shoot()
+	tc.offer_dash = peristalsis == null
+	if not _touch_snapped:
+		_touch_snapped = true
+		tc.snap_offer()   # 場面の はじめは すぐ（うつ ものが いない 場面で ボタンが うすく 消えて いくのを 見せない）
+	var want := false
+	if started and not finished and tc.offer_shot and (shots == 0 or lead_parked_now()):
+		want = _aim_now() != null or (lead_parked_now() and player != null and player._auto_aim(true) != null)
+	tc.pulse_on = want
+
+
+## みちびき（_lead_tick）で てきの 前に とまって いて、まだ うって いない 子には、うちかたの ヒント（"on": "aim"・"again"・
+## "unless": "shot"）を 2 回 出した あとも PARKED_AGAIN 秒ごとに みじかい 文（"again_text"）で 言いつづける。前は 16.6 秒と
+## 27.9 秒の 2 回で おわり、のこりの 1 分 なにも 言わなかった（タッチで うえだけ。見なおし 3 の A5）。矢印は てきの 上に 出る
+## （player.gd の _update_arrow）
+const PARKED_AGAIN := 12.0
+var _parked_t := -100.0
+var _parked_enemy: Node3D = null
+var parked_reminders := 0             # とまって いる あいだに くりかえした 回数（テストが 見る）
+func lead_parked_now() -> bool:
+	return elapsed - _parked_t < 0.1 and _parked_enemy != null and is_instance_valid(_parked_enemy) and bool(_parked_enemy.get("alive"))
+
+
+## みちびきで とまって いる 船の 前の てき（いなければ null。player.gd の 矢印が 見る）
+func lead_parked_enemy() -> Node3D:
+	return _parked_enemy if lead_parked_now() else null
+
+
+## タッチで スティックを さわらない 子（おくすりの ボタンだけ たたく 子）：ひろい 場所で そうじゅうの てびきが まだ
+## むき・すすむを 教えて いる（steer_guide.gd の teaching("steer")）あいだ、うごかさない まま STICK_NUDGE_SEC 秒 たつか、
+## うごかさずに STICK_NUDGE_SHOTS 回 うったら、ふきだしで 1 回だけ タッチの うごかしかた（場所の "unless": "steered" の
+## ヒントの "text_touch"）を 言う。前は てびきが 出て いる あいだ その ヒントを すてて いたので、ボタンだけの 子は 120 秒
+## なにも 聞かなかった（見なおし 3 の A2）。スティックの まるは 手本の うごきを 見せる（touch_controls.gd の ゴースト）。
+## キーボードは かわらない
+const STICK_NUDGE_SEC := 6.0
+const STICK_NUDGE_SHOTS := 2
+const STICK_TEXT := "ひだりの まるを ゆびで うえに ひくと すすむよ。"
+var _stick_text := ""
+var _moved := false
+var stick_nudges := 0                 # 言った 回数（テストが 見る）
+var stick_nudge_t := -1.0             # 言った elapsed（テストが 見る）
+var _steer_line_until := -1.0
+## ピコが うごかしかたを 言って いる あいだか（タッチの ひとこと・"unless": "steered" の ヒント）。そうじゅうの てびきは その
+## あいだ てきに ゆずって うすく ならない（言って いる ことを てびきが 見せて いる）
+func steer_line_up() -> bool:
+	return elapsed < _steer_line_until
+func _stick_nudge_tick() -> void:
+	if stick_nudges > 0 or _moved or player == null:
+		return
+	if player.autopilot_target != Vector3.INF:
+		_moved = true   # 自動操縦（テスト）は うごかして いる 子と 同じ
+		return
+	for a in ["move_left", "move_right", "move_up", "move_down"]:
+		if Input.is_action_pressed(a):
+			_moved = true
+			return
+	if not _touch_on() or is_pass() or stage.get("kind", "arena") != "arena":
+		return
+	var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
+	if g == null or not g.has_method("teaching") or not g.teaching("steer"):
+		return
+	if elapsed < STICK_NUDGE_SEC and shots < STICK_NUDGE_SHOTS:
+		return
+	if Game.hud_busy() or _seq_showing:
+		return
+	var t := _stick_text if _stick_text != "" else STICK_TEXT
+	if _say_now(t, read_time(t, 5.0)):
+		stick_nudges += 1
+		stick_nudge_t = elapsed
+		_steer_line_until = elapsed + read_time(t, 5.0)

@@ -110,6 +110,8 @@ var _pool_out := 0.0
 var _in_pool_now := false
 
 ## テスト用：ここに座標を入れると その方向へ自動で動く
+## くだの 場所で Level._tube_lead が 入れる よこへの よせ（道の 右が ＋。←→ を おして いない ときだけ きく。毎コマ 0 に もどす）
+var lead_side := 0.0
 var autopilot_target: Vector3 = Vector3.INF
 var autopilot_shoot := false
 var autopilot_dash := true    # 自動操縦で ダッシュするか（しょくどうの なみの 上では しない：テストが ダッシュに たよらない）
@@ -285,6 +287,8 @@ func _physics_process(delta: float) -> void:
 			else:
 				input = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 				dir = _camera_relative(input)
+				if lead_side != 0.0 and absf(input.x) < 0.05:
+					dir = _lead_sideways(dir)
 	dir = _flow_wall_slide(dir)
 	if not is_steering() or not control_enabled or _respawning or hit_stun > 0.0:
 		turn_rate = 0.0
@@ -337,10 +341,11 @@ func _physics_process(delta: float) -> void:
 	if _propeller:
 		_propeller.rotate_z(delta * (12.0 + 30.0 * lean))
 
-	if shoot and shot_timer <= 0.0:
+	if shoot and shot_timer <= 0.0 and _shoot_ok():
 		_shoot()
 	_check_stuck(delta, dir)
 	speed_mult = 1.0
+	lead_side = 0.0
 	external_push = Vector3.ZERO
 	carry_speed = 0.0
 	carry_exact = false
@@ -815,6 +820,22 @@ static func _hd(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
+## lead_side を 道の 右の 向きで dir に たす（まえへの ぶんは へらさない。長さは 1 まで）
+func _lead_sideways(dir: Vector3) -> Vector3:
+	if level == null or not level.has_method("path_direction_at"):
+		return dir
+	var f: Vector3 = level.path_direction_at(global_position)
+	f.y = 0.0
+	if f.length() < 0.01:
+		return dir
+	f = f.normalized()
+	var r := Vector3(-f.z, 0.0, f.x)
+	var fwd := dir.dot(f)
+	var side := clampf(dir.dot(r) + lead_side, -1.0, 1.0)
+	var out := f * fwd + r * side
+	return out.limit_length(maxf(1.0, dir.length()))
+
+
 func _camera_relative(input: Vector2) -> Vector3:
 	if input.length() < 0.05:
 		return Vector3.ZERO
@@ -855,6 +876,11 @@ func _shoot() -> void:
 	get_parent().add_child(p)
 	p.global_position = muzzle
 	Sfx.play("shoot", randf_range(0.95, 1.1))
+
+
+## うつ ものが いる 場面か（Level.can_shoot。うつ ものが いない 場面では ボタンも キーも うたない：見なおし 3 の A4）
+func _shoot_ok() -> bool:
+	return level == null or not level.has_method("can_shoot") or level.can_shoot()
 
 
 ## ねらった てきへの たまの 向き：よこは dir（平ら）の まま、たては おくすりの 当たる 球（hit_area。無ければ 体の まん中）へ
@@ -1260,6 +1286,50 @@ func _big_enemy_near() -> bool:
 	return false
 
 
+## みちびき（Level._lead_tick）で てきの 前に とまって いて、矢印の 行き先が その てき：矢印の まん中を てきの 画面の 四角
+## （screen_box）の 上 PARKED_ARROW_GAP px に 置く（てきが 画面に いない・四角が 取れない ときは NAN）。前は 矢印が 船の 1.6 m 上
+## ＝ まえの てきの 顔の 上に 出た（見なおし 3 の A5）
+const PARKED_ARROW_GAP := 10.0
+var arrow_over := false          # いま てきの 上に 出して いる（テストが 見る）
+var _over_angle := PI
+func _parked_over(cam: Camera3D, tp: Vector3, vs: Vector2, top: float) -> Vector2:
+	if level == null or not level.has_method("lead_parked_enemy"):
+		return Vector2(NAN, NAN)
+	var e: Node3D = level.lead_parked_enemy()
+	if e == null or not e.has_method("screen_box"):
+		return Vector2(NAN, NAN)
+	var ep := e.global_position
+	if Vector2(ep.x - tp.x, ep.z - tp.z).length() > 4.0:
+		return Vector2(NAN, NAN)
+	var r: Rect2 = e.screen_box(cam)
+	if not r.has_area():
+		return Vector2(NAN, NAN)
+	# てきの 上。そこが ピコの ふきだしの 下・画面の 上の はしの 外なら、てきの みぎ（ひだりを さす）、だめなら ひだり（みぎを
+	# さす）。前は ながい ヒント（3 行）の ふきだしが てきの すぐ 上に 来て、矢印を かくした
+	var h := ARROW_HALF * vs.y
+	var msg := Rect2()
+	if Game.hud != null and is_instance_valid(Game.hud) and Game.hud.has_method("msg_rect"):
+		msg = Game.hud.msg_rect()
+	# よこの 矢印は ふきだしの すぐ 下まで さげて よい（矢印の まん中が てきの 下の はしの すこし 下まで）
+	var cy := r.get_center().y
+	if msg.has_area():
+		cy = minf(maxf(cy, msg.end.y + h + 4.0), r.end.y + h * 0.5)
+	var spots := [
+		[Vector2(r.get_center().x, r.position.y - h - PARKED_ARROW_GAP), PI],
+		[Vector2(r.end.x + h + PARKED_ARROW_GAP, cy), -PI / 2.0],
+		[Vector2(r.position.x - h - PARKED_ARROW_GAP, cy), PI / 2.0],
+	]
+	for sp in spots:
+		var c: Vector2 = sp[0]
+		var box := Rect2(c - Vector2(h, h), Vector2(h, h) * 2.0)
+		if c.y - h < top or c.x - h < 0.0 or c.x + h > vs.x or (msg.has_area() and msg.intersects(box)):
+			continue
+		_over_angle = sp[1]
+		return c
+	_over_angle = PI
+	return spots[0][0]
+
+
 ## カメラが うごいた あとに よばれる（follow_camera.gd）：矢印は いまの カメラに 合わせて 置く
 func camera_moved(delta: float) -> void:
 	_update_arrow(delta)
@@ -1357,6 +1427,18 @@ func _update_arrow(delta: float) -> void:
 			if bar.size.y > 0.0:
 				top = maxf(m, bar.end.y + ARROW_HALF * vs.y + 8.0)
 		var base := sp
+		var over := _parked_over(cam, tp, vs, top)
+		if not is_nan(over.x):
+			# みちびきで てきの 前に とまって いる：矢印は てきの 頭の 上で 下を さす（ふきだしが あれば よこ。てきの 顔に かさねない）
+			arrow_over = true
+			var ov := Vector2(clampf(over.x, m, vs.x - m), clampf(over.y, top, vs.y - m))
+			at = cam.project_position(ov, depth)
+			turn_spot = ov
+			arrow_angle = _over_angle
+			arrow.global_transform = Transform3D(cb.scaled(sc), at)
+			dart.rotation.z = -arrow_angle
+			return
+		arrow_over = false
 		if arrow_behind:
 			# 船の よこ（まがる がわ）。てき・とどけ先・HUD を よける きまりは ふだんの 矢印と 同じ
 			var ship_sp := cam.unproject_position(global_position + Vector3.UP * 0.5)

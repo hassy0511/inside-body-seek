@@ -173,8 +173,10 @@ static func fire_text() -> String:
 func _process(delta: float) -> void:
 	# 左上の よみだし（口の だえき・しょくどうの なみ。"RideReadout"）が あれば その 下へ（あとから できる）
 	var ro := get_parent().get_node_or_null("RideReadout") as Control if get_parent() != null else null
+	var base_y := POS.y
 	if ro != null and ro.visible:
-		position.y = maxf(POS.y, ro.position.y + maxf(ro.size.y, ro.get_combined_minimum_size().y) * 1.08 + 8.0)
+		base_y = maxf(POS.y, ro.position.y + maxf(ro.size.y, ro.get_combined_minimum_size().y) * 1.08 + 8.0)
+	position.y = base_y + _yield_tick(delta, base_y)
 	if _closing:
 		modulate.a = maxf(modulate.a - delta * 2.5, 0.0)
 		if modulate.a <= 0.0:
@@ -223,6 +225,8 @@ func _has_targets() -> bool:
 	var lvl = Game.level
 	if lvl == null or not is_instance_valid(lvl):
 		return false
+	if lvl.has_method("can_shoot"):
+		return lvl.can_shoot()   # タッチの ボタン・船と 同じ ところで きめる
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if lvl.is_ancestor_of(e) and e.get("targetable") != false:
 			return true
@@ -363,7 +367,7 @@ func _on_said(text: String) -> void:
 
 
 func _mini_w() -> float:
-	return (MINI_KEY + 4.0) * (4.0 if fire else 3.0) + (MINI_KEY if fire else 0.0) + 8.0
+	return (MINI_KEY + 4.0) * 3.0 + (MINI_KEY * MINI_SHOT_W + 10.0 if fire else 0.0) + 8.0
 
 
 ## 行の キーの 絵
@@ -432,7 +436,10 @@ func _arrow_on(ci: Control, at: Vector2, dir: Vector2, col: Color) -> void:
 	ci.draw_colored_polygon(PackedVector2Array([at + dir * 9.0, at + n * 7.0, at - n * 7.0]), col)
 
 
-## 小さい しるし：← ↑ → （と スペース）の 小さい キー
+## 小さい しるし：← ↑ → （と うつ キー）の 小さい キー。うつ キーには うつ ものの 名前（TouchControls.SHOT_WORD）を 書く
+## （前は 白い からの キーで、こわれた しるしに 見えた。見なおし 3 の B7）
+const MINI_SHOT_W := 2.7          # うつ キーの はば（MINI_KEY の 倍）
+const MINI_SHOT_FONT := 13
 func _draw_mini() -> void:
 	var y := 2.0
 	var x := 4.0
@@ -441,8 +448,18 @@ func _draw_mini() -> void:
 		x += MINI_KEY + 4.0
 	if fire:
 		x += 6.0
-		var r := Rect2(Vector2(x, y), Vector2(MINI_KEY * 2.0, MINI_KEY))
+		var r := Rect2(Vector2(x, y), Vector2(MINI_KEY * MINI_SHOT_W, MINI_KEY))
 		_mini.draw_style_box(T.rounded(Color.WHITE, 6, 3, DONE), r)
+		mini_shot_word = _mini_word(r, TouchControls.SHOT_WORD)
+		mini_shot_rect = r
+
+
+## 小さい しるしの キー r の まん中に 字を 書く（書いた 字を かえす。テストが 見る）
+func _mini_word(r: Rect2, word: String) -> String:
+	var f: Font = Game.font_bold
+	var w := f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, MINI_SHOT_FONT).x
+	_mini.draw_string(f, Vector2(r.get_center().x - w * 0.5, r.get_center().y + MINI_SHOT_FONT * 0.36), word, HORIZONTAL_ALIGNMENT_LEFT, -1, MINI_SHOT_FONT, DONE)
+	return word
 
 
 func _draw_art() -> void:
@@ -536,3 +553,215 @@ func _ship(c: Vector2, edge: Color, fill: bool) -> void:
 		_art.draw_colored_polygon(pts, Color("#FCC738"))
 	pts.append(pts[0])
 	_art.draw_polyline(pts, edge, 2.0, true)
+
+
+var mini_shot_word := ""          # 小さい しるしの うつ キーに 書いた 文字（テストが 見る）
+var mini_shot_rect := Rect2()
+
+
+# ---------------------------------------------------------------- てきに ゆずる
+## てびきの 下に てきが いる とき（1 話の 口の はじめ：ひだりの は（歯）の むしばきん）、てびきは 下の 置き場（YIELD_LOW。
+## タッチは スティックの 上）へ すべって うつる。そこにも てきが いる ときは もとの 所で うすく なる（YIELD_ALPHA。てきが
+## すけて 見える）。前は はじめの 1 まいめで てびきの わくが むしばきんに かさなって いた（見なおし 3 の D7）。
+## 船（カメラ）が とまって いる あいだは、うつった 所に YIELD_STAY 秒 いる（もどった あとも YIELD_STAY 秒は また すべらない）。
+## うすく するのは いま いる 所が てきの 四角の はんぶん（YIELD_HIDE）より 多くを かくして いる あいだ だけ（YIELD_SHOW より
+## 少なく なって YIELD_UNFADE 秒で こく）。ピコが うごかしかたを
+## 言って いる あいだ（Level.steer_line_up()）は うすく しない。前は うろうろ する てきに あわせて、とまった まま ボタンだけ
+## たたく 子の 前で 120 秒に 14 回 すべり 19 回 うすく なり、うごかしかたを 言う その ときに うすかった（見なおしの しらべ）。
+## 船が うごいて いる ときは 前の まま：もとの 所が YIELD_BACK 秒 あくか、下の 置き場の ほうに てきが 多く かかれば もどる
+const YIELD_LOW := 0.72           # キーボード：下の 置き場の 下の はし（画面の 高さの わり）
+const YIELD_ALPHA := 0.35
+const YIELD_HOLD := 1.5
+const YIELD_BACK := 1.0
+const YIELD_STAY := 6.0           # カメラが とまって いる あいだ、うつった 所に いる 秒
+const YIELD_FADE_RATE := 2.5      # こさが 1 秒に かわる 量（0.26 秒で うすく：うろうろ する てきの 前で ぱちぱち しない）
+const YIELD_UNFADE := 0.3         # てきが はなれて こく もどるまで（ちらつかない ため）
+const YIELD_MOVED_M := 0.6        # うつった ときから カメラが これより うごくか、
+const YIELD_MOVED_DEG := 8.0      # これより まわったら「うごいた」
+const YIELD_SPEED := 900.0
+const YIELD_EVERY := 0.1
+var yield_dy := 0.0              # いま ずらして いる px（テストが 見る）
+var yield_faded := false         # いま いる 所に てきが いて、うすく して いる（テストが 見る）
+var yield_slides := 0            # 下へ すべった 回数（テストが 見る）
+var yield_fades := 0             # うすく なった 回数（テストが 見る）
+var _yield_want := 0.0
+var _yield_free := 0.0
+var _cover_free := 0.0
+var _yield_hold := 0.0
+var _yield_check := 0.0
+var _yield_a := 1.0
+var _yield_stay := YIELD_STAY    # いまの 置き場に うつって からの 秒（はじめは すぐ すべれる）
+var _yield_cam := Transform3D()
+var _yield_cam_set := false
+func _yield_tick(delta: float, base_y: float) -> float:
+	_yield_hold = maxf(_yield_hold - delta, 0.0)
+	_yield_stay += delta
+	_yield_check -= delta
+	if _yield_check <= 0.0:
+		_yield_check = YIELD_EVERY
+		_yield_measure(base_y)
+	if yield_faded:
+		_yield_a = maxf(_yield_a - delta * YIELD_FADE_RATE, YIELD_ALPHA)
+	else:
+		_yield_a = minf(_yield_a + delta * YIELD_FADE_RATE, 1.0)
+	if not _closing:
+		modulate.a = _yield_a
+	# 下へ すべる とちゅうは 毎コマ、のこりの 道に ほかの HUD が 来て いないかを 見る（しらべは YIELD_EVERY ごとなので、その
+	# あいだに しらせの 上へ 90 px すべった）。来て いたら もとの 所へ もどる
+	if _yield_want > yield_dy and _hud_under(Rect2(Vector2(POS.x, base_y + yield_dy), size).merge(Rect2(Vector2(POS.x, base_y + _yield_want), size))):
+		_yield_want = 0.0
+		_yield_stay = YIELD_STAY   # HUD に おされて もどった ときは、HUD が どけば また すべって よい
+	yield_dy = move_toward(yield_dy, _yield_want, YIELD_SPEED * delta)
+	return yield_dy
+
+
+## 置き場を かえた ときから カメラが うごいたか（とまって いる 船の 前で てきが うろうろ しても、てびきは いったり きたり しない）
+func _cam_moved() -> bool:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return true
+	if not _yield_cam_set:
+		return false
+	var c := cam.global_transform
+	if c.origin.distance_to(_yield_cam.origin) > YIELD_MOVED_M:
+		return true
+	var f0 := -_yield_cam.basis.z.normalized()
+	var f1 := -c.basis.z.normalized()
+	return rad_to_deg(f0.angle_to(f1)) > YIELD_MOVED_DEG
+
+
+func _yield_switch(want: float) -> void:
+	_yield_want = want
+	_yield_stay = 0.0
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	_yield_cam_set = cam != null
+	if cam != null:
+		_yield_cam = cam.global_transform
+
+
+## ピコが うごかしかたを 言って いる あいだか（その あいだ てびきは うすく しない）
+func _steer_line_up() -> bool:
+	var lvl = Game.level
+	return lvl != null and is_instance_valid(lvl) and lvl.has_method("steer_line_up") and lvl.steer_line_up()
+
+
+## てきの 画面の 四角が r に かかる 面積の 合計（px²）
+func _foe_area(r: Rect2) -> float:
+	var lvl = Game.level
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if lvl == null or not is_instance_valid(lvl) or cam == null:
+		return 0.0
+	var a := 0.0
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.has_method("screen_box") or not e.get("alive") or e.get("waiting") == true or not lvl.is_ancestor_of(e):
+			continue
+		var b: Rect2 = e.screen_box(cam)
+		if b.has_area():
+			a += b.intersection(r).get_area()
+	return a
+
+
+## てきの 画面の 四角の share より 多くを r が かくすか（はしが すこし かかる だけなら てきは 見えて いる：うすく しない）。
+## うすく するのは YIELD_HIDE より 多く かくした とき、こく もどすのは YIELD_SHOW より 少なく なって YIELD_UNFADE 秒
+## （その あいだで ゆれても ちらつかない）
+const YIELD_HIDE := 0.5
+const YIELD_SHOW := 0.3
+func _foe_hidden(r: Rect2, share := YIELD_HIDE) -> bool:
+	var lvl = Game.level
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if lvl == null or not is_instance_valid(lvl) or cam == null:
+		return false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.has_method("screen_box") or not e.get("alive") or e.get("waiting") == true or not lvl.is_ancestor_of(e):
+			continue
+		var b: Rect2 = e.screen_box(cam)
+		if b.has_area() and b.intersection(r).get_area() > share * b.get_area():
+			return true
+	return false
+
+
+## てきの 画面の 四角が r に かかるか
+func _foe_under(r: Rect2) -> bool:
+	var lvl = Game.level
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if lvl == null or not is_instance_valid(lvl) or cam == null:
+		return false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not e.has_method("screen_box") or not e.get("alive") or e.get("waiting") == true or not lvl.is_ancestor_of(e):
+			continue
+		var b: Rect2 = e.screen_box(cam)
+		if b.has_area() and b.intersects(r):
+			return true
+	return false
+
+
+## ほかの HUD の 部品（hud.hud_rects() の てびき いがいと、カードの しらせ）が r に かかるか。てびきは うつる とちゅうも
+## 行き先でも ほかの 部品に かさならない（前は カードの しらせが てびきの 下に 置かれた あと、てびきが その 上へ すべって きた）
+func _hud_under(r: Rect2) -> bool:
+	var hud = Game.hud
+	if hud == null or not is_instance_valid(hud) or not hud.has_method("hud_rects"):
+		return false
+	var rects: Dictionary = hud.hud_rects()
+	for k in rects:
+		if k != "guide" and (rects[k] as Rect2).intersects(r):
+			return true
+	var chip: Control = hud.card_chip() if hud.has_method("card_chip") else null
+	return chip != null and chip.visible and chip.modulate.a > 0.01 and chip.get_global_rect().intersects(r)
+
+
+## 下の 置き場の ずれ（px）。キーボードは 画面の YIELD_LOW、タッチは スティックの 上
+func _yield_low_dy(base_y: float) -> float:
+	var floor_y := get_viewport_rect().size.y * YIELD_LOW
+	var tc: Control = Game.touch_controls
+	if tc != null and is_instance_valid(tc) and tc.visible and tc.has_method("button_rects"):
+		floor_y = (tc.button_rects()["stick"] as Rect2).position.y - 8.0
+	return maxf(floor_y - size.y - base_y, 0.0)
+
+
+func _yield_measure(base_y: float) -> void:
+	var home := Rect2(Vector2(POS.x, base_y), size).grow(6.0)
+	var low_dy := _yield_low_dy(base_y)
+	var low := home.grow_individual(0, -low_dy, 0, low_dy)
+	if _foe_under(home):
+		_yield_free = 0.0
+	else:
+		_yield_free += YIELD_EVERY
+	var at_low := _yield_want != 0.0
+	var low_box := Rect2(Vector2(POS.x, base_y + low_dy), size)
+	var moved := _cam_moved()
+	if at_low:
+		# ほかの HUD（カードの しらせ・ふきだし など）が 下の 置き場に 来たら すぐ もとの 所へ もどる（うすく なる）
+		if _hud_under(low_box):
+			_yield_want = 0.0
+			_yield_stay = YIELD_STAY
+			at_low = false
+		# 船が うごいて いる：もとの 所が あいたか、てきが 下の 置き場の ほうに 多く かかる ように なったら もどる（↑ だけで
+		# すすむと カメラが まえへ 出て、ひだりの は（歯）の むしばきんが 画面の 下へ うごく。YIELD_BACK まで まつと、下の
+		# 置き場で 1 秒 てきに かさなって いた）
+		elif moved and ((_yield_free >= YIELD_BACK and _yield_hold <= 0.0) or _foe_area(low) > _foe_area(home)):
+			_yield_switch(0.0)
+			at_low = false
+		# 船が とまって いる：YIELD_STAY 秒 いて、もとの 所が あいて いれば もどる
+		elif not moved and _yield_stay >= YIELD_STAY and _yield_free >= YIELD_BACK:
+			_yield_switch(0.0)
+			at_low = false
+	elif _yield_free == 0.0 and low_dy > 1.0 and not _foe_under(low) and (moved or _yield_stay >= YIELD_STAY) \
+			and not _hud_under(Rect2(Vector2(POS.x, base_y), size).merge(low_box)):
+		_yield_switch(low_dy)
+		yield_slides += 1
+		_yield_hold = YIELD_HOLD
+		at_low = true
+	# いま いる 所（うつる とちゅうは 行き先）に てきが かかって いる あいだ うすく。はなれて YIELD_UNFADE 秒で こく。
+	# ピコが うごかしかたを 言って いる あいだは こい まま
+	var here := low if at_low else home
+	var cover := _foe_hidden(here, YIELD_SHOW if yield_faded else YIELD_HIDE) and not _steer_line_up()
+	if cover:
+		_cover_free = 0.0
+		if not yield_faded:
+			yield_fades += 1
+		yield_faded = true
+	else:
+		_cover_free += YIELD_EVERY
+		if _cover_free >= YIELD_UNFADE - 0.001:
+			yield_faded = false
+

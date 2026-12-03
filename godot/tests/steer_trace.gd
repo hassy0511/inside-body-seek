@@ -30,6 +30,18 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##             （船が じゃまものの 道の m を こえた とき。gap は よこの すきま：0 より 小さいと ぶつかる 位置）・「GATE t= n= lit=」・
 ##             「FALL t=」・「SLIP t=」・「SHOVE t=」・「ZONE t= in/out」・おわりに「ESO END …」
 ##   --ease=N  その 場所の やさしく する かず（SaveData の pass_ease。0〜2）を N に して から（カルテの 場面の だんが 下がる）
+##   --lead-log  ひとつの 入力で おわりまで 行けるかを 書く：「CARRY t=」（くだの おくから はじめへ はこんだ）・「PUTBACK t= why=」
+##             （船が 1 コマで 4 m より とんだ：もどし・チェックポイント・ハートが ぜんぶ なくなった）・「POOL IN t=」（いえきの
+##             いけの あぶない ところに 入った）・「LEADING t= on/off」（Level.lead_kind() が かわった）。おわりに
+##             「LEAD t= carry= putback= pool= pool_hearts= hearts_lost= led= led_pool=」
+##   --goal-open  はじめから ゴールを ひらく（ゴール いがいの ミッションを おわった ことに する。ひらいた あとの みちびきを はかる）
+##   --aim-log  「AIM t= in/out busy=」（Level._aim_now() が てきを かえしはじめた／やめた コマ。ふきだしが ふさがって いたか）
+##   --dark-until=秒  この 秒まで 画面を 描かない（RenderingServer.render_loop_enabled。ソフトウェア描画で 長い 場面の あとの
+##             ほうだけ 撮る。描かない あいだの 手の おわりの 絵は 撮らない）
+##   --sign-log  かんばんの 画面の 高さと こさ：「SIGN t= px= a=」（見えて いる あいだ 0.25 秒ごと）、おわりに「SIGN END
+##             max_part_px=（うすく なりかけた（0〜0.9）コマの いちばん 大きい 高さ）max_px= vh=」
+##   --touch-log  タッチの ボタンと てびき：「TOUCH t= shot= dash= pulse= ghost= over= guide_dy= faded=」（かわった とき）
+##   --yaw=度  はじめの 船の 向きを スタートの 向きから この 度 まわす（ひだりまわりが ＋。16 の 向きで はかる ため）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -112,6 +124,20 @@ func _ready() -> void:
 			_eso_log = true
 		elif a.begins_with("--ease="):
 			_ease = int(a.substr(7))
+		elif a == "--lead-log":
+			_lead_log = true
+		elif a.begins_with("--dark-until="):
+			_dark_until = float(a.substr(13))
+		elif a == "--aim-log":
+			_aim_log = true
+		elif a == "--goal-open":
+			_goal_open = true
+		elif a.begins_with("--yaw="):
+			_yaw = float(a.substr(6))
+		elif a == "--sign-log":
+			_sign_log = true
+		elif a == "--touch-log":
+			_touch_log = true
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -188,7 +214,22 @@ func _ready() -> void:
 		lvl.camera.snap_to_target()
 		for i in 20:
 			await get_tree().physics_frame
+	if _goal_open:
+		for m in lvl.missions:
+			if not m.is_reach():
+				m.current = m.count
+				m.done = true
+		lvl._update_goal_lock()
+		lvl.missions_changed.emit()
+		for i in 2:
+			await get_tree().physics_frame
+	if _yaw != 0.0:
+		p.heading = p.heading.rotated(Vector3.UP, deg_to_rad(_yaw)).normalized()
+		lvl.camera.snap_to_target()
+		await get_tree().physics_frame
 	var t := 0.0
+	if _dark_until > 0.0:
+		RenderingServer.render_loop_enabled = false
 	Game.said.connect(func(text: String): print("SAY t=%5.2f %s" % [_t, text]))
 	_trace(t, "start", p, lvl)
 	var n := 0
@@ -212,6 +253,17 @@ func _ready() -> void:
 				_fight_step(t + get_physics_process_delta_time(), lvl, p, st["keys"])
 			if _eso_log and is_instance_valid(lvl):
 				_eso_step(t + get_physics_process_delta_time(), lvl)
+			if _lead_log and is_instance_valid(lvl):
+				_lead_step(t + get_physics_process_delta_time(), lvl, p)
+			if _aim_log and is_instance_valid(lvl):
+				var aim_now: bool = lvl._aim_now() != null
+				if aim_now != _aim_was:
+					_aim_was = aim_now
+					print("AIM t=%5.2f %s busy=%s" % [t, "in" if aim_now else "out", Game.hud_busy()])
+			if _sign_log and is_instance_valid(lvl):
+				_sign_step(t, lvl)
+			if _touch_log and is_instance_valid(lvl):
+				_touch_step(t, lvl, p)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
@@ -222,6 +274,8 @@ func _ready() -> void:
 			dt_sum += dt
 			t += dt
 			_t = t
+			if _dark_until > 0.0 and t >= _dark_until and not RenderingServer.render_loop_enabled:
+				RenderingServer.render_loop_enabled = true
 			if _shot_events and is_instance_valid(lvl):
 				var sig := _ev_sig(lvl)
 				if sig != ev_sig:
@@ -243,7 +297,7 @@ func _ready() -> void:
 			_trace(t, st["name"] + " END", p, lvl)
 		if not _pilot:
 			_press(st["keys"], false)
-		if _out != "":
+		if _out != "" and RenderingServer.render_loop_enabled:
 			await RenderingServer.frame_post_draw
 			var img := get_viewport().get_texture().get_image()
 			var file := _out.path_join("%02d_%s.png" % [n, st["name"].replace(":", "_").replace("+", "_")])
@@ -256,6 +310,11 @@ func _ready() -> void:
 		print("NOT DONE t=%.2f %s" % [t, _peri_text(lvl) if is_instance_valid(lvl) else ""])
 	if _fight_log and is_instance_valid(lvl):
 		_fight_end(t, lvl)
+	if _lead_log and is_instance_valid(lvl):
+		print("LEAD t=%.2f carry=%d putback=%d pool=%d pool_hearts=%d hearts_lost=%d led=%.1f led_pool=%d" % [t, int(lvl.get("tube_end_backs")),
+			_ll_putbacks, _ll_pool, _ll_pool_hearts, _ll_lost, _ll_led, _ll_led_pool])
+	if _sign_log:
+		_sign_end()
 	if _eso_log and is_instance_valid(lvl) and lvl.get("peristalsis") != null:
 		var pe = lvl.peristalsis
 		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result])
@@ -517,3 +576,119 @@ func _eso_step(t: float, lvl) -> void:
 			print("ZONE t=%5.2f m=%6.1f %s" % [t, pp, "in" if cur["zone"] else "out"])
 	_eso_last = cur
 	_eso_prev = maxf(_eso_prev, pp)
+
+
+## --lead-log（1 コマごと）
+var _lead_log := false
+var _aim_log := false
+var _dark_until := 0.0
+var _aim_was := false
+var _goal_open := false
+var _yaw := 0.0
+var _ll_pos := Vector3.INF
+var _ll_carry := 0
+var _ll_carry_jump := false
+var _ll_putbacks := 0
+var _ll_pool := 0
+var _ll_pool_hearts := 0
+var _ll_lost := 0
+var _ll_hearts := -1
+var _ll_in := false
+var _ll_kind := ""
+var _ll_led := 0.0
+var _ll_led_pool := 0
+func _lead_step(t: float, lvl, p) -> void:
+	var pos: Vector3 = p.global_position
+	var carry := int(lvl.get("tube_end_backs"))
+	if carry != _ll_carry:
+		_ll_carry = carry
+		_ll_carry_jump = true   # はこぶ とびは 0.4 秒 あと（player._respawn の tween）
+		print("CARRY t=%5.2f n=%d" % [t, carry])
+	if _ll_pos != Vector3.INF and pos.distance_to(_ll_pos) > 4.0 and _ll_carry_jump:
+		_ll_carry_jump = false
+	elif _ll_pos != Vector3.INF and pos.distance_to(_ll_pos) > 4.0:
+		_ll_putbacks += 1
+		print("PUTBACK t=%5.2f from=(%.1f, %.1f) to=(%.1f, %.1f)" % [t, _ll_pos.x, _ll_pos.z, pos.x, pos.z])
+	_ll_pos = pos
+	var inside := false
+	for c in lvl.get_children():
+		if c is HazardPool and Vector2(pos.x - c.global_position.x, pos.z - c.global_position.z).length() < float(c.radius):
+			inside = true
+	var kind: String = String(lvl.lead_kind()) if lvl.has_method("lead_kind") else ""
+	if kind != _ll_kind:
+		print("LEADING t=%5.2f %s" % [t, kind if kind != "" else "off"])
+		_ll_kind = kind
+	if kind != "":
+		_ll_led += get_physics_process_delta_time()
+	if inside and not _ll_in:
+		_ll_pool += 1
+		if kind != "":
+			_ll_led_pool += 1
+		print("POOL IN t=%5.2f%s" % [t, " led" if kind != "" else ""])
+	_ll_in = inside
+	if _ll_hearts >= 0 and p.hearts < _ll_hearts:
+		_ll_lost += _ll_hearts - p.hearts
+		if inside:
+			_ll_pool_hearts += _ll_hearts - p.hearts
+	_ll_hearts = p.hearts
+
+
+## --sign-log・--touch-log（1 コマごと）
+var _sign_log := false
+var _touch_log := false
+var _sign_next := 0.0
+var _sign_part_max := 0.0
+var _sign_max := 0.0
+var _touch_last := ""
+func _sign_h(cam: Camera3D, s: Node3D) -> float:
+	var h := 0.0
+	var off := 0.0
+	if s is Sprite3D:
+		if (s as Sprite3D).texture == null:
+			return 0.0
+		h = (s as Sprite3D).texture.get_height() * (s as Sprite3D).pixel_size
+		off = (s as Sprite3D).offset.y * (s as Sprite3D).pixel_size
+	elif s is Label3D:
+		h = (s as Label3D).font_size * (s as Label3D).pixel_size * 1.4
+	var up := cam.global_transform.basis.y.normalized()
+	var c := s.global_position + up * off
+	if cam.is_position_behind(c + up * h * 0.5) or cam.is_position_behind(c - up * h * 0.5):
+		return 0.0
+	return absf(cam.unproject_position(c + up * h * 0.5).y - cam.unproject_position(c - up * h * 0.5).y)
+
+
+func _sign_step(t: float, lvl) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	for s in lvl.signs:
+		if not is_instance_valid(s) or not s.visible:
+			continue
+		var a: float = (s.get("modulate") as Color).a
+		if a <= 0.0:
+			continue
+		var px := _sign_h(cam, s)
+		_sign_max = maxf(_sign_max, px)
+		if a < 0.9:
+			_sign_part_max = maxf(_sign_part_max, px)
+		if t >= _sign_next:
+			print("SIGN t=%5.2f px=%5.1f a=%.2f d=%.1f" % [t, px, a, cam.global_position.distance_to(s.global_position)])
+	if t >= _sign_next:
+		_sign_next = t + 0.25
+
+
+func _sign_end() -> void:
+	print("SIGN END max_part_px=%.1f max_px=%.1f vh=%.0f" % [_sign_part_max, _sign_max, get_viewport().get_visible_rect().size.y])
+
+
+func _touch_step(t: float, lvl, p) -> void:
+	var tc = Game.touch_controls
+	var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
+	var line := "shot=%s dash=%s pulse=%s ghost=%s over=%s guide_dy=%s faded=%s" % [
+		tc.get("offer_shot") if tc != null else null, tc.get("offer_dash") if tc != null else null,
+		tc.get("pulse_on") if tc != null else null, tc.get("ghost_on") if tc != null else null,
+		p.get("arrow_over"), roundf(float(g.get("yield_dy"))) if g != null and g.get("yield_dy") != null else null,
+		g.get("yield_faded") if g != null else null]
+	if line != _touch_last:
+		_touch_last = line
+		print("TOUCH t=%5.2f %s" % [t, line])
