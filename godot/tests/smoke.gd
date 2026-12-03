@@ -154,6 +154,7 @@ func _ready() -> void:
 				if _only_ep == "" or id == _only_ep:
 					await _run_episode(id)
 			await _check_flow_look()
+			await _check_reward_pages()
 		if _only_place == "" and _only_ep == "":
 			await _check_skip()
 			await _check_title()
@@ -12251,3 +12252,299 @@ func _check_chip_wait() -> void:
 	lvl.camera.set_physics_process(true)
 	Game.unload_level()
 	await get_tree().process_frame
+
+
+
+# ---------------------------------------------------------------- ほうびの 画面（3 回目の 見なおし 4b・pack D）
+## 1. みちの ちず（1〜3 話の どの みちも、スタンプ なし・tier 1〜3）：地図の 上の ふだは「つぎは ここ」だけ、スタンプの しるし・
+##    とまった 船・つぎの 輪・ふだが かさならず 地図の ふちに つかない。ならびの ふだ（いま ここ・つぎは ここ・スタンプの ことば）が
+##    かさならず わくから 12 px。スタンプの ことばは ならびに あって 見える。はじめて とった スタンプは 地図と ならびで いっしょに ぽんと 出る
+## 2. みつけた ものしりカード：1・2・3・5・6・8 まい、挿絵・3D の 絵、みじかい・ながい だいめいで、タイルは いつも 同じ 大きさ、
+##    絵は PIC（みじかい 辺 170 px いじょう）で 挿絵は 見える ところを 比の まま、まだ 開いて いない しるしは 開くと 消える
+## 3. かいけつの 段：見える 患者の 高さ 450 px いじょう、パネルの 中、げんいんの 絵（挿絵が ある とき）、主ボタンの 位置は 前と 同じ
+func _check_reward_pages() -> void:
+	var keep: Dictionary = SaveData.data.duplicate(true)
+	await _check_hop_tags()
+	await _check_found_tiles()
+	await _check_solved_page()
+	SaveData.data = keep
+	Game.last_pass = {}
+	Game.show_episode_select()
+	await get_tree().process_frame
+
+
+func _check_hop_tags() -> void:
+	var n := 0
+	for id in EpisodeDB.ids():
+		var ep := EpisodeDB.get_episode(id)
+		for i in range(-1, EpisodeDB.scene_count(id) - 1):
+			var to := EpisodeDB.next_scene(ep, i, i < 0)
+			if to < 0 or (i < 0 and not EpisodeDB.has_pass(ep)):
+				continue
+			var tiers: Array = [0] if i < 0 else [0, 1, 2, 3]
+			for tier in tiers:
+				SaveData.reset()
+				SaveData.set_setting("volume", 0.0)
+				var place: String = ep["scenes"][maxi(i, 0)]["place"]
+				var kind := "saliva" if place == "mouth" else "wave"
+				if tier > 0:
+					SaveData.record_pass(id, i, {"kind": kind, "tier": tier, "value": [0, 1, 3][tier - 1]})
+				Game.last_pass = {}
+				Game.start_episode(id, "hop", i)
+				var scr = await _ui_art_unlocked()
+				var tag := "%s hop%d tier%d" % [id, i, tier]
+				if not (scr is HopScreen):
+					_fail("reward pages: %s の みちの ちずが 出ない" % tag)
+					continue
+				scr.freeze_at(1.0)
+				for k in 3:
+					await get_tree().process_frame
+				_hop_tags_ok(scr, tag, tier, kind)
+				n += 1
+	# はじめて とった スタンプ：地図の しるしと ならびの ふだが いっしょに ぽんと 出る（出る 前は どちらも 見えない）
+	var ep2 := EpisodeDB.get_episode("ep02")
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.last_pass = {"scene": 1, "result": {"kind": "wave", "tier": 3, "value": 3}, "new": true, "better": true}
+	var h = HopScreen.new()
+	h.setup(ep2, 1, EpisodeDB.next_scene(ep2, 1, false))
+	Game._set_screen(h)
+	await get_tree().process_frame
+	h.freeze_at(0.01)
+	await get_tree().process_frame
+	var box: Control = h.line.stamp_box
+	if box == null or h.stamp_label == null:
+		_fail("reward pages: はじめての スタンプに ならびの ふだが ない")
+	else:
+		if box.visible or h.stamp_pop() > 0.0:
+			_fail("reward pages: はじめての スタンプの ふだが ぽんと おちる 前から 見えて いる")
+		h.freeze_at(minf((HopScreen.STAMP_AT + 1.0) / h.rest_time(), 1.0))
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not box.is_visible_in_tree() or absf(box.scale.x - 1.0) > 0.05 or absf(h.stamp_pop() - 1.0) > 0.05:
+			_fail("reward pages: はじめての スタンプの ふだが ぽんと おちた あと 見えない（見える %s・大きさ %s）" % [box.is_visible_in_tree(), box.scale])
+	Game.last_pass = {}
+	_info("reward pages: route map tags apart on %d screens（地図は「つぎは ここ」だけ、ことばは ならびに）" % n)
+
+
+## みちの ちず 1 まい：ふだ・しるしの かさなり（hop.tag_problems）と、地図に「いま ここ」・スタンプの ことばが 無い こと、
+## スタンプの ことばは ならびに 見えて いる こと、さいごに 描いた 船が tag_problems の とまった 船の 箱と 合う こと
+func _hop_tags_ok(scr, tag: String, tier: int, kind: String) -> void:
+	var p: String = scr.tag_problems()
+	if p != "":
+		_fail("reward pages: %s: %s" % [tag, p])
+	if not scr.fits():
+		_fail("reward pages: %s: %s" % [tag, scr.overflow()])
+	var map := Rect2(scr._map.get_global_rect())
+	for l in scr.find_children("*", "Label", true, false):
+		var lb := l as Label
+		if not lb.is_visible_in_tree() or not map.intersects(lb.get_global_rect()):
+			continue
+		var tx := String(lb.text).replace(T.WJ, "")
+		if tx == "いま ここ" or (tier > 0 and tx == EpisodeDB.result_word({"kind": kind, "tier": tier})):
+			_fail("reward pages: %s: 地図の 上に「%s」の 字が ある（ならびに 出す はず）" % [tag, tx])
+	if tier > 0:
+		var want := EpisodeDB.result_word({"kind": kind, "tier": tier})
+		var sl: Label = scr.stamp_label
+		if sl == null or not sl.is_visible_in_tree() or String(sl.text).replace(T.WJ, "") != want:
+			_fail("reward pages: %s: ならびに スタンプの ことば「%s」が 見えない" % [tag, want])
+		elif not Rect2(scr.line.get_global_rect()).encloses(sl.get_global_rect()):
+			_fail("reward pages: %s: スタンプの ことばが ならびの 外" % tag)
+		var sr: Rect2 = scr.stamp_rect()
+		if sr.size.x > 2.0 * HopScreen.STAMP_R * 1.45 + 1.0:
+			_fail("reward pages: %s: 地図の スタンプが 大きい（%.0f px）" % [tag, sr.size.x])
+	var drawn: Rect2 = scr.ship_rect
+	var rest: Rect2 = scr.rest_ship_rect()
+	if drawn.size.x < 1.0 or not rest.grow(1.0).encloses(drawn):
+		_fail("reward pages: %s: とまった 船 %s が しらべの 箱 %s の 外" % [tag, drawn, rest])
+
+
+func _check_found_tiles() -> void:
+	var cases: Array = [["mouth", 1], ["stomach", 2], ["mouth", 3], ["intestine", 5], ["esophagus", 6], ["esophagus", 8], ["vessel", 0], ["lungs", 0], ["brain", 0], ["nose", 0], ["heart2", 0], ["heart", 0]]
+	var sizes := {}
+	var art_seen := 0
+	var model_seen := 0
+	for c in cases:
+		var sid: String = c[0]
+		if not StageDB.stage_ids().has(sid):
+			continue
+		var keys: Array = StageDB.get_stage(sid)["cards"].keys().filter(func(k): return k != "stage")
+		keys.append("stage")
+		if int(c[1]) > 0:
+			keys = keys.slice(0, int(c[1]))
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		for k in keys:
+			SaveData.find_card(sid, k)
+		var scr = CardsScreen.new()
+		scr.setup(sid, keys)
+		Game._set_screen(scr)
+		scr = await _ui_art_unlocked()
+		for i in 2:
+			await get_tree().process_frame
+		var tag := "%s %d まい" % [sid, keys.size()]
+		if not scr.fits():
+			_fail("reward pages: カード %s: %s" % [tag, scr.overflow()])
+		for i in scr.tiles.size():
+			var b: Button = scr.tiles[i]
+			sizes[b.size] = tag
+			var pic: Control = scr.pictures[i]
+			if pic.size != CardsScreen.PIC or minf(pic.size.x, pic.size.y) < 170.0:
+				_fail("reward pages: カード %s の %s の 絵が %s（%s）" % [tag, keys[i], pic.size, CardsScreen.PIC])
+			var tr := pic as TextureRect
+			if tr != null:
+				art_seen += 1
+				var at := tr.texture as AtlasTexture
+				if at == null or not tr.has_meta("ink_region") or at.region != tr.get_meta("ink_region") or tr.stretch_mode != TextureRect.STRETCH_KEEP_ASPECT_CENTERED:
+					_fail("reward pages: カード %s の %s の 挿絵が 見える ところを 比の まま 出して いない" % [tag, keys[i]])
+				else:
+					# 絵の 見える ところが 絵の 箱の みじかい 辺 いっぱい（どちらかの 辺が 箱に つく）
+					var k := minf(pic.size.x / at.region.size.x, pic.size.y / at.region.size.y)
+					var shown := at.region.size * k
+					if absf(shown.x - pic.size.x) > 1.0 and absf(shown.y - pic.size.y) > 1.0:
+						_fail("reward pages: カード %s の %s の 挿絵が 箱に 合って いない（%s / %s）" % [tag, keys[i], shown, pic.size])
+			else:
+				model_seen += 1
+				if pic.has_meta("pic_size") and Vector2(pic.get_meta("pic_size")) != CardsScreen.PIC:
+					_fail("reward pages: カード %s の %s の 3D の 絵の 大きさが %s" % [tag, keys[i], pic.get_meta("pic_size")])
+			var mark = scr.new_marks[i]
+			if mark == null or not (mark as Control).is_visible_in_tree():
+				_fail("reward pages: カード %s の %s に まだ 開いて いない しるしが ない" % [tag, keys[i]])
+			elif not Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses((mark as Control).get_global_rect()):
+				_fail("reward pages: カード %s の しるしが 画面の 外" % tag)
+			elif (mark as Control).get_global_rect().intersects(pic.get_global_rect().grow(-2.0)) and tr != null:
+				var drawn := _texture_rect_drawn(tr)
+				if (mark as Control).get_global_rect().intersects(drawn):
+					_fail("reward pages: カード %s の %s の しるしが 絵に かかる" % [tag, keys[i]])
+			var tl: Label = scr._titles[i]
+			if String(tl.text).split("\n").size() > CardsScreen.TITLE_LINES:
+				_fail("reward pages: カード %s の %s の だいめいが %d 行" % [tag, keys[i], String(tl.text).split("\n").size()])
+		# 開くと しるしが 消える
+		if scr.tiles.size() > 0:
+			scr.open(0)
+			for i in 30:
+				await get_tree().process_frame
+			if scr.popup != null:
+				scr.popup.close()
+			for i in 30:
+				await get_tree().process_frame
+			if scr.new_marks[0] != null:
+				_fail("reward pages: カード %s：開いた カードの しるしが 消えない" % tag)
+	if sizes.size() != 1:
+		_fail("reward pages: タイルの 大きさが ひとつで ない：%s" % [sizes])
+	if art_seen == 0 or model_seen == 0:
+		_fail("reward pages: 挿絵 %d・3D の 絵 %d（どちらも 見る はず）" % [art_seen, model_seen])
+	_info("reward pages: found-card tiles %s in every count（挿絵 %d・3D %d）" % [sizes.keys(), art_seen, model_seen])
+
+
+## TextureRect（KEEP_ASPECT_CENTERED）が 絵を 描く 四角（画面の 座標）
+func _texture_rect_drawn(tr: TextureRect) -> Rect2:
+	var ts := Vector2(tr.texture.get_width(), tr.texture.get_height())
+	var k := minf(tr.size.x / ts.x, tr.size.y / ts.y)
+	var d := ts * k
+	var g := tr.get_global_rect()
+	return Rect2(g.position + (g.size - d) * 0.5, d)
+
+
+const SOLVED_BUTTON := Rect2(728, 572, 340, 76)   # かいけつの 段の 主ボタン（この 波の 前と 同じ 場所。--rects で はかった）
+func _check_solved_page() -> void:
+	var seen := []
+	for id in EpisodeDB.ids():
+		var ep := EpisodeDB.get_episode(id)
+		for hit in [false, true]:
+			SaveData.reset()
+			SaveData.set_setting("volume", 0.0)
+			var guess := ""
+			if hit:
+				for ch in ep["guess"]["choices"]:
+					if ch.get("hit", false):
+						guess = ch["place"]
+			Game.start_episode(id, "karte", 0, guess)
+			var k = await _ui_art_unlocked()
+			for i in 20:
+				await get_tree().process_frame   # ぽよんと 出おわる まで
+			var tag := "%s%s" % [id, " あたり" if hit else ""]
+			if not (k is KarteScreen) or k.step != 0:
+				_fail("reward pages: %s の かいけつの 段が 出ない" % tag)
+				continue
+			if not k.fits():
+				_fail("reward pages: %s の かいけつの 段が パネルに 入らない" % tag)
+			var body: Control = k.solved_body
+			var panel := Rect2(k.panel.get_global_rect())
+			var vis_h := 0.0
+			if body is TextureRect and (body as TextureRect).texture != null:
+				var drawn := _texture_rect_drawn(body as TextureRect)
+				vis_h = drawn.size.y
+				if not ((body as TextureRect).texture is AtlasTexture):
+					_fail("reward pages: %s の 患者の 絵が 見える ところだけ に なって いない" % tag)
+				if not panel.encloses(drawn):
+					_fail("reward pages: %s の 患者が パネルから はみ出す（%s・%s）" % [tag, drawn, panel])
+			elif body != null:
+				vis_h = body.size.y   # コードの 人（絵が 無い とき）
+			if vis_h < 450.0:
+				_fail("reward pages: %s の 見える 患者の 高さが %.0f px（450 いじょう）" % [tag, vis_h])
+			var want := KarteScreen.culprit_pic(ep)
+			if want != "":
+				var cp: Control = k.solved_culprit
+				var pic: TextureRect = cp.find_child("CulpritPicture", true, false) if cp != null else null
+				if pic == null or not pic.is_visible_in_tree() or not panel.encloses(cp.get_global_rect()):
+					_fail("reward pages: %s の げんいんの 絵（%s）が ない" % [tag, want])
+				elif not ((pic.texture as AtlasTexture) != null and (pic.texture as AtlasTexture).atlas == T.art("cards/card_" + want)):
+					_fail("reward pages: %s の げんいんの 絵が %s の 挿絵で ない" % [tag, want])
+				elif cp.get_global_rect().intersects(get_viewport().gui_get_focus_owner().get_global_rect()):
+					_fail("reward pages: %s の げんいんの 絵が 主ボタンに かかる" % tag)
+				else:
+					# 押せない かざりは 押せる タイルの 見た目に しない（わくの ある ふだは ものしりカードの タイルと 同じ に 見える）
+					var why := _looks_pressable(cp)
+					if why != "":
+						_fail("reward pages: %s の げんいんの 絵が 押せる タイルに 見える（%s）" % [tag, why])
+			var fo := get_viewport().gui_get_focus_owner()
+			if fo == null or not (fo is Button) or Rect2(fo.get_global_rect()).position.distance_to(SOLVED_BUTTON.position) > 1.0 or Rect2(fo.get_global_rect()).size.distance_to(SOLVED_BUTTON.size) > 1.0:
+				_fail("reward pages: %s の 主ボタンが うごいた（%s。前は %s）" % [tag, fo.get_global_rect() if fo != null else "なし", SOLVED_BUTTON])
+			seen.append("%s %.0fpx%s" % [tag, vis_h, " +" + want if want != "" else ""])
+	# 全身の 絵が 無い 患者（コードの 人）でも 450 px いじょう（あとの 話の 患者に 絵が まだ 無い とき）
+	var ep1 := EpisodeDB.get_episode("ep01")
+	var pa: String = ep1["patient"]
+	T.art_off.assign(["%s_fullbody_happy" % pa, "%s_face_happy" % pa])
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.start_episode("ep01", "karte", 0, "")
+	var k0 = await _ui_art_unlocked()
+	for i in 20:
+		await get_tree().process_frame
+	if not (k0 is KarteScreen) or k0.step != 0 or k0.solved_body == null:
+		_fail("reward pages: 絵の ない 患者の かいけつの 段が 出ない")
+	else:
+		var cb: Control = k0.solved_body
+		if cb is TextureRect:
+			_fail("reward pages: 絵を けしても 患者が 絵（%s）" % (cb as TextureRect).texture)
+		elif cb.size.y < 450.0:
+			_fail("reward pages: 絵の ない 患者（コードの 人）が %.0f px（450 いじょう）" % cb.size.y)
+		elif not k0.fits():
+			_fail("reward pages: 絵の ない 患者の かいけつの 段が パネルに 入らない（いる 大きさ %s）" % k0.panel.get_combined_minimum_size())
+		elif not Rect2(k0.panel.get_global_rect()).encloses(cb.get_global_rect()):
+			_fail("reward pages: 絵の ない 患者が パネルから はみ出す（%s・%s）" % [cb.get_global_rect(), k0.panel.get_global_rect()])
+		elif get_viewport().gui_get_focus_owner() == null or Rect2(get_viewport().gui_get_focus_owner().get_global_rect()).position.distance_to(SOLVED_BUTTON.position) > 1.0:
+			_fail("reward pages: 絵の ない 患者の かいけつの 段で 主ボタンが うごいた（%s）" % (get_viewport().gui_get_focus_owner().get_global_rect() if get_viewport().gui_get_focus_owner() != null else "なし"))
+		else:
+			seen.append("コードの 人 %.0fpx" % cb.size.y)
+	T.art_off.clear()
+	_info("reward pages: solved page %s" % ", ".join(PackedStringArray(seen)))
+
+
+## 押せない 物が 押せる タイル・ボタンに 見えるか（""＝見えない）：ボタン・フォーカスが とまる・わくの 線が ある 箱
+func _looks_pressable(c: Control) -> String:
+	for n in [c] + c.find_children("*", "Control", true, false):
+		var x := n as Control
+		if x is BaseButton:
+			return "%s が ボタン" % x.name
+		if x.focus_mode != Control.FOCUS_NONE:
+			return "%s に フォーカスが とまる" % x.name
+		if x is PanelContainer:
+			var sb := (x as PanelContainer).get_theme_stylebox("panel")
+			var flat := sb as StyleBoxFlat
+			if flat != null and flat.border_width_top + flat.border_width_left > 0:
+				return "%s に わくの 線（%d px）" % [x.name, flat.border_width_top]
+			if T.is_slice(sb):
+				return "%s が わくの 絵" % x.name
+	return ""

@@ -49,6 +49,7 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +t<N>   たびの 画面の 動きを N ％ の 所で 止める（+t0 はじめ、+t50 とちゅう、+t100 おわり）
 ##   +hover／+hold  フォーカスの ある ボタンに マウスを のせる／押した まま に して 撮る（ボタンの 見た目）
 ##   +nobanner  おいわいの かざり（result_banner）を 無い ことに して 撮る（絵が 無い ときの 形。T.art_off）
+##   +noportrait 患者の 全身と 顔の 絵を 無い ことに して 撮る（コードの 人。かいけつの 段 karte:ep01+noportrait）
 ##   +hearts<N>／+mdone／+paused  場面・場所で：のこりの ハートを N こ／さいしょの ミッションを おえた ことに／ポーズ（mouth+hearts1+mdone）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
 
@@ -90,6 +91,11 @@ func _ready() -> void:
 		flags.remove_at(0)
 		_reset(touch or flags.has("touch"))
 		T_UI.art_off.assign(["result_banner"] if flags.has("nobanner") else [])
+		if flags.has("noportrait"):
+			for who in ["hana", "papa", "kenta", "jiji"]:
+				for mood in ["happy", "sick", "normal"]:
+					T_UI.art_off.append("%s_fullbody_%s" % [who, mood])
+					T_UI.art_off.append("%s_face_%s" % [who, mood])
 		if not await _setup(stage, flags):
 			code = 1
 			continue

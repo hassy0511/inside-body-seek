@@ -140,22 +140,53 @@ func _main_button(text: String, cb: Callable, parent: Control = null) -> void:
 
 
 # ---------------------------------------------------------------- 段 0：かいけつ
-## 左に げんきに なった 患者の 全身（絵が 無ければ コードの 上半身）、右に リボンの 見出し・だいめい・おれいの ふきだし
-const SOLVED_BODY := Vector2(290, 435)
+## 左に げんきに なった 患者の 全身（大きく。絵の 見える ところだけを 切りだす：T.trim_to_ink。前は 1200×1800 の 絵を
+## 290×435 の 箱に 入れて、見える 人は 330 px だった）。右の 列：リボンの 見出し・だいめい・患者の 名前と おれいの
+## ふきだし（顔の よこ）・よそうの ひとこと。下の だんに 子どもが あいてに した もの（げんいんの ものしりカードの 挿絵と
+## カードの だいめい。挿絵が ある ときだけ：culprit_pic）と 主ボタン（右下。前と 同じ 場所）。
+## 新しい 文や「なおった」などの しるしは 出さない（は（歯）を なおすのは はいしゃさん。話の 中で 言った こと だけ）
+const SOLVED_BODY := Vector2(250, 465)   # 絵が 無い ときの コードの 人の 箱（テストの 450 px いじょう。はば 256 より 広いと 右の 列が おされて パネルが 940 を こえ、主ボタンが うごく。前の 290×435 でも こえて いた）
+const SOLVED_BODY_H := 540.0             # 全身の 絵の 見える 人の 高さ
+const CULPRIT_PIC := Vector2(176, 128)
+const CULPRIT_HALO := Color(1.0, 0.88, 0.72)   # げんいんの 絵の うしろの まるい ひかり（わくの ない かざり）
 const RIBBON_SIZE := Vector2(400, 80)
 const RIBBON_INK := Color("8C5A1F")   # リボンの 上の 字（card.gd と 同じ。ピンクは リボンの 黄色の 上で うすい）
+var solved_body: Control = null       # テストが 見る
+var solved_culprit: Control = null    # げんいんの 絵の ふだ（無ければ null。テストが 見る）
+
+
+## げんいんの ものしりカード（"<場所 id>_<キー>"。無ければ ""）：さいごの 場面の あとの はなしで さいしょに 絵を 出す ページの "pic"
+## （げんいんを 言う ページ。1 話 むしばきん・2 話 ピロリきん・3 話 あくだまきん）。挿絵が 無い カードは ""
+static func culprit_pic(e: Dictionary) -> String:
+	var scenes: Array = e.get("scenes", [])
+	if scenes.is_empty():
+		return ""
+	var a: Dictionary = scenes[scenes.size() - 1].get("after", {})
+	for key in ["lines", "lines_hit"]:
+		for l in a.get(key, []):
+			var pic := String((l as Dictionary).get("pic", ""))
+			if pic != "" and T.art("cards/card_" + pic) != null:
+				return pic
+	return ""
+
+
 func _show_solved() -> void:
 	Sfx.play("jingle_karte")   # カルテ かんせいの 短い 曲（音楽の 上に）
 	var k: Dictionary = ep["karte"]
 	var who: Dictionary = EpisodeDB.speaker(ep["patient"])
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 24)
+	row.add_theme_constant_override("separation", 28)
 	_vb.add_child(row)
 	var body := T.portrait(ep["patient"], "happy", SOLVED_BODY, who["color"], true)
 	body.name = "SolvedBody"
+	if body is TextureRect:
+		var aspect := T.trim_to_ink(body as TextureRect)
+		body.custom_minimum_size = Vector2(roundf(SOLVED_BODY_H * aspect), SOLVED_BODY_H)
+		body.size = body.custom_minimum_size
 	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(body)
+	solved_body = body
 	_pop(body, 0.1)
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -168,12 +199,11 @@ func _show_solved() -> void:
 	col.add_child(head)
 	_add_ribbon(head)
 	col.add_child(T.label(_title(), 26, T.INK, HORIZONTAL_ALIGNMENT_CENTER))
-	var sp := Control.new()
-	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(sp)
 	if k.has("thanks"):
+		# 名前と ふきだしは 見出しの すぐ 下（患者の 顔の よこ。前は 見出しの 下に 100 px の あき）
 		col.add_child(T.label(who["name"], 20, (who["color"] as Color).darkened(0.45)))
 		var bubble := PanelContainer.new()
+		bubble.name = "SolvedBubble"
 		bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_%s_9" % ep["patient"], T.rounded(Color.WHITE, 22, 4, who["color"])))
 		bubble.add_child(T.body(k["thanks"], 30))
 		col.add_child(bubble)
@@ -181,11 +211,72 @@ func _show_solved() -> void:
 		var hit := T.body("★ きみの さいしょの よそう、あたっていたね！", 24, Color(0.75, 0.5, 0.1), false)
 		hit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		col.add_child(hit)
-	var sp2 := Control.new()
-	sp2.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(sp2)
-	_main_button("カルテを かく ▶", func(): _go(1), col)
-	(col.get_child(col.get_child_count() - 1) as Control).size_flags_horizontal = Control.SIZE_SHRINK_END   # 主ボタンは 右の 列の 右下
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(sp)
+	# 下の だん：げんいんの 絵（ひだり）と 主ボタン（みぎ下。前と 同じ 場所）
+	var bottom := HBoxContainer.new()
+	bottom.name = "SolvedBottom"
+	bottom.add_theme_constant_override("separation", 16)
+	col.add_child(bottom)
+	solved_culprit = _culprit_card()
+	if solved_culprit != null:
+		bottom.add_child(solved_culprit)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(fill)
+	_main_button("カルテを かく ▶", func(): _go(1), bottom)
+	var btn := bottom.get_child(bottom.get_child_count() - 1) as Control
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_END   # 主ボタンは 右の 列の 右下
+	btn.size_flags_vertical = Control.SIZE_SHRINK_END
+
+
+## げんいんの 絵の ふだ：ものしりカードの 挿絵（見える ところだけ。比の まま）と カードの だいめい。挿絵が 無ければ null
+func _culprit_card() -> Control:
+	var pic_name := culprit_pic(ep)
+	if pic_name == "":
+		return null
+	var at := pic_name.find("_")
+	var sid := pic_name.substr(0, at)
+	var key := pic_name.substr(at + 1)
+	var tr := T.art_rect("cards/card_" + pic_name, CULPRIT_PIC)
+	if tr == null:
+		return null
+	T.trim_to_ink(tr)
+	tr.name = "CulpritPicture"
+	var p := PanelContainer.new()
+	p.name = "SolvedCulprit"
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# わくの ある ふだに しない：ものしりカードの タイル（押せる）と 同じ 見た目だと、押しても 何も おきない ものを 押させる。
+	# わくなしで、絵の うしろに うすい まるい ひかり（かざり）。箱の 大きさは わくの あった ときと 同じ（余白は そのまま）
+	var sb := StyleBoxEmpty.new()
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 6
+	p.add_theme_stylebox_override("panel", sb)
+	var halo := Control.new()
+	halo.name = "CulpritHalo"
+	halo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	halo.show_behind_parent = true
+	halo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	halo.draw.connect(func():
+		var c := halo.size * 0.5
+		var r := minf(halo.size.x, halo.size.y) * 0.5 + 6.0
+		halo.draw_circle(c, r, CULPRIT_HALO)
+		halo.draw_circle(c, r * 0.8, CULPRIT_HALO.lightened(0.35)))
+	tr.add_child(halo)
+	p.size_flags_vertical = Control.SIZE_SHRINK_END
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(vb)
+	vb.add_child(tr)
+	var title := String(StageDB.card(sid, key).get("title", ""))
+	var tl := T.label(title, 22, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+	tl.name = "CulpritTitle"
+	vb.add_child(tl)
+	return p
 
 
 ## 見出しの うしろの リボンの 絵（ribbon_card。字の 子で、字の 箱は 変えない）。絵が 無ければ 何も しない（前の ピンクの 字）

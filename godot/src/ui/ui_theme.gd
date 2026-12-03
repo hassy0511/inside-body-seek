@@ -581,6 +581,30 @@ static func ink_rect(img: Image) -> Rect2:
 	return Rect2(a, b - a)
 
 
+## 絵の 見える ところ（ink_rect）だけを 切りだして 出す（TextureRect の 絵を AtlasTexture に かえる）。比は かえない
+## （stretch_mode は そのまま。KEEP_ASPECT_CENTERED なら のばさない）。返すのは 見える ところの はば ÷ 高さ
+## （絵が 無い・見える ところが 無い ときは 何も しないで 絵の まま の 比）。しらべた 四角は 絵ごとに おぼえる。
+## みつけた カードの タイル・カルテの かいけつの 段が 使う（カルテえらびの _trim_body と 同じ 考え）
+static var _ink_cache := {}
+static func trim_to_ink(tr: TextureRect) -> float:
+	if tr == null or tr.texture == null:
+		return 1.0
+	var src: Texture2D = tr.texture
+	if src is AtlasTexture:
+		return src.get_width() / maxf(src.get_height(), 1.0)
+	var key := src.resource_path if src.resource_path != "" else str(src.get_instance_id())
+	if not _ink_cache.has(key):
+		var used := ink_rect(src.get_image())
+		_ink_cache[key] = used if used.has_area() else Rect2(Vector2.ZERO, src.get_size())
+	var region: Rect2 = _ink_cache[key]
+	var at := AtlasTexture.new()
+	at.atlas = src
+	at.region = region
+	tr.texture = at
+	tr.set_meta("ink_region", region)
+	return region.size.x / maxf(region.size.y, 1.0)
+
+
 ## ポップアップ（ものしりカード・ずかんの カルテ・ポーズ・タイトルの かくにん）の うしろを くらく する 幕。
 ## 色を まぜる（こい 茶色を 45 ％ かさねる）と クリーム色の へやが 茶色っぽい 灰色に にごった。かけ算で くらく すると
 ## へやの 色（カーテンの 黄色・タイルの 赤）は 色の まま 少し くらく なる。かける 色は 灰色（r・g・b が 同じ）：

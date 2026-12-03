@@ -5,9 +5,13 @@ extends "res://src/ui/flow_screen.gd"
 ## 右には とおる 場所の ならび（route_line.gd）と ピコの ひとこと（EpisodeDB.hop_say）。ボタン 1 つで 進む。
 ## from ＝ -1 は 入口（遊びなおしで「とおりみちを とばす」を えらんだ とき：入口から さいしょの ふつうの 場面へ）。
 ## - ボタンは はじめから 押せて フォーカスが ある。動きの とちゅうでも よい。時間で 勝手に 進まない
-## - とおる 遊びの けっか（A5）が ある 場面の あとは、おえた 場所の 点の よこに スタンプ（D1。コードで 描く まるい バッジ：
-##   なみ／しずくの しるし・ことば。いちばん よい tier 3 は あかるく ひかる）。いま おえた けっかが はじめて・前より よい ときは
-##   ぽんと おちて 音（stamp）。いま おえた けっかが 無い とき（つづきから）は のこって いる いちばん よい けっかを 音 なしで
+## - とおる 遊びの けっか（A5）が ある 場面の あとは、おえた 場所の 点の よこに スタンプ（D1。コードで 描く まるい しるし：
+##   なみ／しずく。いちばん よい tier 3 は あかるく ひかる）。ことばは 地図に 出さず、右の ならびの その 場所の 下（route_line の
+##   スタンプの 段）。いま おえた けっかが はじめて・前より よい ときは 地図の しるしと ならびの ふだが いっしょに ぽんと おちて
+##   音（stamp）。いま おえた けっかが 無い とき（つづきから）は のこって いる いちばん よい けっかを 音 なしで
+## - 地図の 上の ふだは「つぎは ここ」だけ（いまの 場所は 船が 言う。前は「いま ここ」・スタンプの ことば・「つぎは ここ」が
+##   150 px に かさなり、船が「いま ここ」の さいごの 字を かくした）。スタンプの しるしは ふだ・とまった 船・つぎの 輪・
+##   ほかの 点に かからない 向きに 置く（stamp_center）。テストは tag_problems() で 見る
 ## - つぎの 場所が 2 だんめ いじょう：とおる 場所の ならびの つぎの 場所の 下に だんの しるし（route_line の pips）、
 ##   ピコの ひとことに その だんの 新しい こと（EpisodeDB.hop_say の twist）
 
@@ -25,7 +29,9 @@ const MAP_SIZE := Vector2(560, 560)
 const PANEL_X := 600.0
 const ROW_POS := Vector2(600, 34)
 const ROW_SIZE := Vector2(580, 200)
+const ROW_STAMP_H := 228.0   # スタンプの 段が ある ときの ならびの 高さ
 const BUBBLE_POS := Vector2(600, 250)
+const BUBBLE_GAP := 4.0      # ならびの 下から ふきだしまで（スタンプの 段が ある とき。5 行の ふきだしが 主ボタンの 上に 入る）
 const BUBBLE_W := 580.0
 const SPEED := 150.0        # ミクロごうの 速さ（px／秒）
 const SMALL := 0.5
@@ -46,8 +52,8 @@ var _bubble: PanelContainer
 var _all := PackedVector2Array()    # みち 全体（入れ物の 中の 座標）
 var _hop := PackedVector2Array()    # いまから 動く ところ（from → to）
 var _done_i := 0                    # _all の 中で ここまでは とおった
-var _now_chip: PanelContainer
 var _next_chip: PanelContainer
+var _row: PanelContainer
 var _t := 0.0
 var _frozen := false
 var _heading := 0.0
@@ -56,9 +62,9 @@ var _flip := 1.0
 var stamp: Dictionary = {}
 var stamp_fresh := false
 var stamp_loud := false
-var stamp_label: Label = null
+var stamp_label: Label = null   # スタンプの ことば（ならびの ふだの 中。テストが 見る）
 var _stamp_played := false
-const STAMP_R := 30.0
+const STAMP_R := 18.0          # 地図の 上の しるしの 半径（ふちを 入れて 約 40 px。前は 30 ＋ ことばの ふだ）
 const STAMP_AT := 0.35         # ぽんと おちる 時刻（秒）
 
 
@@ -95,37 +101,19 @@ func _ready() -> void:
 	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx.draw.connect(_draw_fx)
 	box.add_child(_fx)
-	# 地図の 上の ふだ：「いま ここ」は 点の ひだり、「つぎは ここ」は 点の みぎ（2 つの 点が ちかくても 重ならない）
-	_now_chip = _chip("いま ここ", YELLOW, YELLOW.darkened(0.3), T.INK)
-	box.add_child(_now_chip)
+	# 地図の 上の ふだ：「つぎは ここ」だけ。点の みぎ（とまった 船は 点の 上に うかぶ）
 	_next_chip = _chip("つぎは ここ", BLUE, BLUE.darkened(0.3), Color.WHITE)
 	box.add_child(_next_chip)
-	# 船（_fx）は「いま ここ」「つぎは ここ」の ふだより 上に 描く
+	# 船（_fx）は「つぎは ここ」の ふだより 上に 描く
 	box.move_child(_fx, _next_chip.get_index())
 	_place_chips()
-	if not stamp.is_empty():
-		var word := EpisodeDB.result_word(stamp)
-		if word != "":
-			stamp_label = T.label(word, 20, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
-			stamp_label.name = "StampWord"
-			var sb := T.rounded(RouteLine.stamp_color(int(stamp["tier"])).lightened(0.35), 12, 2, RouteLine.EDGE)
-			sb.content_margin_left = 8
-			sb.content_margin_right = 8
-			var wp := PanelContainer.new()
-			wp.name = "StampWordBox"
-			wp.add_theme_stylebox_override("panel", sb)
-			wp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			wp.add_child(stamp_label)
-			box.add_child(wp)
-			var ws := wp.get_combined_minimum_size()
-			var c := stamp_center() + MAP_POS
-			wp.position = Vector2(c.x - ws.x * 0.5, c.y + STAMP_R + 2.0)
-		if not stamp_loud:
-			_stamp_played = true
+	if not stamp.is_empty() and not stamp_loud:
+		_stamp_played = true
 	# 右上：とおる 場所の ならび
 	var row := PanelContainer.new()
+	_row = row
 	row.position = ROW_POS
-	row.size = ROW_SIZE
+	row.size = Vector2(ROW_SIZE.x, ROW_STAMP_H if not stamp.is_empty() else ROW_SIZE.y)
 	row.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 26, 5, (EpisodeDB.speaker(ep["patient"])["color"] as Color)))
 	box.add_child(row)
 	var rv := VBoxContainer.new()
@@ -140,11 +128,19 @@ func _ready() -> void:
 	if from < 0 and not stops.is_empty() and stops[0] == trip.get("entry", ""):
 		cur = 0
 	line.pips = EpisodeDB.hop_step(ep, to)
+	if not stamp.is_empty() and from >= 0:
+		# おえた 場所の 下に スタンプの ふだ（ことばは ここ）
+		line.stamp_row = true
+		line.stamp = stamp
+		line.stamp_at = from
 	line.setup(stops, cur, to, ROW_SIZE.x - 44.0)
 	rv.add_child(line)
+	stamp_label = line.stamp_word
+	if line.stamp_box != null and stamp_loud:
+		line.stamp_box.visible = false   # 地図の しるしと いっしょに ぽんと 出る（_process）
 	# 右なか：ピコの ひとこと
 	_bubble = PanelContainer.new()
-	_bubble.position = BUBBLE_POS
+	_bubble.position = bubble_pos()
 	_bubble.size = Vector2(BUBBLE_W, 0)
 	_bubble.add_theme_stylebox_override("panel", T.slice("bubble_talk_pico_9", T.rounded(Color.WHITE, 30, 6, EpisodeDB.PICO["color"])))
 	box.add_child(_bubble)
@@ -208,6 +204,11 @@ func hop_points() -> PackedVector2Array:
 	return _hop
 
 
+## ふきだしの 位置：ならびの 下（スタンプの 段が ある ときは その ぶん 下）
+func bubble_pos() -> Vector2:
+	return Vector2(BUBBLE_POS.x, maxf(BUBBLE_POS.y, ROW_POS.y + _row.size.y + BUBBLE_GAP))
+
+
 func _travel() -> float:
 	return maxf(0.8, Journey._length(_hop) / SPEED)
 
@@ -231,69 +232,110 @@ func _process(delta: float) -> void:
 	if not _stamp_played and _t >= STAMP_AT:
 		_stamp_played = true
 		Sfx.play("stamp")
+	if stamp_loud and line != null and line.stamp_box != null:
+		var k := stamp_pop()
+		line.stamp_box.visible = k > 0.0
+		line.stamp_box.scale = Vector2.ONE * maxf(k, 0.01)
 	_fx.queue_redraw()
 
 
-## スタンプの まんなか（地図の 中の 座標）：おえた 場所の 点の 右上。地図の 中に おさめる
+## ぽんと おちる 大きさ（0 ＝ まだ 出ない。おおきく → すこし ちいさく → 1）
+func stamp_pop() -> float:
+	if not stamp_loud:
+		return 1.0
+	var u := clampf((_t - (STAMP_AT - 0.25)) / 0.4, 0.0, 1.0)
+	if u <= 0.0:
+		return 0.0
+	return 1.0 + 0.7 * (1.0 - u) * (1.0 - u) - 0.12 * sin(u * PI)
+
+
+## スタンプの しるしの 外の 半径（tier 3 の ひかりの すじ まで）
+func stamp_outer() -> float:
+	return STAMP_R * (1.42 if int(stamp.get("tier", 1)) >= 3 else 1.13)
+
+
+## スタンプの まんなか（地図の 中の 座標）：おえた 場所の 点の まわりで、「つぎは ここ」の ふだ・とまった 船・つぎの 輪・
+## ほかの 場所の 点に かからず、地図の 中に 入る 向き（ひだり → みぎ → ななめ … の 順に さがす）
 func stamp_center() -> Vector2:
 	var p := now_point()
-	var c := p + Vector2(STAMP_R + 34.0, -STAMP_R - 26.0)
-	return Vector2(clampf(c.x, STAMP_R + 12.0, MAP_SIZE.x - STAMP_R - 60.0), clampf(c.y, STAMP_R + 12.0, MAP_SIZE.y - STAMP_R - 50.0))
+	var ro := stamp_outer()
+	var d := 13.0 + ro + 6.0
+	var keep := _stamp_obstacles()
+	var area := Rect2(Vector2.ZERO, MAP_SIZE).grow(-6.0)
+	# まず 体の 上（しるしの まん中が 体の 形の 中）の 場所だけ、だめなら どこでも（前は 体の 外の はいけいに おちて、
+	# 2 話の 口では 耳の よこに はなれた 点に 見えた）
+	for need_body in [true, false]:
+		for deg: float in [180.0, 0.0, 215.0, 325.0, 145.0, 35.0, 250.0, 290.0, 110.0, 70.0]:
+			for far: float in [1.0, 1.35, 1.7, 2.1]:
+				var c := p + Vector2.from_angle(deg_to_rad(deg)) * d * far
+				var r := Rect2(c - Vector2(ro, ro), Vector2(ro, ro) * 2.0)
+				if not area.encloses(r) or (need_body and not on_body(c)):
+					continue
+				var ok := true
+				for o in keep:
+					if r.grow(4.0).intersects(o):
+						ok = false
+						break
+				if ok:
+					return c
+	return p + Vector2(-d, 0)
 
 
-## スタンプの 四角（バッジと ことばの ふだ。画面の 座標。テストが はみ出し・重なりを 見る）
+## 地図の 中の 点が 体の 形の 中か（からだの地図の 体の 配置は 4 人 同じ：body_map.gd の draw_body の 頭・首・服・足。
+## 絵の 地図も 同じ 配置で 描く 約束）。うでは 細いので 入れない
+func on_body(local: Vector2) -> bool:
+	var ir := _map.image_rect()
+	var n := (local - ir.position) / ir.size   # 地図の 中の 座標（_map の 中）→ 体の 絵の 0〜1
+	var head := Vector2(0.5, 0.153)
+	var rad := 0.164 * 0.9   # 頭の 半径（幅の わり。ふちの 線の 内がわ）
+	var dv := Vector2(n.x - head.x, (n.y - head.y) * ir.size.y / ir.size.x)
+	if dv.length() < rad:
+		return true
+	for b: Rect2 in [Rect2(0.462, 0.25, 0.076, 0.058), Rect2(0.30, 0.305, 0.40, 0.41), Rect2(0.36, 0.70, 0.28, 0.25)]:
+		if b.has_point(n):
+			return true
+	return false
+
+
+## スタンプが よける もの（地図の 中の 座標）：「つぎは ここ」の ふだ・とまった 船・つぎの 輪・場面の 点（おえた 点 ふくむ）
+func _stamp_obstacles() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if _next_chip != null:
+		out.append(Rect2(_next_chip.position - MAP_POS, _next_chip.get_combined_minimum_size()))
+	out.append(rest_ship_rect())
+	out.append(Rect2(next_point() - Vector2(30, 30), Vector2(60, 60)))
+	var at: Dictionary = trip.get("at", {})
+	for i in ep["scenes"].size():
+		if at.has(i) and at[i] < _all.size():
+			out.append(Rect2(_all[at[i]] - Vector2(14, 14), Vector2(28, 28)))
+	if from < 0:
+		out.append(Rect2(now_point() - Vector2(20, 20), Vector2(40, 40)))
+	return out
+
+
+## とまった 船の 箱（地図の 中の 座標。ゆれの ぶん 上下に 2 px ひろい）
+func rest_ship_rect() -> Rect2:
+	var side := Journey.SHIP_PIC * SMALL
+	var pos := next_point() + ship_off()
+	return Rect2(pos - Vector2(side, side) * 0.5, Vector2(side, side)).grow_individual(0, 2, 0, 2)
+
+
+## スタンプの 四角（地図の しるし。画面の 座標。テストが はみ出し・重なりを 見る）
 func stamp_rect() -> Rect2:
 	if stamp.is_empty():
 		return Rect2()
 	var c := stamp_center() + MAP_POS
-	var r := Rect2(c - Vector2(STAMP_R, STAMP_R), Vector2(STAMP_R * 2.0, STAMP_R * 2.0))
-	if stamp_label != null:
-		var wp := stamp_label.get_parent() as Control
-		r = r.merge(Rect2(wp.position, wp.get_combined_minimum_size()))
-	return r
+	var ro := stamp_outer()
+	return Rect2(c - Vector2(ro, ro), Vector2(ro, ro) * 2.0)
 
 
 func _draw_stamp() -> void:
 	if stamp.is_empty():
 		return
-	var tier := int(stamp["tier"])
-	var c := stamp_center()
-	var k := 1.0
-	if stamp_loud:
-		# ぽんと おちる：おおきく → すこし ちいさく → もとの 大きさ
-		var u := clampf((_t - (STAMP_AT - 0.25)) / 0.4, 0.0, 1.0)
-		if u <= 0.0:
-			return
-		k = 1.0 + 0.7 * (1.0 - u) * (1.0 - u) - 0.12 * sin(u * PI)
-	var r := STAMP_R * k
-	var col := RouteLine.stamp_color(tier)
-	var edge := RouteLine.EDGE
-	if tier >= 3:
-		# いちばん よい：まわりに ひかりの すじ
-		for i in 12:
-			var a := TAU * i / 12.0 + _t * 0.6
-			_fx.draw_line(c + Vector2.from_angle(a) * (r + 4.0), c + Vector2.from_angle(a) * (r + 13.0), col.lightened(0.2), 4.0, true)
-	_fx.draw_circle(c, r + 4.0, edge)
-	_fx.draw_circle(c, r, col)
-	_fx.draw_arc(c, r * 0.8, 0, TAU, 40, Color(1, 1, 1, 0.75), 2.5, true)
-	var ink := edge
-	if String(stamp.get("kind", "")) == "saliva":
-		# しずく
-		var pts := PackedVector2Array()
-		for i in 17:
-			var a := PI * float(i) / 16.0
-			pts.append(c + Vector2(cos(a), sin(a) + 0.25) * r * 0.42)
-		pts.append(c + Vector2(0, -r * 0.62))
-		_fx.draw_colored_polygon(pts, Color(0.35, 0.62, 0.9))
-		_fx.draw_circle(c + Vector2(-r * 0.12, r * 0.12), r * 0.1, Color(1, 1, 1, 0.9))
-	else:
-		# なみ（2 本）
-		for row in 2:
-			var pts := PackedVector2Array()
-			for i in 17:
-				var x := -r * 0.55 + r * 1.1 * i / 16.0
-				pts.append(c + Vector2(x, (row - 0.5) * r * 0.42 + sin(i * 0.8) * r * 0.12))
-			_fx.draw_polyline(pts, ink, 4.0, true)
+	var k := stamp_pop()
+	if k <= 0.0:
+		return
+	RouteLine.draw_stamp_mark(_fx, stamp_center(), STAMP_R * k, String(stamp.get("kind", "")), int(stamp["tier"]), _t)
 
 
 func _chip(text: String, bg: Color, border: Color, ink: Color) -> PanelContainer:
@@ -310,20 +352,16 @@ func _chip(text: String, bg: Color, border: Color, ink: Color) -> PanelContainer
 
 
 func _place_chips() -> void:
-	for pair in [[_now_chip, now_point(), -1.0], [_next_chip, next_point(), 1.0]]:
-		var c: PanelContainer = pair[0]
-		var pt: Vector2 = pair[1] + MAP_POS
-		var side: float = pair[2]
-		c.size = Vector2.ZERO
-		var cs := c.get_combined_minimum_size()
-		var gap := maxf(30.0, Journey.chip_gap())
-		var x := pt.x + gap if side > 0.0 else pt.x - gap - cs.x
-		x = clampf(x, MAP_POS.x + 4.0, MAP_POS.x + MAP_SIZE.x - cs.x - 4.0)
-		var y := pt.y - cs.y * 0.5
-		# 2 つの 点が たてに ちかい とき：「いま ここ」は 少し 上、「つぎは ここ」は 少し 下へ
-		if now_point().distance_to(next_point()) < 60.0:
-			y += side * 14.0
-		c.position = Vector2(x, y)
+	var c := _next_chip
+	var pt := next_point() + MAP_POS
+	c.size = Vector2.ZERO
+	var cs := c.get_combined_minimum_size()
+	var gap := maxf(30.0, Journey.chip_gap())
+	var x := pt.x + gap
+	if x + cs.x > MAP_POS.x + MAP_SIZE.x - 8.0:
+		x = pt.x - gap - cs.x   # みぎに 入らなければ ひだり
+	x = clampf(x, MAP_POS.x + 8.0, MAP_POS.x + MAP_SIZE.x - cs.x - 8.0)
+	c.position = Vector2(x, pt.y - cs.y * 0.5)
 
 
 # ---------------------------------------------------------------- えがく
@@ -405,10 +443,10 @@ func _dotted(p: PackedVector2Array) -> void:
 ## はみ出しの 説明（無ければ ""）：ふきだしが ボタンに かからない・ならびが 箱に 入る・道と ふだが 地図の 中
 func overflow() -> String:
 	var bh := _bubble.get_combined_minimum_size().y
-	if BUBBLE_POS.y + bh > button.position.y - 8.0:
+	if bubble_pos().y + bh > button.position.y - 8.0:
 		return "ふきだしが 高い（%.0f px）" % bh
 	var rh: float = line.get_parent().get_parent().get_combined_minimum_size().y
-	if rh > ROW_SIZE.y:
+	if rh > _row.size.y:
 		return "とおる 場所の ならびが 高い（%.0f px）" % rh
 	if not line.fits():
 		return "とおる 場所の 名前が ならびに 入らない"
@@ -416,16 +454,57 @@ func overflow() -> String:
 	for p in _all:
 		if not area.has_point(p):
 			return "道の 点 %s が 地図の 外" % p
-	for c in [_now_chip, _next_chip]:
-		if not Rect2(MAP_POS, MAP_SIZE).encloses(Rect2(c.position, c.get_combined_minimum_size())):
-			return "地図の ふだが 地図の 外"
+	return tag_problems()
+
+
+## ふだ・しるしが かさならない・わくに つかない（無ければ ""）：
+## 地図：「つぎは ここ」の ふだ・スタンプの しるし・とまった 船・つぎの 輪が たがいに かさならず、地図の 中（ふちから 4 px）。
+## ならび：「いま ここ」「つぎは ここ」・スタンプの ふだが たがいに かさならず（あいだ 4 px）、わくの 内がわから 12 px
+## はなれ（ならびの 箱の 中）、上の ふだは 自分の 点の 上に ある。スタンプの ふだは ならびの 名前に かからない
+func tag_problems() -> String:
+	var map := Rect2(MAP_POS, MAP_SIZE).grow(-4.0)
+	var on_map := {}
+	on_map["つぎは ここ"] = Rect2(_next_chip.position, _next_chip.get_combined_minimum_size())
+	on_map["とまった 船"] = Rect2(rest_ship_rect().position + MAP_POS, rest_ship_rect().size).grow(-Journey.SHIP_PIC * SMALL * 0.1)
+	on_map["つぎの 輪"] = Rect2(next_point() + MAP_POS - Vector2(26, 26), Vector2(52, 52))
 	if not stamp.is_empty():
-		var sr := stamp_rect()
-		if not Rect2(MAP_POS, MAP_SIZE).encloses(sr):
-			return "スタンプが 地図の 外"
-		for c in [_now_chip, _next_chip]:
-			if sr.intersects(Rect2(c.position, c.get_combined_minimum_size())):
-				return "スタンプが 地図の ふだに 重なる"
+		on_map["スタンプ"] = stamp_rect()
+	if not stamp.is_empty() and not on_body(stamp_center()):
+		return "地図の スタンプが 体の 外（はいけいの 上。%s）" % stamp_center()
+	var names := on_map.keys()
+	for i in names.size():
+		var a: Rect2 = on_map[names[i]]
+		# 船は ゆれの ぶん（とまった 船の 箱）で 見るので、ふちから 4 px で なく 地図の 中に 入れば よい
+		if names[i] == "とまった 船" and not Rect2(MAP_POS, MAP_SIZE).encloses(a):
+			return "地図の とまった 船が 地図の 外に 出る（%s）" % a
+		if names[i] != "とまった 船" and not map.encloses(a):
+			return "地図の %s が 地図の ふちに つく・外（%s）" % [names[i], a]
+		for j in range(i + 1, names.size()):
+			if (names[i] == "つぎの 輪" or names[j] == "つぎの 輪") and ("とまった 船" in [names[i], names[j]]):
+				continue   # 船は 輪の 上に うかぶ（_check_journey_overlap が 点を ふさがない ことを 見る）
+			if a.intersects(on_map[names[j]]):
+				return "地図の %s と %s が かさなる" % [names[i], names[j]]
+	# ならび（line の 中の 座標）：ならびの 箱の 中（ならびは わくの 内がわの ふちから 17 px 内がわ：content_margin 22 − ふち 5）
+	var rects: Dictionary = line.tag_rects()
+	var inner := Rect2(Vector2.ZERO, line.size)
+	var keys := rects.keys()
+	for i in keys.size():
+		var a: Rect2 = rects[keys[i]]
+		if not inner.encloses(a):
+			return "ならびの %s が わくに ちかい（%s・内がわ %s）" % [keys[i], a, inner]
+		for j in range(i + 1, keys.size()):
+			if a.grow(2.0).intersects(rects[keys[j]].grow(2.0)):
+				return "ならびの %s と %s が かさなる" % [keys[i], keys[j]]
+	for pair in [["いま ここ", line.current], ["つぎは ここ", line.next]]:
+		if rects.has(pair[0]):
+			var a: Rect2 = rects[pair[0]]
+			var x: float = line._x(pair[1])
+			if x < a.position.x + 8.0 or x > a.end.x - 8.0:
+				return "ならびの「%s」が 自分の 点の 上に ない" % pair[0]
+	if rects.has("スタンプ"):
+		for n in line.names:
+			if Rect2(n.position, n.size).intersects(rects["スタンプ"]):
+				return "ならびの スタンプが 名前に かかる"
 	return ""
 
 
