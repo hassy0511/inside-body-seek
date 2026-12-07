@@ -71,6 +71,14 @@
   "recipe": "cfce1a29ceab843a",
   "md5": "dbfca957fdbba649d9440d0f0f100d73"
  },
+ "gang_appear": {
+  "recipe": "c8d492aafa8fead8",
+  "md5": "d7e437c6183d6f8f977e356c1b28f151"
+ },
+ "gang_clear": {
+  "recipe": "aea6830822b85fe1",
+  "md5": "b5268b6eb7ed3ed6fdfa19f4935c98b8"
+ },
  "gate_close": {
   "recipe": "725656504548437d",
   "md5": "9aa83d82929b4ecc75c95e87e1ce83ee"
@@ -162,5 +170,9 @@
  "wrong": {
   "recipe": "7d273c4615fb1323",
   "md5": "27d79094aac1f07ccc7fe504a9d60ddc"
+ },
+ "zen_ram": {
+  "recipe": "eec92d93be60354f",
+  "md5": "0d034c4b7f89feb81f899ca4f46c37b9"
  }
 }

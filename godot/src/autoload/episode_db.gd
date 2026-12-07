@@ -296,7 +296,7 @@ const EPISODES: Array[Dictionary] = [
 				"clear_say": "おなかの なかが げんきに なった！",
 				"after": {"banner": "ピコッと はっけん！", "lines": [
 					{"who": "pico", "pic": "intestine_akudama", "text": "わるかったのは い（胃）じゃなくて、その おくの ちょう（腸）だったね。\nあくだまきんが ふえて、ぜんだまきんが へっていたんだ。"},
-					{"who": "pico", "pic": "intestine_zendama", "text": "きみが おうえんした ぜんだまきんが げんきに なって、あくだまきんは ふえにくく なったよ。\nぜんだまきんは やさいや ヨーグルトが だいすきなんだ。"},
+					{"who": "pico", "pic": "intestine_zendama", "text": "きみが おうえんした ぜんだまきんが げんきに なって、さいごは あくだまきんを おいはらったね。\nぜんだまきんは やさいや ヨーグルトが だいすきなんだ。"},
 					{"who": "pico", "pic": "intestine_villus", "text": "きみが とどけた えいようは、じゅうもうから ち（血）に はいって からだじゅうへ。\nはなちゃんの げんきの もとに なるんだよ。"},
 				]},
 			},
@@ -760,6 +760,28 @@ func _check_pic(bad: Array[String], where: String, l: Dictionary) -> void:
 		bad.append("%s: pic「%s」の ものしりカード（%s の %s）が StageDB に ない" % [where, pic, place, key])
 
 
+## 話の おわりの ひと場面（src/level/gut_finale.gd）の データ："gang"・"friends"（てきと なかまの 種類）、
+## "count"（1〜4）、"start_say"・"win_say"・"go_say"（ピコの ひとこと：ふつうの はばで 1 行。テストが はかる。"go_say" は なくて よい）
+const FINALE_KEYS := ["gang", "count", "friends", "start_say", "win_say", "go_say"]
+func _check_finale(bad: Array[String], where: String, f) -> void:
+	if not (f is Dictionary):
+		bad.append("%s: 辞書に する" % where)
+		return
+	for k in f.keys():
+		if not FINALE_KEYS.has(k):
+			bad.append("%s: 知らない キー「%s」" % [where, k])
+	for k in ["gang", "friends"]:
+		if not (f.get(k) is String) or String(f.get(k)) == "":
+			bad.append("%s: %s を 書く" % [where, k])
+	var c = f.get("count", 3)
+	if not (c is int or c is float) or int(c) < 1 or int(c) > 4:
+		bad.append("%s: count は 1〜4" % where)
+	for k in ["start_say", "win_say"]:
+		_check_text(bad, "%s %s" % [where, k], String(f.get(k, "")), 26)
+	if f.has("go_say"):
+		_check_text(bad, "%s go_say" % where, String(f.get("go_say", "")), 26)
+
+
 ## データの まちがいを 文の 配列で 返す（空なら OK）。tests/smoke.gd が 呼ぶ
 func validate() -> Array[String]:
 	var bad: Array[String] = []
@@ -787,6 +809,8 @@ func validate() -> Array[String]:
 			if r == 0:
 				continue
 			_check_text(bad, "場所 %s の ladder %d だんめ twist" % [pid, r + 1], String(rows[r].get("twist", "")), MAX["twist"])
+		if st.has("finale"):
+			_check_finale(bad, "場所 %s の finale" % pid, st["finale"])
 	_check_ways(bad)
 	var no := 0
 	for ep in EPISODES:
@@ -888,6 +912,12 @@ func validate_episode(ep: Dictionary, no: int) -> Array[String]:
 		# かたまり（lumps）は なみ（"waves"）の ある 場所（しょくどう）だけ。ほかでは 出ない ので まちがい
 		if sc.has("lumps") and not StageDB.get_stage(sc["place"]).has("waves"):
 			bad.append("%s: lumps は なみ（waves）の ある 場所だけ（%s には ない）" % [where, sc["place"]])
+		# 話の おわりの ひと場面（場所の "finale"）は 場面で false（出さない）か、場所の かわりの 辞書
+		if sc.has("finale"):
+			if sc["finale"] is Dictionary:
+				_check_finale(bad, where + " finale", sc["finale"])
+			elif not (sc["finale"] is bool and sc["finale"] == false):
+				bad.append("%s: finale は false か 辞書" % where)
 		if sc.has("arrow") and sc["arrow"] != "nearest":
 			bad.append("%s: arrow は \"nearest\" だけ" % where)
 		var ms: Array = sc.get("missions", [])

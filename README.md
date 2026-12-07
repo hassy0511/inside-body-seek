@@ -164,7 +164,7 @@ Godot をヘッドレスで起動し、①インポート ②床プローブ（�
 
 ## 効果音と音楽
 
-効果音（41 こ）は `tools/sfx/cues/<名前>.py`（1 つ 1 ファイルの レシピ）から、音楽と 同じ 音色（FluidSynth ＋ MuseScore General）と
+効果音（44 こ）は `tools/sfx/cues/<名前>.py`（1 つ 1 ファイルの レシピ）から、音楽と 同じ 音色（FluidSynth ＋ MuseScore General）と
 合成の 音を 重ねて 作ります。音の きまり（3 つの 大きさ・長さ・はじまり・2〜5 kHz の 割合など）は `check` が 見ます。
 
 ```bash

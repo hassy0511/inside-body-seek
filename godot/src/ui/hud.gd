@@ -1443,7 +1443,8 @@ func _chip_fade_in(chip: Control) -> void:
 ## かならず おわる）。のこり：出た すぐ あとに ふさがれると、0.2 秒ほど 見えて から かくれ、あとで べつの ところに 出る
 func _chip_tick(delta: float) -> void:
 	_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
-	if _chip_blocked or (_msg_panel.visible and _chip.get_global_rect().intersects(msg_rect())):
+	if _chip_blocked or (_msg_panel.visible and _chip.get_global_rect().intersects(msg_rect())) \
+			or (_focus_now.has_area() and _chip.get_global_rect().intersects(_focus_now.grow(8.0))):
 		var was := _chip_blocked
 		_chip_blocked = not _place_chip(_chip)
 		if _chip_blocked and not was:
@@ -1495,6 +1496,9 @@ func _place_chip(chip: Control) -> bool:
 	var ship := _ship_rect()
 	if ship.has_area():
 		avoid.append(ship.grow(8.0))
+	# 見て ほしい もの（focus_box：1 話の おわりの むしばきん・3 話の おわりの むれと なかま）にも かけない
+	if _focus_now.has_area():
+		avoid.append(_focus_now.grow(8.0))
 	# いつもの ところ（よみだしが あとから できた・2 だんに なった ときは その 下：_chip_below_readout と 同じ きまり）
 	var home := Vector2(_chip_home.x, maxf(_chip_home.y, _readout_floor()))
 	var cands: Array[Vector2] = [home]

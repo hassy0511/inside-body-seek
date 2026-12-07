@@ -250,6 +250,7 @@ func _ready() -> void:
 			await _check_fight_rewards()
 			await _check_finale_and_clear()
 			await _check_pack_g()
+			await _check_gut_finale_pack()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -15156,3 +15157,562 @@ func _wave_run(ep_id: String, scene: int, act: String, saliva: int) -> Dictionar
 	if act != "":
 		Input.action_release(act)
 	return {"done": lvl.finished, "t": t, "gates": peri.gates_text(), "falls": peri.falls, "rims": peri.rim_bumps}
+
+
+# ---------------------------------------------------------------- しょうちょうの おわりの ひと場面（gut_finale.gd。3 話の おわり）
+## ゴールが ひらくと あくだまきんの むれが ゴールの 前を ふさぎ、おうえんした ぜんだまきんが おいはらう。
+##  1. 出る 前の むれは 遊びに いない（見えない・グループ enemy に いない・ねらえない・当たらない・ふれても へらない）
+##  2. ゴールが ひらくと すぐ はじまり、何も おさなくても 10 びょう いないに むれが ぜんぶ 消えて おわる。ハートは へらない
+##     （むれにも、そばの ふつうの あくだまきんにも）。↑ を おして いても 船は むれの 手前で とまり、おわると ゴールに 入れる。
+##     おくすりで てつだうと はやく おわる
+##  3. 決まった 位置で：むれ・たいあたり・うれしい 顔が 画面の 中・HUD の 札の 外・40 px いじょう。船も 見える（キーと タッチ）
+##  4. "finale" の ない 場所は 前と 同じ（むれが いない・ゴールの ひとこと・すぐ ゴールに 入れる）
+##  5. 船が 遠い ときに ゴールが ひらくと、むれは まだ 出ない（ゴールの ひとこと）。船が 来ると はじまる
+func _check_gut_finale_pack() -> void:
+	if _only_place == "" or _only_place == "intestine":
+		await _check_gut_finale_absent()
+		await _check_gut_finale_beat(false)
+		await _check_gut_finale_beat(true)
+		await _check_gut_finale_view(false)
+		await _check_gut_finale_view(true)
+		await _check_gut_finale_off()
+		await _check_gut_finale_far()
+		await _check_gut_finale_words()
+		await _check_gut_finale_clear(0.0)
+		await _check_gut_finale_clear(1.5)
+		await _check_gut_finale_chip()
+
+
+func _gf_start(touch := false) -> Node:
+	seed(7)
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "on" if touch else "off")
+	Game.start_stage("intestine")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	lvl.elapsed = 60.0   # はじめの まもり（OPEN_SAFE）の 外
+	return lvl
+
+
+func _gf_end() -> void:
+	for a in ["move_up", "move_left", "move_right", "action"]:
+		Input.action_release(a)
+	Game.test_overrides = {}
+	Game.unload_level()
+	await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+
+
+## 船を 道の at m・まんなかに 道の 向きで 置く
+func _gf_put(lvl, at: float) -> void:
+	var p = lvl.player
+	var c: Vector3 = lvl.path.sample(at)["position"]
+	var q := PhysicsRayQueryParameters3D.create(c + Vector3.UP * 3.0, c + Vector3.DOWN * 10.0, 1)
+	var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+	p.global_position = (hit["position"] if not hit.is_empty() else c) + Vector3.UP * 1.2
+	p.velocity = Vector3.ZERO
+	var f: Vector3 = lvl.path.direction_at(p.global_position)
+	f.y = 0.0
+	p.heading = f.normalized()
+	lvl.camera.snap_to_target()
+
+
+## ゴール いがいの ミッションを おわった ことに する（ゴールが ひらく）
+func _gf_open(lvl) -> void:
+	for m in lvl.missions:
+		if not m.is_reach():
+			m.current = m.count
+			m.done = true
+	lvl._update_goal_lock()
+	lvl.missions_changed.emit()
+
+
+func _check_gut_finale_absent() -> void:
+	var where := "gut finale absent"
+	var lvl = await _gf_start()
+	var fin = lvl.finale
+	if fin == null or fin.gang.size() < 3:
+		_fail("%s: しょうちょうに むれが ない（finale=%s）" % [where, fin])
+		await _gf_end()
+		return
+	var p = lvl.player
+	p.invulnerable = 0.0
+	var h0: int = p.hearts
+	# 船を むれの 1 ぴきめの 所に かさねて、まえへ おくすりを うつ
+	var spot: Vector3 = fin.gang[0].gang_spot
+	_gf_put(lvl, fin.gang_at - 1.0)
+	p.global_position = spot + Vector3.UP * 0.1
+	var tt := 0.0
+	var bad: Array[String] = []
+	while tt < 1.5:
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		if p.shot_timer <= 0.0:
+			p._shoot()
+		for e in fin.gang:
+			if e.visible and not bad.has("見える"):
+				bad.append("見える")
+			if e.is_in_group("enemy") and not bad.has("グループ enemy"):
+				bad.append("グループ enemy")
+			if e.targetable and not bad.has("ねらえる"):
+				bad.append("ねらえる")
+			if e.touch.monitorable or e.touch.is_in_group("enemy_touch"):
+				if not bad.has("ふれる"):
+					bad.append("ふれる")
+			if e.gang_shots > 0 and not bad.has("当たる"):
+				bad.append("当たる")
+			if lvl.current_target_position().distance_to(e.global_position) < 0.5 and not bad.has("矢印"):
+				bad.append("矢印")
+	if fin.state != "idle":
+		bad.append("state=" + fin.state)
+	if p.hearts < h0:
+		bad.append("ハート %d → %d" % [h0, p.hearts])
+	_info("%s: ゴールが しまって いる あいだ むれの 所で 1.5 びょう うった（%s）" % [where, "なにも ない" if bad.is_empty() else "・".join(bad)])
+	if not bad.is_empty():
+		_fail("%s: ゴールが ひらく 前の むれが 遊びに いる：%s" % [where, "・".join(bad)])
+	await _gf_end()
+
+
+## 何も おさない（helped：はじめから むれ 3 びきに おくすりを 当てる）。2 つめの じゅうもうの 手前（ふつうの ばあい）
+func _check_gut_finale_beat(helped: bool) -> void:
+	var where := "gut finale beat (%s)" % ("helped" if helped else "nothing")
+	var lvl = await _gf_start()
+	var fin = lvl.finale
+	var p = lvl.player
+	var zones: Array = []
+	for z in get_tree().get_nodes_in_group("deliver"):
+		if lvl.is_ancestor_of(z):
+			zones.append(lvl.path.progress_at(z.global_position))
+	zones.sort()
+	var at: float = zones[zones.size() - 1] - DeliverZone.HOLD_FRONT
+	_gf_put(lvl, at)
+	await _sim_wait(0.3, p)
+	p.invulnerable = 0.0
+	var h0: int = p.hearts
+	# そばに ふつうの あくだまきんを 1 ぴき 置く（ひと場面の あいだ ふれても へらない）
+	var reg: Enemy = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e is Enemy and e.alive and not e.gang and lvl.is_ancestor_of(e):
+			reg = e
+			break
+	_gf_open(lvl)
+	if fin.state != "run":
+		_fail("%s: ゴールが ひらいても はじまらない（state=%s）" % [where, fin.state])
+		await _gf_end()
+		return
+	var tt := 0.0
+	var gone_t := -1.0
+	var done_t := -1.0
+	var max_prog := -INF
+	var shot := false
+	var excuse_bad := "-"
+	while tt < 11.0 and done_t < 0.0:
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		# 1〜4 びょう 船の 目の 前 1.25 m（ふれる きょり。体どうしは かさならない：0.3 m だと 体が 船を おしだした）に とめる
+		if reg != null and is_instance_valid(reg) and reg.alive and tt > 1.0 and tt < 4.0:
+			reg.global_position = p.global_position + p.heading * 1.25
+			reg.velocity = Vector3.ZERO
+			if fin.state == "run" and p.touch_excused(reg) != "finale":
+				excuse_bad = p.touch_excused(reg)
+		if reg != null and is_instance_valid(reg) and reg.alive and tt > 4.0 and tt - get_physics_process_delta_time() <= 4.0:
+			reg.global_position = lvl.path.sample(120.0)["position"] + Vector3.UP   # もとの ほうへ（ふつうの あくだまきんは 80 ％の 所）
+		if helped and not shot and fin.gang[0].gang_state == "hold":
+			shot = true
+			for e in fin.gang:
+				e.take_hit(1, p.global_position)
+		# ↑ を おしつづける（むれの 手前で とまる こと）
+		if tt > 0.5 and not Input.is_action_pressed("move_up"):
+			Input.action_press("move_up")
+		max_prog = maxf(max_prog, lvl.path.progress_at(p.global_position))
+		if gone_t < 0.0 and fin._all_gone():
+			gone_t = tt
+		if fin.state == "done":
+			done_t = tt
+	_info("%s: むれが 消えた %.2f びょう、おわり %.2f びょう、たいあたり %d、船の いちばん 先 %.1f m（とめる 線 %.1f m）、ハート %d → %d" % [
+		where, gone_t, done_t, fin.rams, max_prog, fin.hold_progress(), h0, p.hearts])
+	if done_t < 0.0 or done_t > 10.0:
+		_fail("%s: 10 びょう いないに おわらない（%.2f）" % [where, done_t])
+	if gone_t < 0.0:
+		_fail("%s: むれが のこった" % where)
+	if fin.rams < fin.gang.size():
+		_fail("%s: たいあたり %d かい（%d ひき ぶん いる）" % [where, fin.rams, fin.gang.size()])
+	if p.hearts < h0:
+		_fail("%s: ひと場面の あいだに ハートが へった（%d → %d）" % [where, h0, p.hearts])
+	if excuse_bad != "-":
+		_fail("%s: ひと場面の あいだ ふつうの てきに ふれても まもられない（touch_excused=「%s」）" % [where, excuse_bad])
+	if max_prog > fin.hold_progress() + 0.4:
+		_fail("%s: 船が むれの 手前で とまらない（%.1f m、線 %.1f m）" % [where, max_prog, fin.hold_progress()])
+	if helped and done_t > 0.0 and done_t > 8.0:
+		_fail("%s: てつだっても 8 びょう いないに おわらない（%.2f）" % [where, done_t])
+	if not helped:
+		_gf_nothing_done = done_t
+	elif done_t > 0.0 and _gf_nothing_done > 0.0 and done_t >= _gf_nothing_done - 0.5:
+		_fail("%s: てつだっても はやく ならない（%.2f、なにも しない %.2f）" % [where, done_t, _gf_nothing_done])
+	# おわったら ゴールに 入れる（↑）
+	Input.action_press("move_up")
+	var t2 := 0.0
+	while t2 < 6.0 and not lvl.finished:
+		await get_tree().physics_frame
+		t2 += get_physics_process_delta_time()
+	Input.action_release("move_up")
+	if not lvl.finished:
+		_fail("%s: おわった あと ↑ で ゴールに 入れない" % where)
+	await _gf_end()
+var _gf_nothing_done := -1.0
+
+
+## 決まった 位置（船は とめる 線の 1 m 手前の まんなか）で、むれが 出た とき・たいあたり ごと・うれしい 顔の 絵の 四角。
+## たいあたりの GF_SPIN_AT 秒 あと（3 つ）の まわる あくだまきんは どの ぜんだまきんにも GF_SPIN_COVER より 多く かくれない。
+## ぜんだまきんは 船の うしろに 出て、船を おいこす ところが 画面に まるごと うつる。うれしい 顔は ぽん！が 消えて から
+const GF_MIN_PX := 40.0
+const GF_SPIN_AT := [0.1, 0.3, 0.6]   # たいあたりの この 秒 あとに 見る
+const GF_SPIN_COVER := 0.5
+const GF_GOAL_SAY := "やったね！ ぜんぶ できた！ きいろい わっかの ゴールへ いこう！"   # Level の 既定の goal_say
+func _check_gut_finale_view(touch: bool) -> void:
+	var where := "gut finale view (%s)" % ("touch" if touch else "keys")
+	var lvl = await _gf_start(touch)
+	var fin = lvl.finale
+	var p = lvl.player
+	_gf_put(lvl, fin.hold_progress() - 1.0)
+	await _sim_wait(0.5, p)
+	_gf_open(lvl)
+	var tt := 0.0
+	var looks := 0
+	var rams := 0
+	var risen := false
+	var happy_seen := false
+	var bad: Array[String] = []
+	var min_h := INF
+	var spin_due: Array = []        # [秒, Enemy]：たいあたりの GF_SPIN_AT 秒 あと（まわって いる あいて）
+	var spins := 0
+	var spin_seen := {}
+	var worst_cover := 0.0
+	var appear := {}                # Friend → 出た とき 船より うしろだったか
+	var overtake := {}              # Friend → 船の よこ・うしろで 画面に まるごと うつった
+	while tt < 10.0 and fin.state != "done":
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		var cam := get_viewport().get_camera_3d()
+		var vs := get_viewport().get_visible_rect().size
+		var sp_at: float = lvl.path.progress_at(p.global_position)
+		# 来る なかま：船の うしろに 出て、船を おいこす ところが 画面に うつる
+		for f in fin.friends:
+			if not f.visible:
+				continue
+			var fp: float = lvl.path.progress_at(f.global_position)
+			if not appear.has(f):
+				appear[f] = fp < sp_at
+			if fin.arriving(f) and fp <= sp_at + 1.0 and not overtake.has(f):
+				var fr: Rect2 = GutFinale.box_of(cam, f.model)
+				if fr.has_area() and Rect2(Vector2.ZERO, vs).encloses(fr):
+					overtake[f] = true
+		# まわって いる あいては なかまの うしろに かくれない
+		if fin.rams != rams:
+			for e in fin.gang:
+				if is_instance_valid(e) and e.gang_state == "spin" and not spin_seen.has(e):
+					spin_seen[e] = true
+					for at in GF_SPIN_AT:
+						spin_due.append([tt + float(at), e])
+					spin_due.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+		while not spin_due.is_empty() and tt >= float(spin_due[0][0]):
+			var e: Enemy = spin_due.pop_front()[1]
+			if not is_instance_valid(e) or not e.alive:
+				continue
+			spins += 1
+			var er: Rect2 = GutFinale.box_of(cam, e.model)
+			for f in fin.friends:
+				var fr2: Rect2 = GutFinale.box_of(cam, f.model)
+				if f.visible and er.has_area() and fr2.intersects(er):
+					var cov := er.intersection(fr2).get_area() / er.get_area()
+					worst_cover = maxf(worst_cover, cov)
+					if cov > GF_SPIN_COVER:
+						bad.append("まわる あくだまきん %d が ぜんだまきん %d に %.0f ％ かくれる（%s・%s%s）" % [fin.gang.find(e), fin.friends.find(f), cov * 100.0, er, fr2, "・来る とちゅう" if fin.arriving(f) else ""])
+		var pose := ""
+		if not risen and fin._risen and fin.gang[0].gang_state == "hold":
+			risen = true
+			pose = "むれ"
+		elif fin.rams != rams:
+			rams = fin.rams
+			pose = "たいあたり %d" % rams
+		elif fin.state == "happy" and not happy_seen and fin._happy_t >= 0.5:
+			happy_seen = true
+			pose = "うれしい 顔"
+			# うれしい 顔は ぽん！（わと ほし）が 消えて から
+			if not lvl.find_children("*DefeatFx*", "", true, false).is_empty():
+				bad.append("うれしい 顔が ぽん！の 下")
+		if fin.state == "happy" and fin._happy_t <= get_physics_process_delta_time() * 1.5 \
+				and not lvl.find_children("*DefeatFx*", "", true, false).is_empty():
+			bad.append("うれしい 顔の はじめに ぽん！が のこる")
+		if pose == "":
+			continue
+		looks += 1
+		var rr := _fin_hud_rects()
+		var models: Array = []
+		for e in fin.gang:
+			if is_instance_valid(e) and e.alive and e.visible:
+				models.append(["あくだまきん", e.model])
+		for f in fin.friends:
+			# 来る とちゅう（船を おいこす 前）の なかまは カメラの よこ・うしろに いて よい（上で べつに 見る）
+			if f.visible and not fin.arriving(f):
+				models.append(["ぜんだまきん", f.model])
+		models.append(["船", p.model])
+		for mm in models:
+			var r: Rect2 = GutFinale.box_of(cam, mm[1])
+			if not r.has_area():
+				bad.append("%s: %s が カメラの うしろ" % [pose, mm[0]])
+				continue
+			if mm[0] != "船":
+				min_h = minf(min_h, r.size.y)
+				if r.size.y < GF_MIN_PX:
+					bad.append("%s: %s が %.0f px" % [pose, mm[0], r.size.y])
+			if not Rect2(Vector2.ZERO, vs).encloses(r):
+				bad.append("%s: %s が 画面の はしで 切れる %s" % [pose, mm[0], r])
+			for k in rr:
+				if (rr[k] as Rect2).intersects(r):
+					bad.append("%s: %s が %s の 下" % [pose, mm[0], k])
+	_info("%s: 見た ところ %d（たいあたり %d・うれしい 顔 %s）、いちばん 小さい %.0f px、まわる あいての かくれ いちばん %.0f ％（%d かい）、うしろから 来て おいこす %d / %d" % [
+		where, looks, rams, happy_seen, min_h, worst_cover * 100.0, spins, overtake.size(), fin.friends.size()])
+	if not risen or rams < fin.gang.size() or not happy_seen:
+		_fail("%s: 見る ところが そろわない（むれ %s・たいあたり %d・うれしい 顔 %s）" % [where, risen, rams, happy_seen])
+	if spins < fin.gang.size() * 2:
+		_fail("%s: まわる あくだまきんを %d かいしか 見て いない" % [where, spins])
+	for f in fin.friends:
+		if not appear.get(f, false):
+			_fail("%s: ぜんだまきんが 船の うしろから 来ない（船より 先に 出た）" % where)
+		if not overtake.has(f):
+			_fail("%s: ぜんだまきんが 船を おいこす ところが 画面に うつらない" % where)
+	for b in bad:
+		_fail("%s: %s" % [where, b])
+	await _gf_end()
+
+
+func _check_gut_finale_off() -> void:
+	var where := "gut finale off"
+	Game.test_overrides = {"finale": {}}
+	var lvl = await _gf_start()
+	var p = lvl.player
+	var gangs := 0
+	for e in get_tree().get_nodes_in_group("enemy") + lvl.get_children():
+		if e is Enemy and e.gang:
+			gangs += 1
+	if lvl.finale != null or gangs > 0:
+		_fail("%s: \"finale\" の ない 場所に むれが いる（finale=%s gang=%d）" % [where, lvl.finale, gangs])
+	_gf_put(lvl, lvl.path.progress_at(lvl.goal.global_position) - 9.0)
+	await _sim_wait(0.3, p)
+	_said.clear()
+	_gf_open(lvl)
+	var gs := String(lvl.stage.get("goal_say", GF_GOAL_SAY))
+	var said := false
+	for s2 in _said:
+		if String(s2[1]) == gs:
+			said = true
+	if not said:
+		_fail("%s: ゴールの ひとこと「%s」が 出ない" % [where, gs])
+	Input.action_press("move_up")
+	var tt := 0.0
+	while tt < 4.0 and not lvl.finished:
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+	Input.action_release("move_up")
+	_info("%s: ゴールまで %.2f びょう" % [where, tt])
+	if not lvl.finished:
+		_fail("%s: ↑ で 4 びょう いないに ゴールに 入れない（前と ちがう）" % where)
+	await _gf_end()
+
+
+func _check_gut_finale_far() -> void:
+	var where := "gut finale far"
+	var lvl = await _gf_start()
+	var fin = lvl.finale
+	var p = lvl.player
+	_gf_put(lvl, 100.0)
+	await _sim_wait(0.3, p)
+	_said.clear()
+	_gf_open(lvl)
+	await _sim_wait(1.0, p)
+	var gs := String(lvl.stage.get("goal_say", GF_GOAL_SAY))
+	var said := false
+	for s2 in _said:
+		if String(s2[1]) == gs:
+			said = true
+	if fin.state != "wait" or fin.gang[0].visible:
+		_fail("%s: 船が 遠いのに はじまった（state=%s）" % [where, fin.state])
+	if not said:
+		_fail("%s: 遠い ときに ゴールの ひとこと「%s」が 出ない" % [where, gs])
+	_gf_put(lvl, fin.gang_at - GutFinale.NEAR + 1.0)
+	await _sim_wait(0.2, p)
+	if fin.state != "run":
+		_fail("%s: 船が %.0f m まで 来ても はじまらない（state=%s）" % [where, GutFinale.NEAR, fin.state])
+	_info("%s: 遠い ときは まつ（%s）、近づくと はじまる（%s）" % [where, "wait", fin.state])
+	await _gf_end()
+
+
+## ピコの ひとこと 3 つは ふつうの はばで 1 行・文の きまり。データの しらべ（_check_finale）は こわした 写しを 落とす
+func _check_gut_finale_words() -> void:
+	var where := "gut finale words"
+	var cfg: Dictionary = StageDB.get_stage("intestine").get("finale", {})
+	await _gf_start()
+	for k in ["start_say", "win_say", "go_say"]:
+		var tx := String(cfg.get(k, ""))
+		var n: int = Game.hud.msg_lines(tx)
+		_info("%s: %s「%s」%d 行" % [where, k, tx, n])
+		if n != 1:
+			_fail("%s: %s が ふつうの はばで %d 行（1 行に する）" % [where, k, n])
+	await _gf_end()
+	var bad: Array[String] = []
+	EpisodeDB._check_finale(bad, "ok", cfg)
+	if not bad.is_empty():
+		_fail("%s: いまの データが しらべに 落ちる：%s" % [where, bad])
+	for broken in [{"gang": "akudama", "friends": "zendama", "count": 9, "start_say": "あ", "win_say": "い"},
+			{"gang": "akudama", "friends": "zendama", "start_say": "あ", "win_say": "い", "speed": 2},
+			{"gang": "akudama", "start_say": "あ", "win_say": "い"},
+			{"gang": "akudama", "friends": "zendama", "start_say": "", "win_say": "い"},
+			{"gang": "akudama", "friends": "zendama", "start_say": "あ", "win_say": "い", "go_say": "ゴールへ行こう"}, "akudama"]:
+		var b2: Array[String] = []
+		EpisodeDB._check_finale(b2, "broken", broken)
+		if b2.is_empty():
+			_fail("%s: こわした データを しらべが 見のがす：%s" % [where, broken])
+	var ep: Dictionary = EpisodeDB.EPISODES[2].duplicate(true)
+	ep["scenes"][ep["scenes"].size() - 1]["finale"] = true
+	var found := false
+	for l in EpisodeDB.validate_episode(ep, 3):
+		if "finale" in l:
+			found = true
+	if not found:
+		_fail("%s: 場面の \"finale\": true を しらべが 見のがす" % where)
+
+
+## クリアの しゅんかん：ひと場面の あと ↑ で ゴールに 入る 船に、ぜんだまきんが かさならない（前は まんなかの 1 ぴきが
+## ゴールの 前に いて、船が つっこんで 船の 中に 入った）。おわってから クリアの 1.2 びょう あとまで 毎コマ、なかまの
+## 画面の 四角が 船の 四角に かさなる わりあいが GF_CLEAR_OVER より 少ない こと。side は 船の よこの ずれ（m。0 ＝ まんなか）
+const GF_CLEAR_OVER := 0.1
+func _check_gut_finale_clear(side: float) -> void:
+	var where := "gut finale clear (side %.1f)" % side
+	var lvl = await _gf_start()
+	var fin = lvl.finale
+	var p = lvl.player
+	_gf_put(lvl, fin.hold_progress() - 1.0)
+	if side != 0.0:
+		var f: Vector3 = lvl.path.direction_at(p.global_position)
+		f.y = 0.0
+		p.global_position += Vector3(-f.z, 0.0, f.x).normalized() * side
+		lvl.camera.snap_to_target()
+	await _sim_wait(0.5, p)
+	_gf_open(lvl)
+	var tt := 0.0
+	while tt < 12.0 and fin.state != "done":
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+	if fin.state != "done":
+		_fail("%s: ひと場面が おわらない（state=%s）" % [where, fin.state])
+		await _gf_end()
+		return
+	# おわった あと「ゴールへ いこう！」（"go_say"）を 4 びょう いないに 言う（うれしい ひとことが 読める あいだは まつ）
+	var go_tx := String(fin.cfg.get("go_say", ""))
+	_said.clear()
+	var tg := 0.0
+	var go_at := -1.0
+	while tg < 4.0 and go_at < 0.0 and go_tx != "":
+		await get_tree().physics_frame
+		tg += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		for s2 in _said:
+			if String(s2[1]) == go_tx:
+				go_at = tg
+	if go_tx != "" and go_at < 0.0:
+		_fail("%s: おわった あと「%s」が 4 びょう いないに 出ない" % [where, go_tx])
+	# クリアの あとも 場所を のこす（テストでは 0.2 びょうで つぎへ 行く：クリアの 1.2 びょう あとまで 見る）
+	if lvl.cleared.is_connected(Game._on_level_cleared):
+		lvl.cleared.disconnect(Game._on_level_cleared)
+	Input.action_press("move_up")
+	var worst := 0.0
+	var worst_at := ""
+	var after := -1.0
+	var t2 := 0.0
+	var nears := 0
+	while t2 < 10.0 and (after < 0.0 or t2 - after < 1.2):
+		await get_tree().physics_frame
+		t2 += get_physics_process_delta_time()
+		if not is_instance_valid(lvl) or not is_instance_valid(p):
+			break   # クリアの あと 場所が かわった
+		if lvl.finished and after < 0.0:
+			after = t2
+			Input.action_release("move_up")
+		var cam := get_viewport().get_camera_3d()
+		var sr: Rect2 = GutFinale.box_of(cam, p.model)
+		if not sr.has_area():
+			continue
+		for f in fin.friends:
+			if not is_instance_valid(f) or not f.visible:
+				continue
+			var lat: float = absf(lvl._lat(f.global_position) - lvl._lat(p.global_position))
+			if lat < GutFinale.HAPPY_CLEAR - 0.2:
+				nears += 1
+			var fr: Rect2 = GutFinale.box_of(cam, f.model)
+			if fr.has_area() and fr.intersects(sr):
+				var o := fr.intersection(sr).get_area() / sr.get_area()
+				if o > worst:
+					worst = o
+					worst_at = "%s %.2f びょう" % ["クリアの" if after >= 0.0 else "おわって", (t2 - after) if after >= 0.0 else t2]
+	Input.action_release("move_up")
+	_info("%s: おわって %.2f びょうで「%s」、クリアまで %.2f びょう、クリアの あと %.2f びょう 見た、なかまと 船の かさなり いちばん %.0f ％（%s）、船の 線に 近い コマ %d" % [where, go_at, go_tx, after, t2 - after, worst * 100.0, worst_at, nears])
+	if after < 0.0:
+		_fail("%s: ↑ で ゴールに 入れない" % where)
+	if worst > GF_CLEAR_OVER:
+		_fail("%s: ぜんだまきんが 船に %.0f ％ かさなる（%s）" % [where, worst * 100.0, worst_at])
+	await _gf_end()
+
+
+## カードの しらせ（ふだ）は 見て ほしい もの（hud.focus_box()：むれと なかま）に かからない。むれが 立った ところで
+## しらせを むれの まん中に 置いて（いつもの ところも そこに して）、1 びょう 見る：よそへ うつるか、かくれて まつ こと
+## （前は いつもの ところが むれの 上でも そこに 出た）
+func _check_gut_finale_chip() -> void:
+	var where := "gut finale chip"
+	var lvl = await _gf_start()
+	var fin = lvl.finale
+	var p = lvl.player
+	_gf_put(lvl, fin.hold_progress() - 1.0)
+	await _sim_wait(0.5, p)
+	_gf_open(lvl)
+	var tt := 0.0
+	while tt < 5.0 and not (fin._risen and fin.gang[0].gang_state == "hold"):
+		await get_tree().physics_frame
+		tt += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+	var hud = Game.hud
+	var fb: Rect2 = hud.focus_box()
+	var cards: Dictionary = StageDB.get_stage("intestine")["cards"]
+	var key: String = String(cards.keys()[0])
+	hud.show_card_chip(cards[key], key, "intestine", false)
+	await get_tree().process_frame
+	var chip: Control = hud.card_chip()
+	if chip == null or not fb.has_area():
+		_fail("%s: しらせか むれの 四角が ない（chip=%s focus=%s）" % [where, chip, fb])
+		await _gf_end()
+		return
+	var spot: Vector2 = fb.get_center() - chip.size * 0.5
+	hud._chip_home = spot
+	chip.position = spot
+	var over := 0
+	var shown := 0
+	var t2 := 0.0
+	while t2 < 1.0:
+		await get_tree().physics_frame
+		t2 += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		var c: Control = hud.card_chip()
+		if c == null or not c.visible or c.modulate.a < 0.05:
+			continue
+		shown += 1
+		if c.get_global_rect().intersects(hud.focus_box()):
+			over += 1
+	_info("%s: むれの 上に 置いた しらせ：見えた コマ %d、むれに かかった コマ %d（まって いる %s）" % [where, shown, over, hud.chip_waiting()])
+	if over > 2:
+		_fail("%s: しらせが むれ・なかまの 上に %d コマ のこる" % [where, over])
+	await _gf_end()

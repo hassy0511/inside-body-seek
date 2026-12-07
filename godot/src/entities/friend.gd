@@ -431,7 +431,9 @@ func _physics_process(delta: float) -> void:
 	var move := Vector3.ZERO
 	match move_kind:
 		"wander":
-			if show_t > 0.0:
+			if beat_on:
+				move = _beat_step(delta)
+			elif show_t > 0.0:
 				move = _show_step(delta)
 			elif attack_mode:
 				move = _attack_step(delta)
@@ -459,7 +461,7 @@ func _physics_process(delta: float) -> void:
 		_stick_to_floor(delta)
 		_static_step(delta)
 		return
-	if (is_cheered and kind == "rbc" and move_kind == "flow") or show_t > 0.0:
+	if (is_cheered and kind == "rbc" and move_kind == "flow") or show_t > 0.0 or (beat_on and _beat_bump <= 0.0):
 		_vel = move   # おうえんした せっけっきゅうは すぐ はやさを 合わせる（ゆっくり 加速すると ↑ の 船に おいつかれて 重なる）
 	else:
 		_vel = _vel.move_toward(move, 8.0 * delta)
@@ -477,7 +479,7 @@ func _physics_process(delta: float) -> void:
 	if move_kind == "wander":
 		model.scale = Vector3.ONE * _swell
 		swell_lift = (_swell - 1.0) * -_model_box.position.y
-	model.position.y = sin(_bob) * 0.15 + (0.1 if is_cheered else 0.0) + swell_lift
+	model.position.y = sin(_bob) * 0.15 + (0.1 if is_cheered else 0.0) + swell_lift + _beat_hop_y()
 	if _shadow:
 		_place_wander_shadow()
 	if kind == "rbc":
@@ -485,7 +487,10 @@ func _physics_process(delta: float) -> void:
 	else:
 		# たたかう あいだは てきに 顔を むけた まま（たたいた あとの はねかえりで うしろを 見せない）
 		var look := attack_look if attack_mode and attack_look.length() > 0.1 else (_vel if _vel.length() > 0.3 else Vector3.ZERO)
-		if show_t > 0.0:
+		if beat_on and beat_look != Vector3.INF:
+			look = beat_look - global_position   # たいあたりの あいだは あいてに 顔を むけた まま（はねかえっても）
+			look.y = 0.0
+		if show_t > 0.0 or (beat_on and beat_face_cam):
 			# うれしい 顔を カメラへ（いそいで ふりむく）
 			var cam := get_viewport().get_camera_3d()
 			if cam != null:
@@ -591,7 +596,7 @@ func _stick_to_floor(_delta: float) -> void:
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 4.0, global_position + Vector3.DOWN * 16.0, 1)
 	var hit := space.intersect_ray(q)
 	if not hit.is_empty():
-		var ty: float = hit["position"].y + 0.9 + radius * 0.3
+		var ty: float = hit["position"].y + 0.9 + radius * 0.3 + (beat_lift if beat_on else 0.0)
 		global_position.y = lerpf(global_position.y, ty, 0.2)
 
 
@@ -886,3 +891,79 @@ func heart_stats() -> Dictionary:
 			near = minf(near, d)
 			big = maxf(big, HEART_SIZE * mi.scale.x * vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * maxf(d, 0.01)))
 	return {"px": big, "near": near, "n": n}
+
+
+# ---------------------------------------------------------------- 話の おわり（gut_finale.gd）
+## しょうちょうの おわりに おうえんした ぜんだまきんが あくだまきんの むれを おいはらう（GutFinale が 動かす）。
+## beat_on の あいだは うろうろ しない：beat_to へ beat_speed で とび、beat_look（あいて）に 顔を むける。
+## beat_bump() で はねかえる（たいあたり）。beat_face_cam で うれしい 顔を カメラへ、beat_hop で はずむ
+var beat_on := false
+var beat_to := Vector3.INF
+var beat_speed := 10.0
+var beat_look := Vector3.INF
+var beat_face_cam := false
+var beat_hop := false
+var beat_lift := 0.0            # ふだんより この m 高く とぶ（来る とちゅう。GutFinale が 入れる）
+var _beat_bump := 0.0
+var _beat_hop_t := 0.0
+const BEAT_BUMP_SEC := 0.3      # はねかえる 秒（その あいだ beat_to へ とばない）
+
+
+func beat_start() -> void:
+	beat_on = true
+	show_t = 0.0
+	_show_fade(false)
+	attack_mode = false
+	if not is_cheered:
+		# 場所だけで 遊ぶ とき（おうえんの ミッションが ない）：いっしょに 来た なかまも げんきな 顔
+		is_cheered = true
+		show_face(model, true, true)
+
+
+## 来た ところ：小さく 出て ふくらむ（とつぜん 大きく 出ない）
+func beat_appear(at: Vector3) -> void:
+	global_position = at
+	_vel = Vector3.ZERO
+	_swell = 0.35
+	var t := create_tween()
+	t.tween_property(self, "_swell", 1.15, 0.22).set_ease(Tween.EASE_OUT)
+	t.tween_property(self, "_swell", 1.0, 0.15)
+
+
+func beat_bump(away: Vector3) -> void:
+	away.y = 0.0
+	_vel = (away.normalized() if away.length() > 0.01 else Vector3.BACK) * 7.0
+	_beat_bump = BEAT_BUMP_SEC
+	var t := create_tween()
+	t.tween_property(self, "_swell", 1.35, 0.06)
+	t.tween_property(self, "_swell", 1.0, 0.2)
+
+
+func beat_happy() -> void:
+	beat_face_cam = true
+	beat_hop = true
+	beat_look = Vector3.INF
+	show_face(model, true, true)
+	_hearts()
+
+
+func _beat_step(delta: float) -> Vector3:
+	if _beat_bump > 0.0:
+		_beat_bump -= delta
+		_vel = _vel.move_toward(Vector3.ZERO, 14.0 * delta)
+		return _vel
+	if beat_to == Vector3.INF:
+		return Vector3.ZERO
+	var to := beat_to - global_position
+	to.y = 0.0
+	if to.length() < 0.05:
+		return Vector3.ZERO
+	return to.normalized() * minf(beat_speed, to.length() / maxf(delta, 0.001) * 0.5)
+
+
+func _beat_hop_y() -> float:
+	if not beat_hop:
+		_beat_hop_t = 0.0
+		return 0.0
+	_beat_hop_t += get_physics_process_delta_time()
+	return absf(sin(_beat_hop_t * 6.0)) * 0.4

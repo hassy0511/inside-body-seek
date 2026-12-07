@@ -309,10 +309,10 @@ func _physics_process(delta: float) -> void:
 		var along := target_vel.dot(carry_dir)
 		if along < carry_speed or carry_exact:
 			target_vel += carry_dir * (carry_speed - along)
-	target_vel = _hold_for_delivery(target_vel)
+	target_vel = _hold_for_finale(_hold_for_delivery(target_vel))
 	steer(target_vel, ACCEL if hit_stun <= 0.0 else 5.0, delta)
 	velocity = _tube_start_guard(velocity, true)   # はねかえり（hurt・bump）も はじめから 外へ 出さない
-	velocity = _hold_for_delivery(velocity)
+	velocity = _hold_for_finale(_hold_for_delivery(velocity))
 	if _tube_heads():
 		_tube_heading(dir, delta)
 	elif dir.length() > 0.1 and not is_steering():
@@ -535,6 +535,27 @@ func _hold_for_delivery(v: Vector3) -> Vector3:
 	if along > cap:
 		v -= fwd * (along - cap)
 		delivery_held = true
+	return v
+
+
+## 話の おわりの ひと場面（level.finale。gut_finale.gd）の あいだ、船は 道の hold_progress() m より 先へ すすまない
+## （とどけと 同じ 止めかた：手前で すこしずつ おそく。よこ・うしろへは うごける）。むれに おしつけて 止まらない
+var finale_held := false         # いま とめて いる（テストが 見る）
+func _hold_for_finale(v: Vector3) -> Vector3:
+	finale_held = false
+	if level == null or level.get("finale") == null or not level.finale.holds_ship() or _respawning:
+		return v
+	var fwd: Vector3 = level.path.direction_at(global_position)
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		return v
+	fwd = fwd.normalized()
+	var room: float = level.finale.hold_progress() - level.path.progress_at(global_position)
+	var cap := maxf(room * 4.0, 0.0)
+	var along := v.dot(fwd)
+	if along > cap:
+		v -= fwd * (along - cap)
+		finale_held = true
 	return v
 
 
@@ -1001,6 +1022,7 @@ func _check_overlaps() -> void:
 ##   "unseen"：てきの まん中が 画面の 外・カメラの うしろ・HUD の 札（ピコの ふきだし・ミッション など）の 下、
 ##              または 見えだして から Enemy.SEEN_MIN 秒 たって いない
 ##   "deliver"：とどけの ために 船を じゅうもうの 手前に とめて いる あいだ（_hold_for_delivery。よけられない）
+##   "finale"：話の おわりの ひと場面（gut_finale.gd）の あいだ（_hold_for_finale で 船を とめて いる。よけられない）
 const OPEN_SAFE := 4.0
 const OPEN_SAFE_MAX := 12.0
 var spared := 0            # へらさなかった 回数（テストが 見る）
@@ -1010,6 +1032,8 @@ func touch_excused(src: Node3D) -> String:
 		return "opening"
 	if deliver_hold != null:
 		return "deliver"   # とどけの ために 船を とめて いる あいだ（よけられない）
+	if level != null and level.has_method("finale_running") and level.finale_running():
+		return "finale"    # 話の おわりの ひと場面の あいだ（船を とめて いる。よけられない）
 	if float(src.get("recoil")) > 0.0:
 		return "recoil"
 	if not on_screen_clear(src.call("fx_center") if src.has_method("fx_center") else src.global_position):
@@ -1364,6 +1388,10 @@ func _update_arrow(delta: float) -> void:
 		if f.has_method("holds_arrow") and f.holds_arrow():
 			arrow.visible = false
 			return
+	# 話の おわりの ひと場面の あいだも 出さない（行き先の ゴールの 前で むれと なかまが たたかって いる。矢印が かぶさる）
+	if level.has_method("finale_running") and level.finale_running():
+		arrow.visible = false
+		return
 	# 行き先の だいおうが 近くで 画面に 見えて いる あいだも 出さない（boss.gd の holds_arrow。矢印が ふたと コアに かぶさる）
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if e.has_method("holds_arrow") and e.holds_arrow():

@@ -126,6 +126,11 @@ func _ready() -> void:
 		set_hit_radius(c["hit_r"])
 	add_to_group("enemy")
 	home = global_position
+	if gang:
+		# むれは ゲームの 乱数を 使わない（足しても ほかの てきの うろうろが かわらない）
+		_bob = gang_phase
+		_gang_setup()
+		return
 	_bob = randf() * TAU
 	if behavior == "peek":
 		_peek_setup()
@@ -307,6 +312,9 @@ func _pick_wander() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not alive:
+		return
+	if gang:
+		_gang_step(delta)
 		return
 	if behavior == "peek":
 		_peek_step(delta)
@@ -564,6 +572,9 @@ func take_hit(amount: int, from: Vector3 = Vector3.INF) -> void:
 	# いつも false で、おくすり（ふたが ひらいた とき）と たいあたりは boss.gd が きめて ここへ くる（ここで はじくと たおせない）
 	if behavior == "peek" and not targetable:
 		return
+	if gang:
+		_gang_shot()
+		return
 	_note_win()
 	hp -= amount
 	if behavior == "peek":
@@ -598,7 +609,7 @@ func _die() -> void:
 		hit_area.set_deferred("monitorable", false)
 		hit_area.remove_from_group("enemy_hit")
 	remove_from_group("enemy")
-	Sfx.play("defeat", randf_range(0.95, 1.1))
+	Sfx.play("defeat", 1.0 if gang else randf_range(0.95, 1.1))
 	died.emit(self)
 	# やっつけた 見た目（約 0.5 びょう。ミッションの 数と died は 上で もう すんで いる）：
 	# モデルが ぎゅっと つぶれて ぽんと ふくらみ、きえる。そこへ ふわっと けむりの 玉と わ、てきの 色の ほし
@@ -636,6 +647,8 @@ func _spawn_defeat_fx() -> void:
 	var player := _player()
 	if player != null:
 		ring_r = clampf(player.global_position.distance_to(center) - 1.2, 1.0, DEFEAT_RING * k)
+	if gang:
+		ring_r = minf(ring_r, GANG_POP_R)   # むれは ほかの てきと なかまの すぐ そば：わが となりの 顔に かぶさらない 大きさ
 	# あなの 大きい むしばきん（話の おわり）：わと ほしを は（歯）の カメラがわに 出し、画面で 題の 札の 下・画面の 中に おさまる
 	# 大きさに する（_finale_fx_fit）。ほしは カメラの 面で まわりへ ひろげる（上へ とぶと 題の うしろ）
 	var finale := behavior == "peek" and cam != null
@@ -1066,3 +1079,157 @@ const HIT_STAR_TO := 210.0      # の おうぎ（上の 半分は よこへ ひ
 const HIT_STAR_FLAT := 0.3      # 下へ ひろがるのは よこの この 倍。上へは ひろげない（上へ とぶと 画面の 上の 場所の 名前の 帯に 入る。
                                 # 0.45・0.25・0.12 でも 1 つが 帯に とどいた）
 const HIT_STAR_DIST := 1.7
+
+
+# ---------------------------------------------------------------- "gang"（しょうちょうの おわりの あくだまきんの むれ。gut_finale.gd）
+## 話の おわりに ゴールの 前を ふさぐ むれの 1 ぴき（GutFinale が 作って 動かす。add_child の 前に gang = true）。
+## 出る まで（gang_state "hidden"）は 遊びに いない：見えない・グループ enemy に 入らない・当たらない・ふれない・矢印も ささない。
+## 出て からも 船の ハートは へらさない（ふれる 球 touch は いつも はたらかない。player.gd の touch_excused も "finale"）。
+## おくすりが 当たると ふらふら（ほし）に なるだけ（gang_soft）：やっつけるのは おうえんした ぜんだまきんの たいあたり（gang_ram）。
+## たいあたりで くるくる まわって ちぢみ、ぽん！と 消える（ふらふらに して あれば すぐ、なければ GANG_DIZZY 秒 まわって から）
+var gang := false
+var gang_state := "hidden"     # hidden → rise → hold → spin → gone
+var gang_soft := false         # おくすりで ふらふら（つぎの たいあたりで すぐ 消える）
+var gang_spot := Vector3.ZERO  # 立つ 所（ゆかの 上の 体の まん中。GutFinale が 入れる）
+var gang_look := Vector3.ZERO  # 顔を むける 点（船）
+var gang_phase := 0.0          # ゆれの 位相（GutFinale が 入れる。乱数は 使わない）
+var _gang_t := 0.0
+const GANG_RISE := 0.9          # ゆかから 出て くる 秒
+const GANG_SINK := 1.8          # 出る 前の 体の まん中は ゆかより この m 下
+const GANG_DIZZY := 1.3         # ふらふらで ない ときの たいあたりから 消えるまでの 秒
+const GANG_SPIN := 14.0         # たいあたりの あと まわる はやさ（rad/秒）
+const GANG_SHRINK := 0.55       # 消える 前に この 大きさまで ちぢむ
+const GANG_POP_R := 1.4         # 消える ときの わの 半径（m。ふつうは 3.4 で、10 m 先でも 350 px に なり なかまの 顔に かぶさった）
+const GANG_SWAY := 0.45         # ふさいで いる あいだ よこに ゆれる m（「とおさないぞ」）
+
+
+func _gang_setup() -> void:
+	visible = false
+	targetable = false
+	collision_layer = 0
+	collision_mask = 0
+	remove_from_group("enemy")
+	touch.monitorable = false
+	touch.remove_from_group("enemy_touch")
+	if hit_area == null:
+		set_hit_radius(float(_config()["touch_r"]) + 0.35)   # おくすりだけが 当たる 球（体より すこし 大きく）
+	hit_area.monitorable = false
+	hit_area.remove_from_group("enemy_hit")
+
+
+## 出て くる（GutFinale が よぶ）
+func gang_rise() -> void:
+	if gang_state != "hidden":
+		return
+	gang_state = "rise"
+	_gang_t = 0.0
+	visible = true
+	add_to_group("enemy")
+	hit_area.monitorable = true
+	hit_area.add_to_group("enemy_hit")
+	_gang_place(0.0)
+
+
+## うごける（出おわった）。ねらえるのは 出おわって から
+func gang_active() -> bool:
+	return gang_state == "hold" or gang_state == "rise"
+
+
+func _gang_step(delta: float) -> void:
+	_gang_t += delta
+	_bob += delta * 3.0
+	match gang_state:
+		"hidden":
+			return
+		"rise":
+			var k := smoothstep(0.0, GANG_RISE, _gang_t)
+			_gang_place(k)
+			# ぽんと ふくらむ（さいごの 3 わりで 1.2 → 1）
+			var pop := 1.0 + 0.2 * sin(clampf((_gang_t - GANG_RISE * 0.6) / (GANG_RISE * 0.4), 0.0, 1.0) * PI)
+			model.scale = Vector3.ONE * model_scale * maxf(k, 0.3) * pop
+			if _gang_t >= GANG_RISE:
+				gang_state = "hold"
+				_gang_t = 0.0
+				targetable = true
+		"hold":
+			_gang_place(1.0)
+			var shrink := DIZZY_SHRINK if gang_soft else 1.0
+			var fl := 1.0 + maxf(_flash, 0.0) * 0.6
+			model.scale = Vector3.ONE * model_scale * shrink * fl
+		"spin":
+			_gang_place(1.0)
+			var u := clampf(_gang_t / maxf(_gang_spin_len, 0.01), 0.0, 1.0)
+			model.rotation.y += delta * GANG_SPIN * (0.5 + u)
+			model.rotation.z = sin(_bob * 2.3) * DIZZY_TILT
+			model.scale = Vector3.ONE * model_scale * lerpf(DIZZY_SHRINK, GANG_SHRINK, u)
+			if _dizzy != null:
+				_dizzy.rotation.y += delta * DIZZY_SPIN
+				_dizzy_fit()
+			if _gang_t >= _gang_spin_len:
+				gang_state = "gone"
+				_die()
+			return
+	if _flash > 0.0:
+		_flash -= delta
+	if gang_soft:
+		model.rotation.z = sin(_bob * 2.3) * DIZZY_TILT
+		if _dizzy != null:
+			_dizzy.rotation.y += delta * DIZZY_SPIN
+			_dizzy_fit()
+	# 顔は 船へ
+	var to := gang_look - global_position
+	to.y = 0.0
+	if to.length() > 0.1:
+		model.rotation.y = lerp_angle(model.rotation.y, HoverBody.yaw_for(to.normalized()), minf(1.0, 6.0 * delta))
+
+
+## 立つ 所へ（k ＝ 0 は ゆかの 下、1 は 立つ 所）。ゆれは 立って から
+func _gang_place(k: float) -> void:
+	var sway := 0.0
+	if gang_state == "hold" and not gang_soft:
+		sway = sin(_bob * 0.7) * GANG_SWAY
+	var side := Vector3.ZERO
+	var to := gang_look - gang_spot
+	to.y = 0.0
+	if to.length() > 0.1:
+		side = Vector3(-to.z, 0.0, to.x).normalized()
+	global_position = gang_spot + Vector3.DOWN * GANG_SINK * (1.0 - k) + side * sway
+	model.position.y = sin(_bob) * 0.12 * k
+
+
+## おくすりが 当たった：ふらふらに なる（やっつけない）
+var gang_shots := 0             # 当たった 回数（テストが 見る）
+func _gang_shot() -> void:
+	if gang_state != "hold" and gang_state != "rise":
+		return
+	_note_win()
+	gang_shots += 1
+	_flash = 0.3
+	Sfx.play("hit", 1.2)
+	if not gang_soft:
+		gang_soft = true
+		_spawn_hit_fx()
+		_show_dizzy(true)
+		_dizzy_fit()
+
+
+## ぜんだまきんの たいあたり（GutFinale が よぶ）。ふらふらなら すぐ、ちがえば GANG_DIZZY 秒 まわって 消える
+var _gang_spin_len := GANG_DIZZY
+func gang_ram() -> void:
+	if gang_state == "spin" or gang_state == "gone" or gang_state == "hidden":
+		return
+	_gang_spin_len = 0.25 if gang_soft else GANG_DIZZY
+	gang_state = "spin"
+	_gang_t = 0.0
+	targetable = false
+	remove_from_group("enemy")   # もう ねらわない（矢印・自動操縦・ほかの なかまが 見ない）
+	hit_area.set_deferred("monitorable", false)
+	hit_area.remove_from_group("enemy_hit")
+	_spawn_hit_fx()
+	_show_dizzy(true)
+	_dizzy_fit()
+
+
+## 消えた（やっつけた。_die の あとも true）
+func gang_gone() -> bool:
+	return gang_state == "gone" or not alive

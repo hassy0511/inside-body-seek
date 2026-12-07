@@ -42,6 +42,7 @@ const CheckpointScript := preload("res://src/entities/checkpoint.gd")
 const HazardScript := preload("res://src/entities/hazard_pool.gd")
 const PeristalsisScript := preload("res://src/level/peristalsis.gd")
 const SalivaRunScript := preload("res://src/level/saliva_run.gd")
+const GutFinaleScript := preload("res://src/level/gut_finale.gd")
 const BloodStreamScript := preload("res://src/level/blood_stream.gd")
 const GateScript := preload("res://src/entities/valve_gate.gd")
 const NeuronScript := preload("res://src/entities/neuron.gd")
@@ -209,6 +210,11 @@ func _ready() -> void:
 		saliva_run = SalivaRunScript.new()
 		saliva_run.setup(self)
 		add_child(saliva_run)
+	if finale_wanted():
+		finale = GutFinaleScript.new()
+		finale.name = "GutFinale"
+		add_child(finale)
+		finale.setup(self, stage["finale"])
 	if BloodStreamScript.wanted(stage, path.is_valid()):
 		blood_stream = BloodStreamScript.new()
 		blood_stream.setup(self, stage["stream"])
@@ -881,6 +887,8 @@ func _update_goal_lock() -> void:
 	if goal:
 		var was := goal.locked
 		goal.set_locked(not _non_reach_done())
+		if was and not goal.locked and finale != null and finale.goal_opened():
+			return   # 話の おわりの ひと場面が すぐ はじまる（ひとことは gut_finale.gd が 言う）
 		if was and not goal.locked and started:
 			say_story(stage.get("goal_say", "やったね！ ぜんぶ できた！ きいろい わっかの ゴールへ いこう！"), 5.0)
 
@@ -934,7 +942,7 @@ func _on_gate_passed(_g: Node) -> void:
 func _on_goal_reached() -> void:
 	if finished or not started:
 		return
-	if not _non_reach_done():
+	if not _non_reach_done() or finale_running():
 		return
 	var rm := _mission("reach")
 	if rm:
@@ -1450,11 +1458,14 @@ func aim_range_for(e: Node) -> float:
 
 
 ## いま 見て ほしい てきが 画面に うつる 四角（無ければ 大きさ 0）。HUD が ミッションの わくを どける（hud.gd の
-## _focus_under_missions）。いまは は（歯）の あなから 出た 大きい むしばきん（Enemy の behavior "peek"。まって いる あいだは 入れない）
+## _focus_under_missions）。いまは は（歯）の あなから 出た 大きい むしばきん（Enemy の behavior "peek"。まって いる あいだは 入れない）と、
+## しょうちょうの おわりの ひと場面の むれと なかま（gut_finale.gd の screen_rect）
 func focus_rect() -> Rect2:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return Rect2()
+	if finale_running():
+		return finale.screen_rect(cam)   # 話の おわりの ひと場面：むれと なかま（gut_finale.gd）
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if e.get("behavior") != "peek" or not e.get("alive") or e.get("waiting") == true or not is_ancestor_of(e):
 			continue
@@ -1978,7 +1989,7 @@ var tube_lead_target := Vector3.INF
 func _tube_lead(delta: float) -> void:
 	tube_lead_on = false
 	tube_lead_target = Vector3.INF
-	if tube_end_backs < 1 or player == null or stage.get("kind", "arena") != "tube" or peristalsis != null or is_pass() \
+	if tube_end_backs < 1 or player == null or stage.get("kind", "arena") != "tube" or peristalsis != null or is_pass() or finale_running() \
 			or not path.is_valid() or not player.control_enabled or bool(player.get("_respawning")) or player.autopilot_target != Vector3.INF:
 		return
 	if absf(Input.get_axis("move_left", "move_right")) > 0.05:
@@ -2280,3 +2291,23 @@ func _stick_nudge_tick() -> void:
 		stick_nudges += 1
 		stick_nudge_t = elapsed
 		_steer_line_until = elapsed + read_time(t, 5.0)
+
+
+# ---------------------------------------------------------------- 話の おわりの ひと場面（gut_finale.gd）
+## 場所の "finale"（{"gang": てきの 種類, "count": かず, "friends": なかまの 種類, "start_say": …, "win_say": …}）。
+## 場面の "finale": false で その 場面だけ 切る（EpisodeDB.scene_stage は 場面の キーで 上書きする）。とおりみち・
+## ミッションの ない 場面・道の ない 場所では はたらかない
+var finale: GutFinale = null
+func finale_wanted() -> bool:
+	var c = stage.get("finale", null)
+	if not (c is Dictionary) or (c as Dictionary).is_empty() or is_pass() or not path.is_valid() or goal == null:
+		return false
+	for m in missions:
+		if not m.is_reach():
+			return true
+	return false
+
+
+## いま ひと場面の あいだ（矢印を 出さない・くだの よせを しない・ほかの てきも ハートを へらさない）
+func finale_running() -> bool:
+	return finale != null and finale.running()

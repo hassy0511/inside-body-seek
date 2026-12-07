@@ -70,6 +70,14 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##             まんなかからの よこ・道に そった はやさ・よこの はやさ・上下の はやさ・のって いるか・carry_exact・カメラと 船の
 ##             向きの 道からの ずれ（度）・押して いる 入力）。↑ と なにも しない を 1 コマずつ くらべる ため
 ##   --hearts=N  はじめの ハートを N こに する（ハートの ひろうものは ハートが へって いる ときだけ ひろえる：ひろう ところを はかる）
+##   --beat-log  しょうちょうの おわりの ひと場面（gut_finale.gd）：「BEAT OPEN t= ship_at= gang_at=」（ゴールが ひらいた）・「BEAT START t=」・
+##             「BEAT RAM t= n=」・「BEAT SHOT t= n=」（むれに おくすりが 当たった）・「BEAT HURT t=」（ひと場面の あいだに ハートが へった）・
+##             「BEAT END t= len=」、0.5 秒ごとに「BEATV t= ship=… gang=[…] friends=[…]」（画面の 四角 x,y,w,h と かさなる HUD の 札・
+##             画面の 外に 出た px）、おわりに「BEAT WAIT max=」（はじめから おわりまでの 秒）
+##   --beat-shots  --out の 下に ひと場面の はじめから おわりの 1 秒 あとまで 0.5 秒ごとの 絵（beat_NN_t.png）。--beat-log も つく
+##   --beat-usual  船を さいごの じゅうもうの とどけの 位置（HOLD_FRONT 手前）に 置いて から ゴールを ひらく（ふつうの ばあい：
+##             さいごに とどけて ひらいた ところ）。--goal-open も つく
+##   --no-finale  場所の "finale" を 空に して（ひと場面の ない 前の あそび。くらべる ため）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -202,6 +210,16 @@ func _ready() -> void:
 			_ride_log = true
 		elif a.begins_with("--hearts="):
 			_hearts = int(a.substr(9))
+		elif a == "--beat-log":
+			_beat_log = true
+		elif a == "--beat-shots":
+			_beat_log = true
+			_beat_shots = true
+		elif a == "--no-finale":
+			_sets["finale"] = {}
+		elif a == "--beat-usual":
+			_beat_usual = true
+			_goal_open = true
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -278,6 +296,24 @@ func _ready() -> void:
 		lvl.camera.snap_to_target()
 		for i in 20:
 			await get_tree().physics_frame
+	if _beat_usual and lvl.path.is_valid():
+		var zs: Array = []
+		for z in get_tree().get_nodes_in_group("deliver"):
+			if lvl.is_ancestor_of(z):
+				zs.append(lvl.path.progress_at(z.global_position))
+		zs.sort()
+		if not zs.is_empty():
+			var c: Vector3 = lvl.path.sample(float(zs[zs.size() - 1]) - DeliverZone.HOLD_FRONT)["position"]
+			var q := PhysicsRayQueryParameters3D.create(c + Vector3.UP * 3.0, c + Vector3.DOWN * 10.0, 1)
+			var hit: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(q)
+			p.global_position = (hit["position"] if not hit.is_empty() else c) + Vector3.UP * 1.2
+			p.velocity = Vector3.ZERO
+			var f: Vector3 = lvl.path.direction_at(p.global_position)
+			f.y = 0.0
+			p.heading = f.normalized()
+			lvl.camera.snap_to_target()
+			for i in 20:
+				await get_tree().physics_frame
 	if _goal_open:
 		for m in lvl.missions:
 			if not m.is_reach():
@@ -347,6 +383,8 @@ func _ready() -> void:
 				_pick_step(t, lvl, p)
 			if _ride_log and is_instance_valid(lvl):
 				_ride_step(t + get_physics_process_delta_time(), lvl, p)
+			if _beat_log and is_instance_valid(lvl):
+				await _beat_step(t, lvl)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
@@ -403,6 +441,8 @@ func _ready() -> void:
 			_ll_putbacks, _ll_pool, _ll_pool_hearts, _ll_lost, _ll_led, _ll_led_pool])
 	if _sign_log:
 		_sign_end()
+	if _beat_log:
+		_beat_end(t, lvl)
 	if _finale_log:
 		_finale_close(t)
 		print("FINALE END t=%.2f outs=%d pops=%d" % [t, _fin_n, _fin_pops])
@@ -1313,3 +1353,113 @@ func _ride_step(t: float, lvl, p) -> void:
 		t, pp, pe._side_of(p.global_position, pp), v.dot(df), v.dot(right), v.y, int(pe.riding), p.carry_exact,
 		rad_to_deg(wrapf(cyaw - pyaw, -PI, PI)), rad_to_deg(wrapf(HoverBody.yaw_for(p.heading) - pyaw, -PI, PI)), inp.x, inp.y, d.y])
 var _hearts := -1
+
+
+# ---------------------------------------------------------------- --beat-log（しょうちょうの おわりの ひと場面）
+var _beat_log := false
+var _beat_shots := false
+var _beat_usual := false
+var _bt_open := false
+var _bt_start := -1.0
+var _bt_end := -1.0
+var _bt_rams := 0
+var _bt_shots := 0
+var _bt_shot_max := {}
+var _bt_hearts := -1
+var _bt_next := 0.0
+var _bt_shot_n := 0
+var _bt_hurt := 0
+func _beat_step(t: float, lvl) -> void:
+	var fin = lvl.get("finale")
+	if fin == null:
+		return
+	var p = lvl.player
+	if not _bt_open and lvl.goal != null and not lvl.goal.locked:
+		_bt_open = true
+		print("BEAT OPEN t=%5.2f ship_at=%.1f gang_at=%.1f" % [t, lvl.path.progress_at(p.global_position), fin.gang_at])
+	if _bt_start < 0.0 and fin.state in ["run", "pop", "happy", "done"]:
+		_bt_start = t
+		_bt_next = t
+		_bt_hearts = p.hearts
+		print("BEAT START t=%5.2f ship_at=%.1f friends=%d" % [t, lvl.path.progress_at(p.global_position), fin.friends.size()])
+	if _bt_start < 0.0:
+		return
+	if fin.rams != _bt_rams:
+		_bt_rams = fin.rams
+		print("BEAT RAM t=%5.2f n=%d" % [t, _bt_rams])
+	# 当たった 回数：消えた むれは 数えられないので、1 ぴきずつ いちばん 多かった 数を おぼえて たす
+	for e in fin.gang:
+		if is_instance_valid(e):
+			_bt_shot_max[e.get_instance_id()] = maxi(int(_bt_shot_max.get(e.get_instance_id(), 0)), int(e.gang_shots))
+	var sh := 0
+	for k in _bt_shot_max:
+		sh += int(_bt_shot_max[k])
+	if sh != _bt_shots:
+		_bt_shots = sh
+		print("BEAT SHOT t=%5.2f n=%d" % [t, sh])
+	if _bt_end < 0.0:
+		if p.hearts < _bt_hearts:
+			_bt_hurt += _bt_hearts - p.hearts
+			print("BEAT HURT t=%5.2f hearts=%d" % [t, p.hearts])
+		_bt_hearts = p.hearts
+	if _bt_end < 0.0 and fin.state == "done":
+		_bt_end = t
+		print("BEAT END t=%5.2f len=%.2f" % [t, t - _bt_start])
+	if t + 0.0001 >= _bt_next and (_bt_end < 0.0 or t <= _bt_end + 1.0):
+		_bt_next += 0.5
+		print("BEATV t=%5.2f %s" % [t, _beat_view(lvl, fin)])
+		if _beat_shots and _out != "":
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			var file := _out.path_join("beat_%02d_%05.2f.png" % [_bt_shot_n, t - _bt_start])
+			img.save_png(file)
+			_bt_shot_n += 1
+
+
+## 画面の 四角（モデルの はこの 8 つの かど）・かさなる HUD の 札・画面の 外に 出た px
+func _beat_box(cam: Camera3D, model: Node3D) -> String:
+	if model == null or not is_instance_valid(model) or not model.is_visible_in_tree():
+		return "-"
+	var b := ModelLib._aabb(model)
+	var r := Rect2()
+	var first := true
+	for i in 8:
+		var c: Vector3 = model.global_transform * b.get_endpoint(i)
+		if cam.is_position_behind(c):
+			return "behind"
+		var sp := cam.unproject_position(c)
+		if first:
+			r = Rect2(sp, Vector2.ZERO)
+			first = false
+		else:
+			r = r.expand(sp)
+	var vs := get_viewport().get_visible_rect().size
+	var over: Array[String] = []
+	if Game.hud != null and is_instance_valid(Game.hud):
+		var rects: Dictionary = Game.hud.hud_rects()
+		for k in rects:
+			var hr: Rect2 = rects[k]
+			if hr.size.x > 0.0 and hr.intersects(r):
+				over.append("%s:%d" % [k, int(hr.intersection(r).get_area() * 100.0 / maxf(r.get_area(), 1.0))])
+	var off := maxf(maxf(-r.position.x, r.end.x - vs.x), maxf(-r.position.y, r.end.y - vs.y))
+	return "%d,%d,%d,%d%s%s" % [r.position.x, r.position.y, r.size.x, r.size.y, ("|" + "+".join(over)) if over.size() > 0 else "", ("|off%d" % off) if off > 0.0 else ""]
+
+
+func _beat_view(lvl, fin) -> String:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return ""
+	var g: Array[String] = []
+	for e in fin.gang:
+		g.append(("%s:" % e.gang_state + _beat_box(cam, e.model)) if is_instance_valid(e) else "x")
+	var f: Array[String] = []
+	for fr in fin.friends:
+		f.append(_beat_box(cam, fr.model) if is_instance_valid(fr) else "x")
+	return "state=%s mp_a=%.2f top_a=%.2f ship=%s held=%s gang=[%s] friends=[%s] msg=%s" % [fin.state, Game.hud._mission_panel.modulate.a, Game.hud._top.modulate.a, _beat_box(cam, lvl.player.model), lvl.player.finale_held,
+		" ".join(g), " ".join(f), Game.hud.get("_msg_panel").get_global_rect() if Game.hud != null and Game.hud.get("_msg_panel") != null and Game.hud._msg_panel.visible else "-"]
+
+
+func _beat_end(t: float, lvl) -> void:
+	if _bt_start >= 0.0:
+		print("BEAT WAIT max=%.2f" % ((_bt_end if _bt_end >= 0.0 else t) - _bt_start))
+	print("BEAT SUM start=%.2f end=%.2f rams=%d shots=%d hurt=%d" % [_bt_start, _bt_end, _bt_rams, _bt_shots, _bt_hurt])
