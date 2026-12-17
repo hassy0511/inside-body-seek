@@ -1459,7 +1459,7 @@ func aim_range_for(e: Node) -> float:
 
 ## いま 見て ほしい てきが 画面に うつる 四角（無ければ 大きさ 0）。HUD が ミッションの わくを どける（hud.gd の
 ## _focus_under_missions）。いまは は（歯）の あなから 出た 大きい むしばきん（Enemy の behavior "peek"。まって いる あいだは 入れない）と、
-## しょうちょうの おわりの ひと場面の むれと なかま（gut_finale.gd の screen_rect）
+## しょうちょうの おわりの ひと場面の むれと なかま（gut_finale.gd の screen_rect）と、場面の はじめの まと（_first_look_rect）
 func focus_rect() -> Rect2:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -1472,7 +1472,45 @@ func focus_rect() -> Rect2:
 		var r: Rect2 = e.screen_box(cam)
 		if r.has_area():
 			return r
-	return Rect2()
+	return _first_look_rect(cam)
+
+
+## 場面の はじめの まと（場所の "first_look"：船から この m いないの てき・なかま）の 画面の 四角。はじめの ひとことが 出て いる
+## あいだ（FIRST_LOOK_MAX 秒まで）、船が まだ はじめの 所に いる うちだけ：ピコの ふきだしと カードの しらせを まとの 上に 出さない。
+## い（胃）で、てびきを もう おえた 子の タッチの 画面では、ふきだしが ひだり上に 出て ピロリきんの 上はんぶんを 3 秒 ずっと かくした
+## （まっさらな セーブでは てびきが ひだり上を ふさぐので 起きない：しらべは 両方で 見る）。船が うごいたら おわり（もう もどらない：
+## うごく まとを おいかけて ふきだしが とびまわらない）
+const FIRST_LOOK_MAX := 10.0
+const FIRST_LOOK_MOVE := 1.5      # 船が はじめの 所から これだけ うごいたら おわり（m）
+const FIRST_LOOK_TURN := 20.0     # 向きが これだけ かわったら おわり（度）
+var _first_look_done := false
+var _first_look_from := Vector3.INF
+var _first_look_dir := Vector3.ZERO
+func _first_look_rect(cam: Camera3D) -> Rect2:
+	var within := float(stage.get("first_look", 0.0))
+	if within <= 0.0 or _first_look_done or not started or player == null or not is_instance_valid(player):
+		return Rect2()
+	if _first_look_from == Vector3.INF:
+		_first_look_from = player.global_position
+		_first_look_dir = player.heading
+	var intro: String = stage.get("intro", "")
+	if elapsed > minf(FIRST_LOOK_MAX, read_time(intro, 6.0)) \
+			or player.global_position.distance_to(_first_look_from) > FIRST_LOOK_MOVE \
+			or rad_to_deg(player.heading.angle_to(_first_look_dir)) > FIRST_LOOK_TURN:
+		_first_look_done = true
+		return Rect2()
+	var view := get_viewport().get_visible_rect()
+	var out := Rect2()
+	for g in ["enemy", "friend"]:
+		for n in get_tree().get_nodes_in_group(g):
+			if not is_ancestor_of(n) or n.get("alive") == false or not (n is Node3D):
+				continue
+			if (n as Node3D).global_position.distance_to(player.global_position) > within:
+				continue
+			var r: Rect2 = GutFinale.box_of(cam, n.get("model")).intersection(view)
+			if r.has_area():
+				out = r if not out.has_area() else out.merge(r)
+	return out
 
 
 ## いま ふきだしに 出せたか（物語の ひとことの hold の あいだは 出ない）

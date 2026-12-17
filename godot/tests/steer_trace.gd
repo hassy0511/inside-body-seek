@@ -78,6 +78,12 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   --beat-usual  船を さいごの じゅうもうの とどけの 位置（HOLD_FRONT 手前）に 置いて から ゴールを ひらく（ふつうの ばあい：
 ##             さいごに とどけて ひらいた ところ）。--goal-open も つく
 ##   --no-finale  場所の "finale" を 空に して（ひと場面の ない 前の あそび。くらべる ため）
+##   --view-log[=秒]  はじめの この 秒（ない ときは 3）の あいだ、ピロリきんと かべの さいぼうの 画面の 四角を 書く（tests/view_box.gd）：
+##             0.5 秒ごとに「VIEW t= kind name d= px= box= inside= hud= ship= clear=」、HUD の 札が かわったら「VIEW HUD」、おわりに
+##             1 コマずつ 見た「VIEW BEST kind= px= t= name= sec56=」（画面の 中・札の 下で ない・船に かからない コマで いちばん 大きい 高さと、
+##             そういう 56 px いじょうの まとが いた 秒）
+##   --guide-seen  ひろい 場所の そうじゅうの てびきを もう おえた セーブで はじめる（1 話の 口で むきを かえて すすんだ 子：2 話より あとの
+##             ふつうの ようす。つけないと まっさらな セーブで、てびきが ぜんぶ ひらいて 出る）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -220,6 +226,10 @@ func _ready() -> void:
 		elif a == "--beat-usual":
 			_beat_usual = true
 			_goal_open = true
+		elif a.begins_with("--view-log"):
+			_view_log = float(a.substr(11)) if a.length() > 11 else 3.0
+		elif a == "--guide-seen":
+			_guide_seen = true
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -227,6 +237,8 @@ func _ready() -> void:
 	SaveData.reset()
 	SaveData.set_setting("volume", 0.0)
 	SaveData.set_setting("touch", "on" if _touch else "off")
+	if _guide_seen:
+		SaveData.data["steer_guide_seen"] = true
 	get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	add_child(load("res://src/main.tscn").instantiate())
 	await get_tree().process_frame
@@ -385,6 +397,8 @@ func _ready() -> void:
 				_ride_step(t + get_physics_process_delta_time(), lvl, p)
 			if _beat_log and is_instance_valid(lvl):
 				await _beat_step(t, lvl)
+			if _view_log > 0.0 and is_instance_valid(lvl) and t <= _view_log + 0.001:
+				_view_step(t + get_physics_process_delta_time(), lvl)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
@@ -443,6 +457,10 @@ func _ready() -> void:
 		_sign_end()
 	if _beat_log:
 		_beat_end(t, lvl)
+	if _view_log > 0.0:
+		for k in ["pylori", "wallcell"]:
+			var b: Array = _view_best.get(k, [0.0, -1.0, ""])
+			print("VIEW BEST kind=%s px=%d t=%.2f name=%s sec56=%.2f" % [k, int(round(b[0])), b[1], b[2], float(_view_sec56.get(k, 0.0))])
 	if _finale_log:
 		_finale_close(t)
 		print("FINALE END t=%.2f outs=%d pops=%d" % [t, _fin_n, _fin_pops])
@@ -1463,3 +1481,33 @@ func _beat_end(t: float, lvl) -> void:
 	if _bt_start >= 0.0:
 		print("BEAT WAIT max=%.2f" % ((_bt_end if _bt_end >= 0.0 else t) - _bt_start))
 	print("BEAT SUM start=%.2f end=%.2f rams=%d shots=%d hurt=%d" % [_bt_start, _bt_end, _bt_rams, _bt_shots, _bt_hurt])
+
+
+# ---------------------------------------------------------------- --view-log（はじめの 画面の まとの 大きさ）
+const ViewBox := preload("res://tests/view_box.gd")
+var _view_log := 0.0
+var _guide_seen := false   # --guide-seen
+var _view_next := 0.0
+var _view_best := {}
+var _view_hud := ""
+var _view_sec56 := {}   # 画面の 中・札の 下で ない・船に かからない・56 px いじょうの まとが いた 秒（種類ごと）
+
+
+func _view_step(t: float, lvl) -> void:
+	var items: Array = ViewBox.targets(lvl, ["pylori", "wallcell"])
+	var hs := str(Game.hud.hud_rects())
+	if hs != _view_hud:
+		_view_hud = hs
+		print("VIEW HUD t=%5.2f %s ship=%s" % [t, hs, Game.hud.ship_rect()])
+	var ok := {}
+	for it in items:
+		if it["clear"] and float(it["px"]) > float(_view_best.get(it["kind"], [0.0])[0]):
+			_view_best[it["kind"]] = [float(it["px"]), t, it["name"]]
+		if it["clear"] and float(it["px"]) >= 56.0:
+			ok[it["kind"]] = true
+	for k in ok:
+		_view_sec56[k] = float(_view_sec56.get(k, 0.0)) + get_physics_process_delta_time()
+	if t >= _view_next:
+		_view_next = t + 0.5
+		for it in items:
+			print(ViewBox.line(t, it))

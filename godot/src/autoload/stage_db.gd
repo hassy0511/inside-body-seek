@@ -162,6 +162,9 @@ const STAGES: Array[Dictionary] = [
 	{
 		"id": "stomach", "order": 3, "name": "い", "kanji": "胃", "title": "ぐるぐる いのなか",
 		"difficulty": 1, "env": "stage_stomach", "kind": "arena", "bgm": "bgm_tummy",
+		# はじめの 画面の まと：船から この m いないの てき・なかま（かべの さいぼう 1 と ピロリきん 5）の 上に、場面の はじめは
+		# ふきだしと カードの しらせを 出さない（level.gd の _first_look_rect）
+		"first_look": 10.0,
 		"fog": Color("#9E4B49"), "ambient": Color(0.97, 1.0, 1.06), "fog_density": 0.012,
 		"flow_speed": 0.0,
 		# 見た目：納品の 雰囲気画 mood_stomach.png に 合わせた（docs/art_orders/W3_01_胃_取り込みの結果.md）。
@@ -181,7 +184,9 @@ const STAGES: Array[Dictionary] = [
 			"glow": 0.5, "glow_bloom": 0.03,
 			"hemi_up": Color(0.5, 0.48, 0.48), "hemi_down": Color(0.66, 0.58, 0.6),
 			"surfaces": {
-				"floor": {"color": Color("#FDA086"), "tex_tint": Color(0.97, 0.81, 0.79)}, "wall": {"color": Color("#D45E5D"), "tex_tint": Color(1.04, 1.08, 1.0)},
+				# ゆかの "tex_tint" は 前の (0.97, 0.81, 0.79) × FLOOR_MAX（blender/stage_stomach.py。段の 山の 明るい 色を 頂点の 色の 1 で 切らない
+				# ために、ゆかの 頂点の 色を FLOOR_MAX で わって ある。平らな ところの 色は 前と 同じ）
+				"floor": {"color": Color("#FDA086"), "tex_tint": Color(0.97 * 1.16, 0.81 * 1.40, 0.79 * 1.40)}, "wall": {"color": Color("#D45E5D"), "tex_tint": Color(1.04, 1.08, 1.0)},
 				"ring": {"color": Color("#F4927A")}, "juice": {"color": Color("#CC8A26")},
 			},
 			"bubbles": {"count": 10, "center": Vector3(0, 4, 0), "extents": Vector3(20, 4, 24), "size": [0.2, 0.5], "color": Color(1.0, 0.95, 0.9, 0.45)},

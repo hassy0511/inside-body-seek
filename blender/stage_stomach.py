@@ -45,11 +45,6 @@ sstep, pchip, spow = K.sstep, K.pchip, K.spow
 HEX = {"floor": "#FDA086", "wall": "#D45E5D", "ring": "#F3A28B"}
 REF = {"floor": "#FC8F71", "wall": "#E7554E", "ring": "#F0856C"}
 # 雰囲気画の 色（mood_stomach.png。測りかたは 記録の 3.2）
-P_FLOOR_FAR = "#F67B68"
-P_CREST = "#FFCCB4"        # ひだの 山（絵の いちばん 明るい 所は #FDB49A。光の ぶんを 引いて ひかえめ）
-P_VALLEY = "#F7836A"
-P_FOOT = "#E06A56"          # ひだの 手前の すそ（かげ）
-P_BACK = "#DC6654"          # ひだの おく側の 坂（ゲームの カメラから ひだが 読める ように 絵より こい）
 P_RIM = "#FFC8A8"          # いけの ふち（光の 当たる 側）
 P_BASIN = "#E26E5A"        # いけの 底（から の とき 見える。水が あれば かくれる）
 P_WALL_HIGH = "#D54444"
@@ -60,6 +55,17 @@ P_ENTRY = "#C46650"          # 入口の 輪（雰囲気画 #F0856C。下から 
 P_HOLE = "#AA3036"
 P_HOLE_DEEP = "#7E2430"
 P_EXIT_HOLE = "#962832"     # 出口の 穴（雰囲気画 #AA3036。うしろからの 光が 入る ぶん こく）
+# ゆかの 段の 色（平らな ゆか ＝ 1 の 倍率。画面の 色の まま かける：この 描画方式は sRGB と リニアを 変換しない）
+FLOOR_CREST = (1.16, 1.40, 1.40)    # 山の ふち（雰囲気画の 段の ふちの 明るい すじ）
+FLOOR_RISER = (0.92, 0.87, 0.87)    # 手前を 向く 坂
+FLOOR_TROUGH = (0.60, 0.50, 0.51)   # 坂の すそ
+FLOOR_BACK = (1.00, 1.04, 1.04)     # おくへ くだる 坂
+FLOOR_FAR = (0.86, 0.80, 0.81)      # いちばん おく（y = 34）
+FLOOR_MAX = FLOOR_CREST             # ゆかの 頂点の 色は これで わる（stage_db の ゆかの "tex_tint" に かけて ある）
+# おくへ くだる ながい 坂（FLOOR_BACK）と 手前の 坂（FLOOR_RISER）を こく すると、ゆかの ほとんどが こく なり、赤が 255 で
+# 切れて いる ので 緑と 青だけ へって こい だいだい色に 見えた（前の 版：まん中の 画面の ゆか (255, 110, 83)、雰囲気画 (250, 140, 109)）。
+# いまは ながい 坂は 平らな ゆかと ほぼ 同じで、段は 明るい 山の すじと こい 谷の 線で 見せる（まん中 (255, 138, 105)）。
+# 手前の 坂を こく すると 出口を 見る 画面の 段は はっきり するが、まん中の 画面の 手前が くらく なる（0.86 で 1 わり くらい）
 
 # ------------------------------------------------------------------ おわんの 形
 A, B = 30.0, 38.0          # ゆかの はば（かたがわ）・おくゆき（かたがわ）。spec の 60×76 m
@@ -68,7 +74,14 @@ ZC = 4.5                   # かべが いちばん 外に ふくらむ 高さ�
 C_DN, Q_DN = 6.0, 3.0      # 下がわ：ゆかの 下まで（ゆかと かべの さかいは ひろい まるい 入りすみ。雰囲気画の 左手前のように 坂で 上がる）
 Q_UP = 2.6                 # 上がわ（天井）：まるい ドーム
 _C_UP = pchip([(-40, 7.5), (-26, 9.0), (-10, 10.0), (10, 10.5), (40, 8.5)])   # 天井の 高さ（ZC から）。入口の 上は ひくめ
-START = (2.5, -27.0)
+# スタートと かべの さいぼう 1（見なおし 4 の 21 番）：前は (2.5, −27)・14° で、いちばん 近い かべの さいぼうが 33 m 先
+# （画面で 20 px）・ピロリきんは 10〜30 px で ミッションの 札の 下だった。いまは さいぼう 1（WALLCELLS の 1）が 船の ひだり 27°・7.3 m に
+# いて、ピロリきん 5 が その まわりを まわる（画面で 60 px くらい）。画面で HUD に かからないのは 船の ひだり（カメラの 向きから
+# 24〜40°）だけ：右上は ミッションの 札、タッチでは はじめの ふきだしが 上の まんなかから 右に 出る。
+# ↑ だけの 道は 前と おなじ 14° の 線（おくの かべ → 左の かべ → 前の かべ → 右の かべ と ひとまわりして、さいぼう 3・2 を
+# おうえんし、もどって きて さいぼう 1 に とどく）。スタートを この 線の 上で 3.5 m 前に 出した。この 線から
+# 0.5° ずれるだけで ↑ だけの 子の ハートは 0 から 7〜10 に なる（前の スタートも 同じ。w5 の F の 記録）
+START = (3.0, -23.5)
 START_TURN = 14.0          # スタートの 向き（おくから 右へ 何 ど）
 
 # 入口（食道から）：天井から さがる 太い くだの 先の 輪。spec の 部品 3（外径 8、穴 5、おくゆき 1.6 m）× RING_G
@@ -85,7 +98,10 @@ TUNNEL = 5.5               # 出口の 先の くだの ながさ（おくは �
 # いえきの いけ：(x, y, 半径 r)。r は マーカー名（MK_hazard_acid_r7_1 …）と 同じ。番号の 順。
 # スタートから ↑ だけで まっすぐ（START_TURN）すすむ 道は 3 つの いけの どれにも 入らない（ふちまで 2.5 m いじょう）。
 # 右の いけは 前 (12.5, −5.0) で、14° の 道の 上に あり、↑ だけの 子どもが 2 びょうで ハートを へらして いた
-POOLS = [(-8.5, -15.0, 7.0), (6.5, 23.5, 5.0), (16.5, -6.0, 6.0)]
+# 左の いけは 前 (−8.5, −15.0)。かべの さいぼう 1 を スタートの ひだり前に おいた とき 0.5 m 左へ：ピロリきん 5 は いけの 水の ふちから
+# 2 m 外（enemy.gd の POOL_CLEAR）を とおるので、さいぼう 1 の まわりの 輪の いけ側は いけの まわりの 円（r + 2）に そって まがる。
+# その 円と さいぼう 1 の まん中の きょりが 0.6 m だと ピロリきんが さいぼうの 中を とおった（20 びょうの 15 ％）
+POOLS = [(-9.0, -15.0, 7.0), (6.5, 23.5, 5.0), (16.5, -6.0, 6.0)]
 POOL_DEPTH = 0.55          # くぼみの 底（まわりの ゆかから）
 POOL_LEVEL = 0.18          # 水面（まわりの ゆかから 下へ）。マーカーの 高さ
 POOL_RIM = 0.32            # ふちの 高さ（spec：ひくい もりあがり 0.2 m）
@@ -100,9 +116,22 @@ LEDGE_Y = (-21.0, 24.0)
 # ひだ（spec の 部品 1。5.0×1.1×0.7 m）。雰囲気画では ゆかを よこぎる ながい うねなので、ながい 帯に した。
 # ゲームの カメラ（ミクロごうの うしろ 5.2 m）から 山と かげが 読める ように、数を へらして 高く・はばひろく した
 # （0.85 m × 7 本 では ゆかが たいらに 見えた。見なおしの 指摘）
+# いまは 雰囲気画の「かさなる 段」：手前（−Y、スタートの カメラの がわ）から のぼる 坂（FOLD_FRONT）は みじかく、山の あと おくへ
+# ながく くだる（FOLD_BACK）。色は 山の ふちが 明るく、手前の 坂が こい（build_floor）。前の 左右 同じ 山（はば 2 m の ガウス）は、
+# 山の 明るい 色が 頂点の 色の 上限（1）で 切れて、ゆか 全体が 1 色に 見えた
 FOLD_Y = [-22.5, -14.5, -5.5, 4.0, 14.0, 25.0]
 FOLD_H = 1.3
-FOLD_W = 2.0
+FOLD_FRONT = 3.2           # 手前の 坂の ながさ（いちばん 急な 所 約 31°。前の 山と 同じ くらい）
+FOLD_BACK = 6.0            # おくへ くだる 坂の ながさ（約 18°）
+
+# かべの さいぼう：1 は スタートの ひだりまえ（前は 左の 段の (−25, −9)）、2 は 左の 段、3 は 右おくの 段
+# 1 の 位置の しばり：はじめの 画面で 56 px（描かれる 形）いじょう に する には 船に 近づける が、↑ だけの 船は 51 びょうめに
+# y ≈ −14.7 を −x へ もどって きて、さいぼう 1 に ふれて（約 2.1 m）おうえんし、出口へ むかう。その 道から 2.1 m より
+# はなすと ふれずに とおりすぎ、3 話の ↑ だけが 101 びょう・ハート 1 つに なった（(1.41, −16.9)）。いまの (1.4, −16.35) は 道から 1.8 m
+WALLCELLS = [(1.4, -16.35), (-24.5, 13.0), (4.0, 31.5)]
+# ピロリきん：左の 段に 2、出口の そば、おくの まんなか、5 は さいぼう 1 の 手前（前は (19, −15)。どれも いちばん 近い さいぼうの まわりを まわる：5 は はじめ 船と さいぼう 1 の あいだを とおる）
+PYLORI = [(-24.5, 2.0), (-23.0, 20.0), (21.5, 9.5), (-6.0, 25.0), (1.0, -19.2)]
+HEART_ITEM = (6.0, -17.0)
 
 
 def rho(x, y):
@@ -141,7 +170,8 @@ def _folds(x, y):
     for k, yk in enumerate(FOLD_Y):
         crest = yk + 2.2 * np.sin(x * 0.105 + k * 1.7) + 0.9 * np.sin(x * 0.27 + k * 0.9)
         amp = FOLD_H * (0.85 + 0.15 * np.sin(x * 0.07 + k))
-        h = h + amp * np.exp(-((y - crest) / FOLD_W) ** 2)
+        u = y - crest
+        h = h + amp * np.where(u < 0.0, sstep(-FOLD_FRONT, 0.0, u), 1.0 - sstep(0.0, FOLD_BACK, u))
     return h
 
 
@@ -380,30 +410,30 @@ def build_floor(mat):
     K.set_uv(ob, P[:, :2] / K.TILE_M)
     xx, yy = P[:, 0], P[:, 1]
     tone = np.ones((len(P), 3))
-    # ひだ：山の 上は 明るい すじ、すその 谷は こい（雰囲気画）。ゲームの カメラ（うしろ ななめ上）から 読める ように
-    # 絵より 強めに つける。手前を 向く 坂の すそも こく（絵の ひだの 下の かげ）
-    fold = _folds(xx, yy)
+    # 段（雰囲気画）：山の ふちは 明るい すじ（FLOOR_CREST）、手前を 向く 坂は こい（FLOOR_RISER）、坂の すそ（谷）は いちばん こい
+    # （FLOOR_TROUGH）、おくへ くだる 坂は すこし こい（FLOOR_BACK）。倍率は 平らな ゆかを 1 と した 色の 比。
+    # 明るい ほうが 1 を こえるので、ゆかの 色 ぜんぶを FLOOR_MAX で わり、ゆかの 画像の 色（stage_db の "tex_tint"）を
+    # 同じ だけ 上げる（頂点の 色は 1 で 切れる：前の P_CREST は ここで 切れて、山が ゆかと 同じ 色だった）
     base_wo = floor_h(xx, yy, folds=False)
     hf = np.clip((P[:, 2] - base_wo) / FOLD_H, 0.0, 1.0)
-    crest = (sstep(0.55, 0.95, hf) * 1.0)[:, None]
-    tone = tone * (1.0 - crest) + K.ratio(P_CREST, REF["floor"])[None, :] * crest
     slope = (floor_h(xx, yy + 0.2) - floor_h(xx, yy - 0.2)) / 0.4
-    foot = (sstep(0.05, 0.3, hf) * (1.0 - sstep(0.4, 0.65, hf)) * np.clip(slope / 0.25, 0.0, 1.0) * 0.85)[:, None]
-    tone = tone * (1.0 - foot) + K.ratio(P_FOOT, REF["floor"])[None, :] * foot
-    valley = (np.clip(1.0 - fold / (FOLD_H * 0.3), 0.0, 1.0) * 0.35)[:, None] * (1.0 - crest)
-    tone = tone * (1.0 - valley) + K.ratio(P_VALLEY, REF["floor"])[None, :] * valley
-    # ひだの おく側の 坂（+Y を 向く 面）は こく：雰囲気画の ひだは 手前が 明るく、おくへ 下る 坂が 暗い
-    back = (np.clip(-slope / 0.35, 0.0, 1.0) * 0.95)[:, None]
-    tone = tone * (1.0 - back) + K.ratio(P_BACK, REF["floor"])[None, :] * back
+    up_k = np.clip(slope / 0.45, 0.0, 1.0)            # 手前を 向く 坂（+Y へ のぼる）
+    down_k = np.clip(-slope / 0.3, 0.0, 1.0)           # おくへ くだる 坂
+    crest = (sstep(0.80, 0.98, hf) * (1.0 - 0.6 * down_k))[:, None]
+    riser = (up_k * (1.0 - sstep(0.75, 0.95, hf)))[:, None]
+    trough = (up_k * (1.0 - sstep(0.12, 0.45, hf)))[:, None]
+    back = (down_k * (1.0 - sstep(0.7, 0.95, hf)) * 0.8)[:, None]
+    for k, mul in ((back, FLOOR_BACK), (riser, FLOOR_RISER), (trough, FLOOR_TROUGH), (crest, FLOOR_CREST)):
+        tone = tone * (1.0 - k) + np.asarray(mul)[None, :] * k
     # いけ：ふちは 明るい ゆかの 色、底は こい（から の とき 見える）
     for i, (px, py, pr) in enumerate(POOLS):
         d = np.hypot(xx - px, yy - py)
         bot = (1.0 - sstep(pr - 0.6, pr + 0.2, d))[:, None]
         tone = tone * (1.0 - bot) + K.ratio(P_BASIN, REF["floor"])[None, :] * bot
-    # おくは 少し こく
-    k = sstep(-10.0, 34.0, yy)[:, None] * 0.8
-    tone = tone * (1.0 - k) + tone * K.ratio(P_FLOOR_FAR, REF["floor"])[None, :] * k
-    return ob, tone
+    # おくは こく（雰囲気画の おくゆき：おくの アーチへ 暗く なる）
+    k = sstep(-6.0, 34.0, yy)[:, None]
+    tone = tone * (1.0 - k) + tone * np.asarray(FLOOR_FAR)[None, :] * k
+    return ob, tone / np.asarray(FLOOR_MAX)[None, :]
 
 
 def build_pool_rims(mat):
@@ -421,6 +451,7 @@ def build_pool_rims(mat):
         tone = wet * (1.0 - top) + K.ratio(P_RIM, REF["floor"])[None, :] * top
         outer = sstep(0.7, 1.9, np.repeat(prof[:, 0], 128))[:, None]       # 外の すそは ゆかの 色へ
         tone = tone * (1.0 - outer) + outer
+        tone = np.clip(tone, 0.0, 1.0) / np.asarray(FLOOR_MAX)[None, :]       # ゆかと 同じ 材質（前は 1 で 切れて いた 色の まま）
         obs.append(ob)
         tones.append(tone)
     return obs, tones
@@ -511,13 +542,13 @@ def build():
     C.add_empty("MK_goal", goal)
     for i, (px, py, pr) in enumerate(POOLS):
         C.add_empty(f"MK_hazard_acid_r{int(pr)}_{i + 1}", (px, py, pool_ground(i) - POOL_LEVEL))
-    # なかま（かべの さいぼう）：左の 段に 2 つ、右おくの 段に 1 つ
-    for i, (x, y) in enumerate([(-25.0, -9.0), (-24.5, 13.0), (4.0, 31.5)]):
+    # なかま（かべの さいぼう）：スタートの ひだりまえ（はじめの 画面に 見える）、左の 段、右おくの 段
+    for i, (x, y) in enumerate(WALLCELLS):
         C.add_empty(f"MK_friend_wallcell_{i + 1}", (x, y, fz(x, y)))
-    # ピロリきん：段の 上に 2、出口の そば、おくの まんなか、右の 手前
-    for i, (x, y) in enumerate([(-24.5, 2.0), (-23.0, 20.0), (21.5, 9.5), (-6.0, 25.0), (19.0, -15.0)]):
+    # ピロリきん：左の 段に 2、出口の そば、おくの まんなか、さいぼう 1 の 手前
+    for i, (x, y) in enumerate(PYLORI):
         C.add_empty(f"MK_enemy_pylori_{i + 1}", (x, y, fz(x, y)))
-    C.add_empty("MK_pickup_heart_item_1", (6.0, -17.0, fz(6.0, -17.0)))
+    C.add_empty("MK_pickup_heart_item_1", (HEART_ITEM[0], HEART_ITEM[1], fz(*HEART_ITEM)))
     C.add_empty("MK_card_acid", (-0.5, -9.0, fz(-0.5, -9.0)))
     C.add_empty("MK_path_000", (sx, sy, fz(sx, sy)))
     C.add_empty("MK_path_001", (2.0, 4.0, fz(2.0, 4.0)))

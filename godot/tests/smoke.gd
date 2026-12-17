@@ -251,6 +251,7 @@ func _ready() -> void:
 			await _check_finale_and_clear()
 			await _check_pack_g()
 			await _check_gut_finale_pack()
+			await _check_stomach_first_pack()
 		await _check_hud_leaves_picture()
 	_remove_test_saves()
 	for h in _hop_log:
@@ -7361,7 +7362,12 @@ func _check_arrow() -> void:
 		if cam == null or tp == Vector3.INF:
 			continue
 		tp = lvl.arrow_waypoint(p.global_position, tp)   # 矢印は いけを よける 道を 指す
-		var rel: Vector3 = cam.global_transform.affine_inverse() * tp   # カメラから 見た 行き先（x ＝ 右、-z ＝ おく）
+		# 船から 行き先への 向きを カメラの 向きで あらわす（x ＝ 右、-z ＝ おく。player.gd の _update_arrow と 同じ）。
+		# 前は カメラから 見た 行き先で くらべて いた：船の よこ 4〜5 m の 行き先（い（胃）の スタートの そばを まわる
+		# ピロリきん 5）は カメラからは 左まえ 46° でも 船からは 左 93°（すこし うしろ）で、正しい 矢印を「下を 指す」と 落とした
+		var to_t: Vector3 = tp - p.global_position
+		to_t.y = 0.0
+		var rel: Vector3 = cam.global_transform.basis.orthonormalized().inverse() * to_t
 		var flat := Vector2(rel.x, -rel.z)
 		if not p.arrow.visible:
 			continue
@@ -9457,8 +9463,11 @@ func _check_fm_tube_end(id: String) -> void:
 ## い（胃）（2 話・3 話の 場面、↑ だけ 45 びょう）：しまった ゴールから もどさない（"goal_back_say" の ない 場所）。
 ## ハートと かべの さいぼうは 前（もどす まえ）と 同じ：3 話は へらない・3/3、2 話は 1 つまで（33 びょうの ピロリきん）。
 ## もどして いた ときは 3 話で いえきの いけに 2 回 はこばれ、45 びょうで 2/3、2 話は 3 つ へった
+## 見なおし 4 の 21 番（スタートを 3.5 m 前へ・かべの さいぼう 1 を スタートの ひだり前へ）で かえた 数：3 話は 60 びょうで 3/3
+## （↑ だけで 55.6 びょう。前は 41.4）。2 話は 45 びょうで ハート 3 つまで：↑ だけの 道は 向きが 0.5° ずれる だけで かわり、
+## 前の スタートでも ±0.5〜2° で 45 びょうまでに 1・3・5・3・1・3・2（いまの スタートは 2・0・3・3・3・2・2）。1 は 運の よい 1 本だった
 func _check_fm_stomach() -> void:
-	for want in [["ep02", 2, 1, 0], ["ep03", 2, 0, 3]]:
+	for want in [["ep02", 2, 3, 0, 45.0], ["ep03", 2, 0, 3, 60.0]]:
 		SaveData.reset()
 		SaveData.set_setting("volume", 0.0)
 		SaveData.set_setting("touch", "off")
@@ -9467,7 +9476,7 @@ func _check_fm_stomach() -> void:
 		var lvl: Level = Game.level
 		while not lvl.started:
 			await get_tree().physics_frame
-		var where := "first minute い（胃）%s:%d ↑ だけ" % [want[0], want[1]]
+		var where := "first minute い（胃）%s:%d ↑ だけ %.0f びょう" % [want[0], want[1], want[4]]
 		if lvl.stage_id != "stomach":
 			_fail("%s：い（胃）の 場面で ない（%s）" % [where, lvl.stage_id])
 			Game.unload_level()
@@ -9477,7 +9486,7 @@ func _check_fm_stomach() -> void:
 		Input.action_press("move_up")
 		var lost := 0
 		var last: int = p.hearts
-		while lvl.elapsed < 45.0 and not lvl.finished:
+		while lvl.elapsed < float(want[4]) and not lvl.finished:
 			await get_tree().physics_frame
 			if p.hearts < last:
 				lost += 1
@@ -9796,6 +9805,14 @@ func _check_open_safe() -> void:
 		_fail("%s: てきが いない" % where)
 		Game.unload_level()
 		return
+	# 船は いけから とおい ひろい 所（Blender の (0, 5)：どの いけの ふちからも 12 m いじょう）で ためす。ふれて へる たびに 船は
+	# はねかえる ので、スタート（いけ 1 の ふちから 7 m）の ままでは 2 回 はねて いけに 入り、いけの ハートを てきの ハートと
+	# 数えて いた（見なおし 4 の 21 番で スタートを 3.5 m 前へ 出した とき）
+	var open_at: Dictionary = lvl.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0.0, 30.0, -5.0), Vector3(0.0, -10.0, -5.0), 1))
+	if not open_at.is_empty():
+		p.global_position = (open_at["position"] as Vector3) + Vector3.UP * 1.2
+		p.velocity = Vector3.ZERO
+		lvl.camera.snap_to_target()
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	# ふれる 所：船の 画面の よこ（船と 同じ 高さ。船の まえは ピコの ふきだし（ヒント）の 上の はしに かかる ことが ある）
 	var front := func() -> Vector3:
@@ -15723,3 +15740,286 @@ func _check_gut_finale_chip() -> void:
 	if over > 2:
 		_fail("%s: しらせが むれ・なかまの 上に %d コマ のこる" % [where, over])
 	await _gf_end()
+
+
+# ---------------------------------------------------------------- 見なおし 4 の 21 番（い（胃）の はじめの 画面と ひだの 段）
+func _check_stomach_first_pack() -> void:
+	if _only_place == "" or _only_place == "stomach":
+		await _check_stomach_first_view()
+		await _check_stomach_fold_drive()
+		await _check_stomach_germ_orbit()
+
+
+## はじめの 3 びょう（何も 押さない）に、まとが 見える：2 話の い（胃）は かべの さいぼうと ピロリきん、3 話の い（胃）は かべの さいぼう。
+## どれかが 画面で 56 px いじょう（描かれる 形の 高さ：view_box.gd は 見える メッシュの 頂点を うつす。前の はこの 8 つの かどでは
+## かべの さいぼうが 1 わり 大きく 出た）・画面の 中に まるごと・HUD の 札（hud_rects()。はじめの ふきだしも 入る）に かからない・船に かからない、
+## を 合わせて STOMACH_VIEW_SEC びょう いじょう。キーと タッチ（はじめの ふきだしが 上に 出る）の 両方。
+## 前は いちばん 近い さいぼうが 33 m 先で 20 px、ピロリきんは 30 px か ミッションの 札の 下だった（blender/stage_stomach.py の START・WALLCELLS・PYLORI）。
+## マーカーの 数と 名前（かべの さいぼう 3・ピロリきん 5）も 見る
+const STOMACH_VIEW_PX := 56.0
+const STOMACH_VIEW_SEC := 1.0
+const ViewBox := preload("res://tests/view_box.gd")
+
+func _check_stomach_first_view() -> void:
+	var names: Array[String] = []
+	var glb: PackedScene = load("res://assets/models/stages/stage_stomach.glb")
+	var root := glb.instantiate()
+	var stack: Array = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if String(n.name).begins_with("MK_friend_wallcell_") or String(n.name).begins_with("MK_enemy_pylori_"):
+			names.append(String(n.name))
+		stack.append_array(n.get_children())
+	root.free()
+	names.sort()
+	var want_names := ["MK_enemy_pylori_1", "MK_enemy_pylori_2", "MK_enemy_pylori_3", "MK_enemy_pylori_4", "MK_enemy_pylori_5",
+		"MK_friend_wallcell_1", "MK_friend_wallcell_2", "MK_friend_wallcell_3"]
+	if names != want_names:
+		_fail("stomach first view: マーカーが ちがう（%s）" % ", ".join(PackedStringArray(names)))
+	# てびきを もう おえた セーブ（1 話の 口で むきを かえて すすんだ 子：2 話より あとの ふつうの ようす）でも 見る。まっさらな
+	# セーブでは そうじゅうの てびきが ひだり上を ふさぐので、ピコの ふきだしは ほかへ 出る。てびきが 無いと ふきだしは ひだり上に 出て、
+	# タッチの 画面で ピロリきんの 上はんぶんを 3 秒 ずっと かくした（まっさらな セーブだけ 見て いた しらべは 通った）。
+	# いまは 場所の "first_look" が まとを「見て ほしい もの」に して、ふきだしと カードの しらせを よけさせる（level.gd の _first_look_rect）
+	var cases: Array = []
+	for want in [["ep02", 2, ["wallcell", "pylori"]], ["ep03", 2, ["wallcell"]]]:
+		for touch in ["off", "on"]:
+			for seen in [false, true]:
+				cases.append([want, touch, seen])
+	for cs in cases:
+		var want: Array = cs[0]
+		var touch: String = cs[1]
+		var seen: bool = cs[2]
+		SaveData.reset()
+		SaveData.set_setting("volume", 0.0)
+		SaveData.set_setting("touch", touch)
+		SaveData.data["steer_guide_seen"] = seen
+		seed(1)
+		Game.start_episode(want[0], "scene", want[1])
+		var lvl: Level = Game.level
+		while not lvl.started:
+			await get_tree().physics_frame
+		var where := "stomach first view %s:%d %s%s" % [want[0], want[1], "タッチ" if touch == "on" else "キー", "・てびき ずみ" if seen else ""]
+		var sec := {}
+		var best := {}
+		var why := {}
+		var top := {}       # 札と 船の そとで いちばん 大きかった px（56 に とどかなくても。落ちた ときに どれだけ 足りないかを 言う）
+		for k in want[2]:
+			sec[k] = 0.0
+			best[k] = 0.0
+			why[k] = ""
+			top[k] = 0.0
+		var t := 0.0
+		while t < 3.0:
+			await get_tree().physics_frame
+			var dt := get_physics_process_delta_time()
+			t += dt
+			var got := {}
+			for it in ViewBox.targets(lvl, want[2]):
+				var k: String = it["kind"]
+				if it["clear"]:
+					top[k] = maxf(top[k], it["px"])
+				if it["clear"] and it["px"] >= STOMACH_VIEW_PX:
+					got[k] = true
+					best[k] = maxf(best[k], it["px"])
+				elif it["px"] > best[k] and it["px"] >= STOMACH_VIEW_PX:
+					why[k] = "%.0f px は %s" % [it["px"], ("札 " + ",".join(PackedStringArray(it["hud"]))) if not it["hud"].is_empty() else ("船の 上" if it["ship"] else "画面の そと")]
+			for k in got:
+				sec[k] += dt
+		var parts: Array[String] = []
+		for k in want[2]:
+			parts.append("%s %.2f びょう（いちばん 大きい %.0f px）" % [k, sec[k], best[k]])
+		_info("%s: はじめの 3 びょうで %d px いじょう 見えた：%s" % [where, int(STOMACH_VIEW_PX), "、".join(PackedStringArray(parts))])
+		for k in want[2]:
+			if sec[k] < STOMACH_VIEW_SEC:
+				_fail("%s: はじめの 3 びょうで %s が %d px いじょう・札と 船の そとに 見えたのは %.2f びょう（%.1f びょう いる。札と 船の そとで いちばん 大きくて %.0f px）%s" % [where, k, int(STOMACH_VIEW_PX), sec[k], STOMACH_VIEW_SEC, top[k], ("：" + why[k]) if why[k] != "" else ""])
+		Game.unload_level()
+		await get_tree().process_frame
+	SaveData.set_setting("touch", "off")
+
+
+## ゆかの ひだ（段）を ↑ で まっすぐ こえる：ひだごとに いけ・かべの さいぼう・かべから はなれた 道を 3 本まで、行きと 帰り。
+## ゆかを 見うしなわない（_no_floor_time が 0.25 びょう まで）・チェックポイントへ もどされない（1 コマで 1.5 m より とばない）・
+## はさまらない・はやさが SPEED の 8 わり より おちない（はじめの 0.6 びょうは 見ない）・ゆかの かたむき normal.y 0.35 より 急な 所が ない。
+## ひだの 位置は blender/stage_stomach.py の FOLD_Y（Blender の y。Godot の z は −y）
+const STOMACH_FOLD_Y := [-22.5, -14.5, -5.5, 4.0, 14.0, 25.0]
+const STOMACH_POOLS := [Vector3(-9.0, -15.0, 7.0), Vector3(6.5, 23.5, 5.0), Vector3(16.5, -6.0, 6.0)]   # x, y, r（Blender）
+const STOMACH_FOLD_END := 29.0
+const STOMACH_FOLD_RISE := 0.4   # 道が ひだを ほんとうに こえた（FOLD_H 1.3 の 山。かべぎわでは 低く 0.5 m くらい。平らな 所を 走っても 通る しらべに しない）
+const STOMACH_CELLS := [Vector2(1.4, -16.35), Vector2(-24.5, 13.0), Vector2(4.0, 31.5)]
+
+func _check_stomach_fold_drive() -> void:
+	_fr_clean_start("stomach")
+	var lvl = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var where := "stomach fold drive"
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(e):
+			e.queue_free()
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var floor_at := func(x: float, z: float) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, 30.0, z), Vector3(x, -10.0, z), 1))
+	var stuck0: int = p._stuck_count
+	var stuck_max: int = stuck0
+	var runs := 0
+	var worst_speed := 99.0
+	var worst_nf := 0.0
+	var worst_ny := 1.0
+	var worst_rise := 99.0
+	for fy in STOMACH_FOLD_Y:
+		var y_end: float = minf(fy + 7.0, STOMACH_FOLD_END)   # いちばん おくの ひだは おくの かべの 手前まで（山は fy + 3.1 より 手前）
+		var lanes: Array = []
+		var x := -16.0
+		while x <= 20.0:
+			var ok := true
+			var y: float = fy - 5.0
+			while y <= y_end and ok:
+				if pow(absf(x / 30.0), 2.4) + pow(absf(y / 38.0), 2.4) > 0.55:
+					ok = false
+				for pc in STOMACH_POOLS:
+					if Vector2(x - pc.x, y - pc.y).length() < pc.z + 2.5:
+						ok = false
+				for c in STOMACH_CELLS:
+					if Vector2(x - c.x, y - c.y).length() < 4.0:
+						ok = false
+				y += 0.5
+			if ok:
+				lanes.append(x)
+			x += 2.0
+		if lanes.is_empty():
+			_fail("%s: ひだ y=%.1f を こえる 道が ない（この テストが 何も 見て いない）" % [where, fy])
+			continue
+		var pick: Array = [lanes[0]]
+		if lanes.size() > 2:
+			pick.append(lanes[lanes.size() / 2])
+		if lanes.size() > 1:
+			pick.append(lanes[-1])
+		for lx in pick:
+			for dirn in [1.0, -1.0]:
+				var y0: float = fy - 5.0 if dirn > 0.0 else y_end
+				var y1: float = y_end if dirn > 0.0 else fy - 5.0
+				var h0: Dictionary = floor_at.call(lx, -y0)
+				if h0.is_empty():
+					_fail("%s: x=%.0f y=%.1f に ゆかが ない" % [where, lx, y0])
+					continue
+				var d := Vector3(0.0, 0.0, -dirn)
+				p.global_position = (h0["position"] as Vector3) + Vector3.UP * 1.2
+				p.velocity = Vector3.ZERO
+				p.heading = d
+				p.hearts = p.MAX_HEARTS
+				lvl.camera.snap_to_target()
+				await _sim_wait(0.3)
+				p.global_position = (h0["position"] as Vector3) + Vector3.UP * 1.2
+				p.velocity = Vector3.ZERO
+				p.heading = d
+				Input.action_press("move_up")
+				var t := 0.0
+				var last: Vector3 = p.global_position
+				var min_v := 99.0
+				var max_nf := 0.0
+				var min_ny := 1.0
+				var jumped := 0.0
+				var crossed := false
+				var hy0 := 99.0
+				var hy1 := -99.0
+				while t < 4.0:
+					await get_tree().physics_frame
+					t += get_physics_process_delta_time()
+					var pos: Vector3 = p.global_position
+					var step := Vector2(pos.x - last.x, pos.z - last.z).length()
+					if step > 1.5:
+						jumped = step
+					last = pos
+					max_nf = maxf(max_nf, p._no_floor_time)
+					stuck_max = maxi(stuck_max, p._stuck_count)
+					if t > 0.6 and not crossed:
+						min_v = minf(min_v, Vector3(p.velocity.x, 0.0, p.velocity.z).dot(d))
+					var hh: Dictionary = floor_at.call(pos.x, pos.z)
+					if not hh.is_empty():
+						min_ny = minf(min_ny, (hh["normal"] as Vector3).y)
+						hy0 = minf(hy0, (hh["position"] as Vector3).y)
+						hy1 = maxf(hy1, (hh["position"] as Vector3).y)
+					if (-pos.z - y1) * dirn > 0.0:
+						crossed = true
+						break
+				Input.action_release("move_up")
+				runs += 1
+				worst_speed = minf(worst_speed, min_v)
+				worst_nf = maxf(worst_nf, max_nf)
+				worst_ny = minf(worst_ny, min_ny)
+				worst_rise = minf(worst_rise, hy1 - hy0)
+				var got := "%s y=%.1f x=%.0f %s: %.2f びょう、いちばん おそい %.1f m/s、ゆか なし %.2f びょう、かたむき normal.y %.2f、ゆかの 高さの 差 %.2f m" % [where, fy, lx, "おくへ" if dirn > 0.0 else "てまえへ", t, min_v, max_nf, min_ny, hy1 - hy0]
+				if not crossed or jumped > 0.0 or max_nf > 0.25 or min_v < p.SPEED * 0.8 or min_ny < 0.35:
+					_fail("%s（こえない・もどされた %.1f m・ゆかを 見うしなった・おそく なった・急すぎる）" % [got, jumped])
+				if hy1 - hy0 < STOMACH_FOLD_RISE:
+					_fail("%s（ひだを こえて いない：ゆかの 高さの 差が %.1f m より 小さい）" % [got, STOMACH_FOLD_RISE])
+	if stuck_max > stuck0:
+		_fail("%s: はさまった（_stuck_count %d → %d）" % [where, stuck0, stuck_max])
+	_info("%s: %d 本、いちばん おそい %.1f m/s（SPEED %.0f）、ゆか なし いちばん 長い %.2f びょう、いちばん 急な normal.y %.2f、ゆかの 高さの 差 いちばん 小さい %.2f m" % [where, runs, worst_speed, p.SPEED, worst_nf, worst_ny, worst_rise])
+	Game.unload_level()
+	await get_tree().process_frame
+
+
+## ピロリきんが かべの さいぼうの まわりを まわる とき（2 話の い（胃）、何も 押さない 20 びょう、乱数 1）：
+## さいぼうの 中を とおらない（体の まん中どうしの よこの きょり STOMACH_ORBIT_GAP m いじょう）・かべや 急な ひだ（normal.y 0.35 より 急な 面）に
+## 0.6 m より 近よらない・ゆかに もぐらない（ゆかから 0.5 m いじょう 上）。いけの そばの さいぼうでは、ピロリきんは いけを よける 円
+## （enemy.gd の POOL_CLEAR）に そって まがるので、さいぼうが その 円に 近いと 中を とおる（さいぼう 1 を (1.06, −15.74)・いけ 1 を
+## (−8.5, −15) に おいた ときは 0.59 m、20 びょうの 15 ％ さいぼうと かさなった）
+const STOMACH_ORBIT_GAP := 1.1
+
+func _check_stomach_germ_orbit() -> void:
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	SaveData.set_setting("touch", "off")
+	seed(1)
+	Game.start_episode("ep02", "scene", 2)
+	var lvl: Level = Game.level
+	while not lvl.started:
+		await get_tree().physics_frame
+	var where := "stomach germ orbit"
+	var p = lvl.player
+	p.invulnerable = 9999.0
+	p.control_enabled = false
+	var space: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state
+	var cells: Array = []
+	for f in get_tree().get_nodes_in_group("friend"):
+		if lvl.is_ancestor_of(f) and f.kind == "wallcell":
+			cells.append(f)
+	var st := {}
+	var t := 0.0
+	while t < 20.0:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		p.velocity = Vector3.ZERO
+		if t < 1.0:
+			continue
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if not lvl.is_ancestor_of(e) or not e.alive or e.kind != "pylori":
+				continue
+			var n := String(e.name)
+			var s: Dictionary = st.get(n, {"cell": 99.0, "steep": 0, "gap": 99.0})
+			var pos: Vector3 = e.global_position
+			for c in cells:
+				s["cell"] = minf(s["cell"], Vector2(pos.x - c.global_position.x, pos.z - c.global_position.z).length())
+			var hh := space.intersect_ray(PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 5.0, pos + Vector3.DOWN * 20.0, 1))
+			if not hh.is_empty():
+				s["gap"] = minf(s["gap"], pos.y - (hh["position"] as Vector3).y)
+			for k in 8:
+				var ang := k * TAU / 8.0
+				var r := space.intersect_ray(PhysicsRayQueryParameters3D.create(pos, pos + Vector3(cos(ang), 0.0, sin(ang)) * 0.6, 1))
+				if not r.is_empty() and (r["normal"] as Vector3).y < 0.35:
+					s["steep"] += 1
+			st[n] = s
+	if st.size() < 4:
+		_fail("%s: まわる ピロリきんが %d ひき（この テストが 何も 見て いない）" % [where, st.size()])
+	var worst := 99.0
+	for n in st:
+		var s: Dictionary = st[n]
+		worst = minf(worst, s["cell"])
+		if s["cell"] < STOMACH_ORBIT_GAP or s["steep"] > 0 or s["gap"] < 0.5:
+			_fail("%s %s: かべの さいぼうの まん中まで %.2f m（%.1f m いる）・かべ／急な ひだ 0.6 m いない %d かい・ゆかから %.2f m" % [where, n, s["cell"], STOMACH_ORBIT_GAP, s["steep"], s["gap"]])
+	_info("%s: %d ひき、かべの さいぼうの まん中まで いちばん 近くて %.2f m" % [where, st.size(), worst])
+	Game.unload_level()
+	await get_tree().process_frame
