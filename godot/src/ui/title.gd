@@ -73,6 +73,8 @@ func _ready() -> void:
 
 	var logo := T.art_rect("title_logo", Vector2(520, 228))
 	if logo:
+		# 絵は 0.325 倍に 縮めて 出す：mipmaps つきの 線形（.import は mipmaps あり）で ふちを なめらかに
+		logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		vb.add_child(logo)
 	else:
 		var title := T.label("からだのなか", 72, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
@@ -343,14 +345,28 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+## タイトルの 絵を 置く 四角：画面いっぱいに（比を たもって はみ出す がわを 切る）。ただし 左右は 絵の KEY_CROP_MAX px より
+## 多く 切らない（iPad の ような 4:3 の 画面で まるごと 切ると 左右 240 px が 無くなり、左の ピコの 顔が 半分 切れた）。
+## その ぶん 上下に できる あきは _draw が 絵の はしの 色で うめる
+const KEY_CROP_MAX := 150.0
+static func keyvisual_rect(sz: Vector2, ts: Vector2) -> Rect2:
+	var k := maxf(sz.x / ts.x, sz.y / ts.y)
+	k = minf(k, sz.x / maxf(ts.x - KEY_CROP_MAX * 2.0, 1.0))
+	k = maxf(k, sz.x / ts.x)
+	return Rect2((sz - ts * k) * 0.5, ts * k)
+
+
 func _draw() -> void:
 	var sz := size
 	if _keyvisual:
-		# 画面いっぱいに（縦横比を保って はみ出す側を切る）
+		var dst := keyvisual_rect(sz, _keyvisual.get_size())
 		var ts := _keyvisual.get_size()
-		var k := maxf(sz.x / ts.x, sz.y / ts.y)
-		var dst := Rect2((sz - ts * k) * 0.5, ts * k)
 		draw_texture_rect(_keyvisual, dst, false)
+		# 上下に あきが できる 形（たてに 長い 画面）では、絵の いちばん 上・下の 1 行を のばして うめる
+		if dst.position.y > 0.5:
+			draw_texture_rect_region(_keyvisual, Rect2(dst.position.x, 0, dst.size.x, dst.position.y + 1.0), Rect2(0, 0, ts.x, 1))
+		if dst.end.y < sz.y - 0.5:
+			draw_texture_rect_region(_keyvisual, Rect2(dst.position.x, dst.end.y - 1.0, dst.size.x, sz.y - dst.end.y + 1.0), Rect2(0, ts.y - 1.0, ts.x, 1))
 		return
 	draw_rect(Rect2(Vector2.ZERO, sz), Color(1.0, 0.85, 0.88))
 	draw_rect(Rect2(0, sz.y * 0.6, sz.x, sz.y * 0.4), Color(1.0, 0.78, 0.84))

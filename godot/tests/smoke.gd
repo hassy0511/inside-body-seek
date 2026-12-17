@@ -10214,18 +10214,22 @@ func _check_select_mark() -> void:
 ## クイズ：ふだは 3 まい。絵は 1 つの クイズで 3 まい そろう ときだけ（まざると 絵の ある こたえに ひっぱられる）。
 ## 絵の ない ふだは 台紙も 大きな 字も なく、しるしと 大きめの 文。開いて 0.2 秒の 押しでは 答えに ならず、1 秒の あとは 答えになる。フォーカスは はじめから Ａ
 func _check_quiz_look() -> void:
-	var want := {"ep01": 0, "ep02": 0, "ep03": 3}   # 絵の ある えらびの 数（QUIZ_CARDS が 3 まい そろうのは ep03 だけ。発注の 絵が 3 まい とどけば 3）
-	# 1 まい 欠けた とき：その クイズは ぜんぶ 絵なし（ep03 の カードの 挿絵を 1 まい 消して 見る）
+	var want := {"ep01": 3, "ep02": 3, "ep03": 3}   # 絵の ある えらびの 数（発注の 絵 quiz/quiz_<話>_<番号> が 3 話とも 3 まい そろった：2026-12-17）
+	# 欠けた とき（ep03 で 見る）："gap" ＝ 発注の 絵が 1 まい 無い → ものしりカードの 絵 3 まいに かわる（発注の 絵と まぜない）。
+	# "none" ＝ カードの 絵も 1 まい 無い → その クイズは ぜんぶ 絵なし
 	for id in EpisodeDB.ids():
 		SaveData.record_clear(id)
-		for off in ([false, true] if id == "ep03" else [false]):
-			if off:
-				T.art_off.assign(["cards/card_stomach_stage"])
+		for mode in (["", "gap", "none"] if id == "ep03" else [""]):
+			var off: bool = mode == "none"
+			if mode == "gap":
+				T.art_off.assign(["quiz/quiz_ep03_1"])
+			elif mode == "none":
+				T.art_off.assign(["quiz/quiz_ep03_1", "cards/card_stomach_stage"])
 			Game.start_episode(id, "karte", 0)
 			var k = await _ui_art_unlocked()
 			k._go(2)
 			await get_tree().process_frame
-			var tag := "%s%s" % [id, "（絵 1 まい なし）" if off else ""]
+			var tag := "%s%s" % [id, "（絵 1 まい なし）" if off else ("（発注の 絵 1 まい なし）" if mode == "gap" else "")]
 			if k.quiz_buttons.size() != 3 or get_viewport().gui_get_focus_owner() != k.quiz_buttons[0]:
 				_fail("flow look: %s クイズの ふだ 3 まい・Ａに フォーカスで ない" % tag)
 				T.art_off.clear()
@@ -10234,10 +10238,13 @@ func _check_quiz_look() -> void:
 			if pics != 0 and pics != 3:
 				_fail("flow look: %s クイズの 絵が %d まい（絵と 絵なしが まざって いる）" % [tag, pics])
 			var w: int = 0 if off else int(want.get(id, -1))
-			if not off and [0, 1, 2].all(func(i): return T.art("quiz/quiz_%s_%d" % [id, i]) != null):
-				w = 3   # 発注の 絵が 3 まい とどいた
 			if w >= 0 and pics != w:
 				_fail("flow look: %s クイズの 絵が %d まい（%d まいの はず）" % [tag, pics, w])
+			var ordered: int = k.quiz_pics.filter(func(p): return String(p).begins_with("quiz/")).size()
+			if mode == "" and ordered != 3:
+				_fail("flow look: %s クイズに 発注の 絵が %d まい（3 まいの はず）" % [tag, ordered])
+			if mode == "gap" and ordered != 0:
+				_fail("flow look: %s クイズに 発注の 絵が %d まい のこった（カードの 絵と まざる）" % [tag, ordered])
 			for n in 3:
 				var b: Button = k.quiz_buttons[n]
 				var has_pic: bool = b.find_child("QuizPic", true, false) != null
