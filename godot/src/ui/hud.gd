@@ -1261,6 +1261,9 @@ func celebrate(last: bool) -> void:
 			_title_face.scale = Vector2(1.4, 1.4)
 			create_tween().tween_property(_title_face, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_finish_boxes()
+	# カードの しらせは おいわいの はじめの コマで 消す（札を 置く ときにも 消す：_place_party）。しょくどうでは 札が 船を
+	# まつ（Level.party_hold()。1 秒まで）ので、ついた コマに 出た 場所の カードの しらせが 0.2〜1 秒 だけ 見えて 消えた
+	_drop_chip()
 	# 大きい てきの ために 消して いた 題は もどす（げんきな 顔を 見せる）
 	_title_hold = 0.0
 	title_hidden = false

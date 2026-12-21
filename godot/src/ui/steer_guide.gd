@@ -727,11 +727,17 @@ func _hud_under(r: Rect2) -> bool:
 
 
 ## 下の 置き場の ずれ（px）。キーボードは 画面の YIELD_LOW、タッチは スティックの 上
+const LOW_GHOST_GAP := 26.0       # タッチ：手本の 三角の 先（四角の 10 px 上）から 16 px
 func _yield_low_dy(base_y: float) -> float:
 	var floor_y := get_viewport_rect().size.y * YIELD_LOW
 	var tc: Control = Game.touch_controls
 	if tc != null and is_instance_valid(tc) and tc.visible and tc.has_method("button_rects"):
-		floor_y = (tc.button_rects()["stick"] as Rect2).position.y - 8.0
+		# スティックの 手本（上へ すべる まると 白い 三角。touch_controls.gd の ゴースト）は スティックの 四角の 10 px 上まで
+		# 出る：出て いる あいだは その 上に あきを とる（前は てびきの 下の ふちが 三角に ついて、1 つの かたまりに 見えた）
+		var gap := 8.0
+		if tc.get("ghost_on") == true and (tc.get("ghost_dir") as Vector2).y < 0.0:
+			gap = LOW_GHOST_GAP
+		floor_y = (tc.button_rects()["stick"] as Rect2).position.y - gap
 	return maxf(floor_y - size.y - base_y, 0.0)
 
 

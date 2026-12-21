@@ -8779,6 +8779,19 @@ func _ui_art3_touch(off: bool, box: Dictionary) -> void:
 			var grow: float = (bg[0]["rect"] as Rect2).size.x / (idle_shot[0]["rect"] as Rect2).size.x
 			if absf(grow - (1.0 + TouchCtl.PULSE_SCALE)) > 0.01 or (bg[0]["rect"] as Rect2).size.x > shot_tex.get_width():
 				_fail("ui art: おくすりの 絵の ふくらみが ちがう（%.3f 倍・%.0f px。ファイル %d px）" % [grow, (bg[0]["rect"] as Rect2).size.x, shot_tex.get_width()])
+		# 黄色い わは 画面の はしで 切れない（いちばん ふくらんだ ときも 外の ふちが 画面の 中）・ほそく なりすぎない。
+		# 前は 外の ふちが 右と 下で 4.5 px 出て、わの 右がわが 欠けて 見えた（ブラウザの タッチで 見つかった）
+		var rings: Array = big.filter(func(d): return d.has("ring"))
+		if rings.size() != 1:
+			_fail("ui art: ふくらんだ おくすりの 黄色い わを %d かい 描いた" % rings.size())
+		else:
+			var rc: Vector2 = rings[0]["ring"]
+			var ro: float = rings[0]["outer"]
+			var edge: float = minf(tc.size.x - (rc.x + ro), tc.size.y - (rc.y + ro))
+			if edge < 2.0 or float(rings[0]["w"]) < 4.0:
+				_fail("ui art: おくすりの 黄色い わが 画面の はしで 切れる／ほそい（はしまで %.1f px・ふとさ %.1f px）" % [edge, rings[0]["w"]])
+			else:
+				_info("ui art: おくすりの 黄色い わ：はしまで %.1f px・ふとさ %.1f px（いちばん ふくらんだ とき）" % [edge, rings[0]["w"]])
 		_ui_art_sizes(tc)
 		tc.pulse_on = false
 		tc.pulse = 0.0
@@ -14356,7 +14369,9 @@ func _check_parked_reminders() -> void:
 ## かくす コマでは、てびきは うすい（SteerGuide.YIELD_ALPHA）か、てきに かからない 所へ ずれて いる。
 ## （見なおしの しらべの あと かえた：前は はしが すこし かかる だけでも うすく する ことを もとめた。いまは はしだけ なら
 ## てきは 見えて いるので うすく しない。うろうろ する てきの 前で てびきが ぱちぱち うすく なった）
+var _guide_gap := 9999.0
 func _check_guide_yield(touch: bool) -> void:
+	_guide_gap = 9999.0
 	var lvl := await _hp_start("ep01", 0, false, touch)
 	var where := "guide yield %s" % ("touch" if touch else "keys")
 	var g = Game.hud.get_node_or_null("SteerGuide")
@@ -14384,6 +14399,10 @@ func _check_guide_yield(touch: bool) -> void:
 			if b.has_area() and b.intersection(gr).get_area() > g.YIELD_HIDE * b.get_area():
 				hit = true
 		streak = streak + dt if hit else 0.0
+		# タッチ：下の 置き場の てびきは、スティックの 手本の 三角（スティックの 四角の 10 px 上まで）に つかない
+		var tc0 = Game.touch_controls
+		if touch and g.yield_dy > 1.0 and absf(g.yield_dy - g._yield_want) < 0.5 and tc0 != null and tc0.visible and tc0.ghost_on and tc0.ghost_dir.y < 0.0:
+			_guide_gap = minf(_guide_gap, (tc0.button_rects()["stick"] as Rect2).position.y - 10.0 - gr.end.y)
 		if hit:
 			under += 1
 			# かかって 0.5 秒 たっても こい まま（しらべる 0.1 秒 ＋ うすく なる 0.26 秒 ＋ すべる 時間を まつ）
@@ -14394,6 +14413,19 @@ func _check_guide_yield(touch: bool) -> void:
 		_fail(got)
 	else:
 		_info(got)
+	if touch:
+		# この 走りで 下へ うつらなかった ときは、しらべが 下の 置き場へ うつして はかる（置き場の 高さは 本物の 関数が 決める）
+		if _guide_gap > 9000.0:
+			g._yield_switch(g._yield_low_dy(g.position.y - g.yield_dy))
+			for i in 40:
+				await get_tree().physics_frame
+				var tc1 = Game.touch_controls
+				if g.yield_dy > 1.0 and absf(g.yield_dy - g._yield_want) < 0.5 and tc1 != null and tc1.visible and tc1.ghost_on and tc1.ghost_dir.y < 0.0:
+					_guide_gap = minf(_guide_gap, (tc1.button_rects()["stick"] as Rect2).position.y - 10.0 - (g.get_global_rect() as Rect2).end.y)
+		if _guide_gap < 12.0:
+			_fail("%s：下の 置き場の てびきが スティックの 手本の 三角に つく（あき %.0f px。12 px いじょう）" % [where, _guide_gap])
+		else:
+			_info("%s：下の 置き場の てびきと スティックの 手本の 三角の あき %s px" % [where, ("%.0f" % _guide_gap) if _guide_gap < 9000.0 else "（下へ うつらなかった）"])
 	Game.unload_level()
 	await get_tree().process_frame
 
@@ -16440,8 +16472,15 @@ func _run_only_pack(spec: String) -> void:
 			# しょくどうの 場面の HUD の 広さ（_hp_cover）だけ：よみだしを さわった とき
 			await _hp_cover("ep02", 1)
 			await _hp_cover("ep03", 1)
+		"guide_yield":
+			# そうじゅうの てびきが てきに ゆずる ところ（_check_guide_yield）だけ：てびきの 下の 置き場を さわった とき
+			await _check_guide_yield(false)
+			await _check_guide_yield(true)
+			for fr in [0, 40, 120]:
+				await _check_guide_yield_hud(false, fr)
+				await _check_guide_yield_hud(true, fr)
 		_:
-			_fail("--pack=%s: そんな まとまりは ない（eso_game・ui_art・hop_tags・hud_cover）" % spec)
+			_fail("--pack=%s: そんな まとまりは ない（eso_game・ui_art・hop_tags・hud_cover・guide_yield）" % spec)
 
 
 var _pack_part := ""
@@ -18460,6 +18499,12 @@ func _eb_tally_each(lvl, t: float) -> void:
 		e["t0"] = t
 	var dt: float = t - float(e["t0"])
 	var hud = Game.hud
+	# あそぶ 場面（おいわいが 出る）：ついた コマに みつかる 場所の カードの しらせは 1 コマも 見せない（前は 札が 船を
+	# まつ あいだ 0.2〜1 秒 だけ よみだしの 下に 出て 消えた。カードは つぎの「みつけた ものしりカード」で 見る）
+	if not lvl.is_pass():
+		var chip0 = hud.card_chip()
+		if chip0 != null and is_instance_valid(chip0) and not chip0.is_queued_for_deletion() and chip0.is_visible_in_tree():
+			_eg_bad(e, "ついて %.2f 秒：カードの しらせが 出て いる（こさ %.2f）" % [dt, chip0.modulate.a])
 	var node := hud.get_node_or_null("RideTally") as Control
 	if node == null or not node.is_visible_in_tree():
 		if dt < 3.4:

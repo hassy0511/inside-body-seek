@@ -340,6 +340,16 @@ func plate_rects() -> Dictionary:
 	return out
 
 
+## 「いま うてるよ」の 黄色い わ：(まんなかの 半径, ふとさ)。外の ふちは 画面の はしから RING_EDGE px より 外へ 出さない
+const RING_EDGE := 3.0
+const RING_MIN := 4.0
+func pulse_ring(ac: Vector2, r: float) -> Vector2:
+	var inner := r + 2.0
+	var room := minf(minf(size.x - ac.x, size.y - ac.y), minf(ac.x, ac.y)) - RING_EDGE
+	var outer := maxf(minf(inner + PULSE_RING, room), inner + RING_MIN)
+	return Vector2((inner + outer) * 0.5, outer - inner)
+
+
 ## うつ ボタン：pulse で ふくらみ、ふとい 黄色の わ（コードの 丸は 黄色も まざる）。glow（てびきの 光）は 細い わ
 func _draw_action(k := 1.0) -> void:
 	var ac := _action_center()
@@ -359,7 +369,12 @@ func _draw_action(k := 1.0) -> void:
 		draw_circle(ac, r, fill)
 		draw_arc(ac, r, 0, TAU, 48, Color(1, 1, 1, 0.7 * k), 3)
 	if on:
-		draw_arc(ac, r + PULSE_RING * 0.5 + 2.0, 0, TAU, 56, Color(lit, (0.6 + 0.4 * pulse) * k), PULSE_RING, true)
+		# わは 画面の はしで 切らない：外の ふちを 画面の 中（はしから RING_EDGE px）に とめ、ボタンとの あいだの はばで 描く。
+		# 前は いちばん ふくらんだ とき 外の ふちが 右と 下で 画面を 4.5 px 出て、わの 右がわが ほそく 欠けて 見えた
+		# （ボタンが 絵に なって 目に ついた）。ふくらむ ほど わは ほそく なる：ボタンが 黄色い わの 中で ふくらむ
+		var ring := pulse_ring(ac, r)
+		draw_arc(ac, ring.x, 0, TAU, 56, Color(lit, (0.6 + 0.4 * pulse) * k), ring.y, true)
+		T.note_drawn(self, {"ring": ac, "outer": ring.x + ring.y * 0.5, "w": ring.y})
 	elif glow > 0.0 and offer_shot:
 		draw_arc(ac, 80, 0, TAU, 48, Color(lit, 0.9 * glow * k), 7, true)
 	if _tex_shot != null:
