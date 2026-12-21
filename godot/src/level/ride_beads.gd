@@ -17,8 +17,10 @@ extends Node3D
 ##   FADE_BACK m までに 消えて いる）。あみめで うすく しない：ぶつかって 船が とまると、船の すぐ うしろの はんぶん ぬけた 大きな
 ##   玉が のこり（こわれた 絵に 見えた）、はじかれて もどった 船の 前で また こく なった（もう とれないのに）。時間で ちぢめるので、
 ##   船が とまっても もどっても 消えた まま。カメラの すぐ そば（NEAR_GONE〜NEAR_FULL m）は いまも あみめで ぬく（あんぜんの ため）。
-## ・ひも 1 本を ぜんぶ とると 船の まわりに 緑の わが ぱっと ひろがる（burst。BURST_SEC）。ぶつかって こぼれた つぶは 船から
-##   よこへ とびだして 消える（spill。SPILL_SEC）。どちらも 船の 子ノード・0.4 秒より みじかい・自分の 乱数。
+## ・ひも 1 本を ぜんぶ とると 船の 上へ 緑の 光の すじが おうぎに ひらく（burst。BURST_SEC。船を かこむ わには しない：
+##   緑の わは バリアの しるし）。すじは すけさせない（赤い かべの 上で うすい 緑は オリーブ色に にごる）：ちぢんで 消える。
+##   とった つぶの ぽん（_pop）の 点も 同じ 上の おうぎへ ちる（まるく ちらすと 船の まわりの 緑の 点の わに 見えた）。ぶつかって こぼれた つぶは 船から よこへ とびだして 消える（spill。SPILL_SEC）。
+##   どちらも 船の 子ノード・0.4 秒より みじかい・自分の 乱数。
 ##   こぼれた 玉は「なくした もの」に 見せる：つぶの 半分の 大きさから すぐ ちぢむ・つやの ない うすい 灰みどり（SPILL_COLOR）・
 ##   すけて 消える・よこと 少し 上・うしろへ（レーンから はなれる）。前は コースの つぶと 同じ 玉（同じ 緑・白い てん・0.75 倍）で、
 ##   船の よこに「あたらしく とれる つぶ」が 出た ように 見えた。
@@ -39,8 +41,17 @@ const BOB_SEC := 1.7
 const FLY_SEC := 0.12        # 船へ とぶ 秒
 const POP_SEC := 0.26        # はじける 秒（FLY_SEC と あわせて 0.4 秒より みじかい）
 const SPARKS := 5
-const BURST_SEC := 0.32      # ひもを ぜんぶ とった わが ひろがる 秒
-const BURST_R := 2.3         # わが ひろがる 半径（m）
+const POP_ARC := 150.0       # はじけた つぶが ちる おうぎ（度。まうえが まん中）。まるく ちらすと、船の まわりの 緑の 点の わに 見えた
+const BURST_SEC := 0.32      # ひもを ぜんぶ とった 光の すじが とぶ 秒
+const BURST_R := 2.3         # すじが とどく ところ（船の まんなかから m。大きい つぶは 1.25 倍）
+const BURST_FROM := 0.9      # すじが 出る ところ（船の まんなかから m）
+const BURST_RAYS := 7        # すじの かず（大きい つぶは BURST_RAYS_BIG）
+const BURST_RAYS_BIG := 9
+const BURST_ARC := 200.0     # すじが ひらく おうぎ（度。まうえが まん中。とじた わに しない：下 160 度は あける）
+const BURST_LEN := 1.0       # すじの 長さ（m。とびながら ちぢんで 消える）
+const BURST_END := 0.08      # すじの おわりの 大きさ（はじめの 何倍か：ほとんど 0。すけさせずに ちぢめて 消す）
+const BURST_THICK := 0.13    # すじの 太さの 半分（m）
+const BURST_Y := 0.45        # おうぎの かなめの 高さ（船の まんなかから m）
 const SPILL_SEC := 0.38      # こぼれた つぶが よこへ とんで 消える 秒
 const SPILL_FLY := 3.4       # こぼれた つぶが とぶ よこの きょり（m）
 const SPILL_SIZE := 0.5      # こぼれた 玉の はじめの 大きさ（つぶの 何倍か。すぐ ちぢむ）
@@ -68,7 +79,7 @@ var strings_whole := 0                # ぜんぶ とれた ひもの かず
 var reach := REACH
 var last_take_t := -1.0               # さいごに とった 時（peristalsis の 時計。テスト・記録用）
 var fx_made := 0                      # とぶ つぶを 作った かず（テスト）
-var bursts_made := 0                  # ひもの わを 作った かず（テスト）
+var bursts_made := 0                  # ひもの ほうびの 光（Burst）を 作った かず（テスト）
 var spills_made := 0                  # こぼれた つぶを 作った かず（テスト）
 var _next := 0
 var _prev_m := -INF
@@ -93,6 +104,7 @@ var _drawn: Array[Vector3] = []       # 描いて いる つぶの まんなか�
 var _drawn_a: Array[float] = []       # 描いて いる つぶの こさ
 var _drawn_s: Array[float] = []       # 描いて いる つぶの 大きさ（1 ＝ そのまま、0 ＝ 描かない）
 var _spill_mat: StandardMaterial3D
+var _ray_mesh: SphereMesh = null       # ひもの ほうびの 光の すじ（のばした 玉。burst()）
 
 
 ## beads：Peristalsis.course_beads() の ならび（道の m の じゅん）
@@ -379,14 +391,19 @@ func _fly(it: Dictionary, player: Node3D) -> void:
 	tw.set_parallel(true)
 	tw.tween_property(ball, "position", Vector3(0, 0.25, 0), FLY_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_property(ball, "scale", Vector3.ONE * 0.45 * k, FLY_SEC)
-	tw.chain().tween_callback(func(): _pop(holder, ball, big))
+	# ぽんの 点が ひらく むき：道の みぎ（船の ノードは まわらないので、そのままだと「よこ」が 世界の X に なる）
+	var f: Vector3 = it.get("fwd", Vector3.FORWARD)
+	var right := Vector3(f.x, 0.0, f.z).normalized().cross(Vector3.UP) if Vector2(f.x, f.z).length() > 0.01 else Vector3.RIGHT
+	tw.chain().tween_callback(func(): _pop(holder, ball, big, right))
 	tw.chain().tween_interval(POP_SEC)
 	tw.chain().tween_callback(holder.queue_free)
 
 
-## ぽん：小さい つぶが よこと 上へ ちる（船の 中の ざひょう。うしろの カメラからは まるく ひらいて 見える）。
-## 船を かこむ わは 出さない（船の まわりの 緑の わは「バリア」の しるしに つかう）
-func _pop(holder: Node3D, ball: MeshInstance3D, big: bool) -> void:
+## ぽん：小さい つぶが よこと 上へ ちる（船の 中の ざひょう。うしろの カメラからは 船の 上に おうぎに ひらいて 見える）。
+## 船を かこむ わは 出さない（船の まわりの 緑の わは「バリア」の しるしに つかう）。まるく（360 度）ちらさない：前は 大きい
+## つぶの 8 この 点が 船の まわりに 0.2 秒 緑の 点の わを 作り、バリアの わの 上に かさなった。いまは まうえを まん中に
+## POP_ARC 度の おうぎで、とぶ きょりも ばらばら（下と まよこは あける）
+func _pop(holder: Node3D, ball: MeshInstance3D, big: bool, right := Vector3.RIGHT) -> void:
 	if not is_instance_valid(holder):
 		return
 	var k := 1.5 if big else 1.0
@@ -397,18 +414,18 @@ func _pop(holder: Node3D, ball: MeshInstance3D, big: bool) -> void:
 	ball.scale = Vector3.ONE * 0.5 * k
 	tw.tween_property(ball, "scale", Vector3.ONE * 0.05, POP_SEC * 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	var n := SPARKS + (3 if big else 0)
-	var a0 := _rng.randf() * TAU
 	for i in n:
 		var sp := MeshInstance3D.new()
+		sp.name = "Dot%d" % i
 		sp.mesh = _spark_mesh
 		sp.material_override = _spark_mat if i % 2 == 0 else _puff_mat
 		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sp.position = Vector3(0, 0.25, 0)
 		sp.scale = Vector3.ONE * 1.3 * k
 		holder.add_child(sp)
-		var a := a0 + TAU * float(i) / float(n) + _rng.randf_range(-0.25, 0.25)
-		var r := _rng.randf_range(1.0, 1.5) * k
-		var to := Vector3(cos(a) * r, 0.45 + sin(a) * r * 0.8, 0.0)
+		var a := deg_to_rad(90.0 + POP_ARC * ((float(i) + 0.5) / float(n) - 0.5)) + _rng.randf_range(-0.12, 0.12)
+		var r := _rng.randf_range(0.9, 1.7) * k
+		var to := right * (cos(a) * r) + Vector3.UP * (0.45 + sin(a) * r * 0.8)
 		tw.tween_property(sp, "position", to, POP_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_property(sp, "scale", Vector3.ONE * 0.15, POP_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
@@ -431,37 +448,49 @@ func _fx_holder(player: Node3D, right: Vector3) -> Node3D:
 	return holder
 
 
-## ひも 1 本を ぜんぶ とった：船の まわりに 緑の わが ぱっと ひろがって 消える（船の 子。BURST_SEC 秒。船を つつむ 玉には しない）。
-## わは カメラに むいた 面（船の うしろから 見て まるく ひろがる）。big ＝ 大きい つぶ（ふとくて 大きい）
+## ひも 1 本を ぜんぶ とった：船の 上へ、緑の 光の すじが おうぎに ひらいて 消える（船の 子。BURST_SEC 秒）。
+## 船を かこむ わには しない：船の まわりの 緑の わは「バリア」の しるし（ship_barrier.gd）。前は 緑の わが 船の まわりに
+## 0.3 秒 ひろがり、「バリアを とった」と 読めた。すじは まうえを まん中に BURST_ARC 度の おうぎ（下と カメラの ほうへは
+## とばさない）で、船から BURST_FROM m の ところから BURST_R m まで とびながら ちぢんで 消える。とじた 形に ならない：
+## すじの あいだは あいて いる。big ＝ 大きい つぶ（すじが 多くて 長い）。
+## すじは すけさせない（すきとおらない 材質の まま）：こさを 0 へ うすく して いた 版は、2 コマめから 赤い かべの 上で
+## オリーブ色の 点線に 見えた（ブラウザ版。うすく まぜた 緑は ピンクの 上で にごる：CLAUDE.md）。太さと 長さを BURST_END 倍
+## まで ちぢめる（おわりの 3 分の 1 で 細く なって 消える）
 func burst(player: Node3D, right: Vector3, big := false) -> void:
 	var holder := _fx_holder(player, right)
 	if holder == null:
 		return
 	holder.name = "Burst"
 	bursts_made += 1
-	var ring := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.86
-	tm.outer_radius = 1.0 if not big else 1.06
-	tm.rings = 32
-	tm.ring_segments = 6
-	ring.mesh = tm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = CORE
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.disable_fog = true
-	ring.material_override = m
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, 0.3, 0)
-	ring.rotation = Vector3(PI * 0.5 - 0.35, 0, 0)   # 立てて、うしろ上の カメラへ 少し たおす
-	ring.scale = Vector3.ONE * 0.7
-	holder.add_child(ring)
-	var k := BURST_R * (1.25 if big else 1.0)
+	if _ray_mesh == null:
+		_ray_mesh = _sphere(1.0, 10, 6)
+	var n := BURST_RAYS_BIG if big else BURST_RAYS
+	var k := 1.25 if big else 1.0
+	var mats: Array[StandardMaterial3D] = []
+	for c in [CORE.lerp(Color.WHITE, 0.3), CORE]:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = c
+		m.disable_fog = true
+		mats.append(m)
 	var tw := holder.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(ring, "scale", Vector3.ONE * k, BURST_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(m, "albedo_color:a", 0.0, BURST_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	var o := Vector3(0, BURST_Y, 0)
+	for i in n:
+		# 入れものの X ＝ 道の みぎ、Y ＝ 上（うしろの カメラから 見て おうぎに ひらく）。すじの 長い むきは とぶ むき
+		var a := deg_to_rad(90.0 + BURST_ARC * (float(i) / float(n - 1) - 0.5))
+		var dir := Vector3(cos(a), sin(a), 0.0)
+		var ray := MeshInstance3D.new()
+		ray.name = "Ray%d" % i
+		ray.mesh = _ray_mesh
+		ray.material_override = mats[i % 2]
+		ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ray.position = o + dir * BURST_FROM
+		ray.rotation = Vector3(0.0, 0.0, a - PI * 0.5)
+		ray.scale = Vector3(BURST_THICK, BURST_LEN * 0.5 * k, BURST_THICK)
+		holder.add_child(ray)
+		tw.tween_property(ray, "position", o + dir * BURST_R * k, BURST_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(ray, "scale", ray.scale * BURST_END, BURST_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(holder.queue_free)
 
 

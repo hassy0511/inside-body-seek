@@ -419,6 +419,8 @@ func _refresh_missions() -> void:
 		c.visible = false   # 消えるのは フレームの おわり：わくの 大きさに 入れない
 		c.queue_free()
 	_mission_labels.clear()
+	var psb := _mission_panel.get_theme_stylebox("panel")
+	var row_w := maxf(_mission_panel.size.x - psb.get_margin(SIDE_LEFT) - psb.get_margin(SIDE_RIGHT) - _mark_width(), 40.0)
 	for m in level.missions:
 		# 1 行 ＝ しるし（○／●）の ラベル ＋ 折りかえす 文の ラベル。2 行めは しるしの 下で なく 文の 下から はじまる。
 		# 数（0 / 6）は さいごの ことばと 同じ 行に（数だけが 下の 行に のこらない）
@@ -448,6 +450,15 @@ func _refresh_missions() -> void:
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
 		_mission_box.add_child(row)
+		# 折りかえす 文の 高さは いまの はばで きまる：ならべる 前（はば 0）の ままだと 1 字ずつの 行に なり、わくの 高さが
+		# この コマ だけ 1000 px を こえる。同じ コマに 出た ピコの ひとこと（ミッションが おわった とき・ついた とき）が
+		# その 四角を よけて せまい 置き場に 出て、1.5 秒 あとに 行を 折りなおして うつった（hud_rects() の "missions"）
+		# いまは なみの しょくどう だけ：ほかの 場所でも その コマの 四角は まちがって いるが、なおすと 1 話の 口が かわる
+		# （ミッションの かずが かわった コマの「札の 下の てき」が かわって、乱数を 決めた 走りの 道すじが うごき、話の おわりの
+		# ぽん！に ピコの ふきだしが かかった：全部の テストで 3 つ 落ちた）。ほかの 場所は はかりなおして から
+		if level != null and is_instance_valid(level) and level.get("peristalsis") != null:
+			l.size = Vector2(row_w, 0.0)
+			l.update_minimum_size()
 		_mission_labels.append(l)
 		if popped.has(_mission_labels.size() - 1):
 			_pop_row(_mission_labels.size() - 1, row)
@@ -859,7 +870,10 @@ func _fit_msg(w := 0.0) -> void:
 	_msg_narrow = w
 	var inner := max_w - sb.get_margin(SIDE_LEFT) - sb.get_margin(SIDE_RIGHT) - MSG_FACE - MSG_SEP
 	var f: Font = _msg_label.get_theme_font("font")
-	var one := f.get_string_size(_msg_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, MSG_TEXT).x
+	# 文の 中の「\n」（しょくどうに ついた ひとこと：場面の 文と バリアの 文の あいだ）は そこで 行を かえる：はばは いちばん 長い 行に 合わせる
+	var one := 0.0
+	for part in _msg_label.text.split("\n"):
+		one = maxf(one, f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, MSG_TEXT).x)
 	var name_w := _msg_name.get_combined_minimum_size().x
 	var lw := ceilf(maxf(minf(one + 4.0, inner), name_w))
 	var h := f.get_multiline_string_size(_msg_label.text, HORIZONTAL_ALIGNMENT_LEFT, lw, MSG_TEXT).y
@@ -1259,9 +1273,15 @@ func celebrate(last: bool) -> void:
 
 ## おいわいを 置く ところを きめて 出す
 func _place_party() -> void:
-	_party_waiting = false
 	if not is_inside_tree():
+		_party_waiting = false
 		return
+	# 船が まだ おく ところへ うごいて いる あいだは まつ（しょくどう：ついた 船は とびらの 前の まんなかへ すべる。Level.party_hold()。
+	# すぐ 置くと、札は すべる 前の 船の 上に のこり、ほしは すべって くる 船の 上を とんだ）
+	if level != null and is_instance_valid(level) and level.has_method("party_hold") and level.party_hold():
+		get_tree().process_frame.connect(_place_party, CONNECT_ONE_SHOT)
+		return
+	_party_waiting = false
 	# 船と、よける HUD の 部品（ピコの ふきだし（クリアの ひとこと）・ハート・題・カードの しらせ・てびき・タッチの ボタン）
 	var ship := _ship_rect()
 	var block := hud_rects()

@@ -68,6 +68,31 @@ func ring_shown() -> bool:
 	return _ring != null and _ring.visible
 
 
+## わっかの こさ（1 ＝ ふだん、0 ＝ 見せない）。よぶのは しょくどう だけ（peristalsis.gd の _fade_goal）：わっかは い（胃）の
+## とびらの 先に あって、とびらの あなから 見えるのは いつも ひさしと ゆかに 切られた 2 本の 黄色い 弓。遠い うちは 小さな
+## 黄色い しるしだが、近づくと「こわれた わ」に 見えるので うすく して 消す。ほかの 場所は よばない：1 の まま（材質も 前と 同じ）
+var ring_alpha := 1.0
+func set_ring_alpha(a: float) -> void:
+	a = clampf(a, 0.0, 1.0)
+	if is_equal_approx(a, ring_alpha):
+		return
+	ring_alpha = a
+	_apply_ring_alpha()
+
+
+func _apply_ring_alpha() -> void:
+	if settled:
+		return   # とどいた あとは _settle が きめる
+	_ring.visible = not locked and ring_alpha > 0.02
+	var m := _ring.material_override as StandardMaterial3D
+	if m == null:
+		return
+	m.albedo_color.a = ring_alpha
+	var want := BaseMaterial3D.TRANSPARENCY_ALPHA if ring_alpha < 0.999 else BaseMaterial3D.TRANSPARENCY_DISABLED
+	if m.transparency != want:
+		m.transparency = want
+
+
 func _apply_look() -> void:
 	_ring.visible = not locked
 	if locked:
@@ -77,6 +102,8 @@ func _apply_look() -> void:
 	else:
 		_ring.material_override = ModelLib.flat_material(Color(1.0, 0.9, 0.3), Color(1.0, 0.8, 0.2))
 		_beam.material_override = ModelLib.flat_material(Color(1.0, 0.95, 0.5), Color(1.0, 0.9, 0.3), 0.25)
+	if ring_alpha < 0.999:
+		_apply_ring_alpha()
 
 
 func _process(delta: float) -> void:
@@ -106,6 +133,10 @@ func on_player_touch(_player: Node) -> void:
 ## 前は わっかが 船の まわりの 高さ 1.6 m で まわった まま で、船の すぐ うしろの カメラから 見ると 太い 黄色い 帯が 画面の
 ## はしを よこぎった（クリアの 絵。見なおし 3 の 11）
 const SETTLE_SEC := 0.35
+## true ＝ とどいた とき わっかを 足もとへ ねかせずに、その 場で ちぢめて 消す（しょくどう：peristalsis.gd が 入れる。
+## わっかは とびらの 先に あり、船は とびらの 手前で つく。足もとへ はこぶと、ゆかの ひだと とびらの ひさしに 切られて
+## 黄色い 弧が 画面を よこぎった。ほかの 場所は false の まま：前と 同じ）
+var vanish_on_reach := false
 const SETTLE_SCALE := 0.45       # わっかの 半径 2.5 m → 約 1.1 m（船の まわり）
 const SETTLE_Y := 0.18           # ゆかからの 高さ（m）
 var settled := false             # テストが 見る
@@ -118,6 +149,11 @@ func _settle(player: Node) -> void:
 	if level != null and level.has_method("_non_reach_done") and not level._non_reach_done():
 		return   # まだ おわらない（ほかの ミッションが のこって いる）：わっかは その まま
 	settled = true
+	if vanish_on_reach:
+		# その コマで 消す（0.2 秒 かけて ちぢめると、とびらの ひさしに 切られた 黄色い 弧が 船の 上に 0.2 秒 のこった）
+		_ring.visible = false
+		_beam.visible = false
+		return
 	var at := global_position
 	var up := Vector3.UP
 	if player is Node3D:

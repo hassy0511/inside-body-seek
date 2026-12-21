@@ -2,6 +2,7 @@ extends Node
 const Autopilot := preload("res://tests/autopilot.gd")
 const BeadStats := preload("res://tests/bead_stats.gd")
 const BeadView := preload("res://tests/bead_view.gd")
+const ArriveView := preload("res://tests/arrive_view.gd")
 ## そうじゅうの 記録（ヘッドレスでも 画面つきでも 動く）。決まった 入力を 順に 押して、船と カメラの 向きを 書き出す。
 ##   godot --headless --fixed-fps 60 --path godot res://tests/steer_trace.tscn -- --stage=mouth --steps=left:1,none:0.5,up:1,down:1
 ##   --steps=  「なにを:秒」を「,」で ならべる。なにを ＝ none / left / right / up / down / dash / action を「+」で つなぐ（up+left:1）
@@ -12,6 +13,7 @@ const BeadView := preload("res://tests/bead_view.gd")
 ##   --at=x,y,向き  スタートの かわりに ここから（Blender の 向き：x 右・y おく、向きは 度で 0 ＝ おく、90 ＝ 右。高さは ゆかに 合わせる）
 ##   --episode=ep02:1  場所だけの かわりに カルテの 場面（話:場面の 番号）から。--stage は 見ない
 ##   --pilot   入力の かわりに 自動操縦（tests/autopilot.gd。テストと 同じ）。--steps の 秒だけ 動かす
+##             手の 名前を「pilot」に すると その 手の あいだ だけ 自動操縦（--steps=pilot:21,right:6：さいごの 1 秒だけ → を おす）
 ##   --until-done  場面が おわったら（Level.finished）そこで やめる（「DONE t=」を 書く）
 ##   --shot-events  しょくどうで できごと（ゲートが 光った・おちた・つるん・おされた・ふち）の 0.6 秒 あとに 絵を とる（--out の 下、ev_ で はじまる）
 ##   --chain  カルテの 場面（--episode）の あと、つぎの 場面まで つづける：さいしょの 場面は 自動操縦で おわらせ、画面の ボタンを
@@ -108,6 +110,31 @@ const BeadView := preload("res://tests/bead_view.gd")
 ##             手前に いけへ 向けて 置く（--steps の ↑ で 入る）。入って 0.5 秒（bar_pool_0.50.png：緑の あわ）、つかう 1 コマ 前
 ##             （bar_use_before.png）、つかって 0.05・0.20・0.45・1.00 秒（bar_use_0.05.png…）、ピコの ひとことが 出て 0.3 秒（bar_say.png）。
 ##             行：「BARRIER t= n= why=」（かずが かわった）・「BARV t= rings= open= ring=WxH ship=WxH box= hearts=」（0.25 秒ごと）
+##   --arrive-log  しょくどうに ついた ときの 絵を はかる（tests/arrive_view.gd）：とびらの 30 m 手前から 0.1 秒ごとに「ARRV t= dt= m= door= side=
+##             gap=（ゆかからの 高さ）ftilt=（ゆかの かたむき）tilt=（船の かたむき 度）yaw=（船の 向きの 道からの ずれ）v= | cam back= right= up= dist=
+##             pitch= yaw= slope=（道の 坂）| ship=[x,y WxH] hid=（場所の 面に かくれた 割合。つく 前は −1）off= ring1=[…] hid= off= open=
+##             goal=[…] r= hid= off= door=[…] off=」（dt ＝ ついて からの 秒。つく 前は −）。ついた あと 3.4 秒まで（--clear-at が あれば その 秒まで）。
+##             おわりに「ARR END ride_w=（のって いる あいだの 船の 絵の はばの まん中の 値 px）…」
+##   --arrive-ride  --arrive-log と いっしょに：つく 前（とびらの 30 m 手前から）の 行にも かくれた 割合（hid=）を 出す
+##             （よこの レーンで くだの かべに 切られる わを はかる）
+##   --arrive-views  --arrive-log と いっしょに：ついて 1.5 秒の ところで、外の カメラから 3 まい（--out の 下。arr_side.png ＝ まよこ、
+##             arr_top.png ＝ ま上、arr_front.png ＝ とびらの おくから）。船・わ・とびら・ゆかの かさなりを 形で 見る
+##   --ring-log  船の バリアの わ（ShipBarrier）を 0.1 秒ごとに：「RINGV t= n= d=（カメラから 船 m）near=（カメラから いちばん 近い わの 点 m）
+##             open= lift= fit= a=（こさ）floor= wall=（わの まんなかから ふちへの 線が ゆか・かべに 当たった ところから ふちまで m：
+##             もぐった 深さ）cut=（カメラから 見て 場所の 面の うしろに ある 点の 割合）w= h=（わの 画面の 四角。画面に たいする %）thick=（px）off=」、
+##             おわりに「RING END frames= floor_max= floor_frames= wall_max= wall_frames= cut_frames= w_max= h_max= thick_max= big_frames=
+##             （はば 60 % か 太さ 40 px を こえた コマ）near_min= d_min= fit_min= lift_max= open_min= a_min= faded_frames=」
+##             （floor・wall・cut・w・h・thick・big は こさ 0.5 いじょうの コマ だけ。faded_frames ＝ それより うすい コマ）。
+##             その 前に「RING RUNS hidden=[見えない ところの はじまり:長さ 秒…] blips=（見えない あいだに はさまれた 0.6 秒より みじかい
+##             見えて いる ところ）[はじまり:長さ…] winks=（見えて いる あいだに はさまれた 0.3 秒より みじかい 見えない ところ）[…]
+##             cut5_frames=（こさ 0.5 いじょうの わの 5 % より 多くが 面の うしろに ある コマ）cut_max=（その いちばん 大きい 割合）」。
+##             その コマごとに「RINGC t= a= cut= floor= wall= rays=（ShipBarrier.cut_rays）lift= fit= d=」
+##             --ring-raw を つけると わを 上げない・ちぢめない・うすく しない（前の わ。くらべる ため）
+##   --burst-log[=番号,番号,…]  しょくどうの ほうびの 光（ひも 1 本・大きい つぶ：RideBeads.burst）：「BURST t= n= big= strings=」と、出て いる
+##             あいだ「BURSTV t= dt= n=（すじの かず）box=（画面の 四角）ship=（船の 四角）gap=（船の まんなかから 見て すじの 無い
+##             いちばん 広い 角。度：大きければ わで ない）below=（船の まんなかより 下に ある すじの かず）a=（こさ）」。番号を 書くと
+##             その ほうびの 0.03・0.10・0.18・0.26 秒の 絵（--out の 下。burst_番号_秒.png）
+##   --ring-shots=秒,秒,…  --ring-log と いっしょに：場面の この 秒の 絵（--out の 下。ring_秒.png）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -192,6 +219,19 @@ func _ready() -> void:
 			_chain = true
 		elif a == "--until-done":
 			_until_done = true
+		elif a.begins_with("--burst-log"):
+			_burst_log = true
+			if a.contains("="):
+				for part in a.get_slice("=", 1).split(",", false):
+					_burst_pick.append(int(part))
+		elif a.begins_with("--ring-shots="):
+			_ring_log = true
+			for part in a.get_slice("=", 1).split(",", false):
+				_ring_shots.append(float(part))
+		elif a == "--ring-log":
+			_ring_log = true
+		elif a == "--ring-raw":
+			_ring_raw = true
 		elif a.begins_with("--set="):
 			for kv in a.substr(6).split(",", false):
 				var pr := kv.split("=")
@@ -281,6 +321,17 @@ func _ready() -> void:
 			_bar_shots = true
 			if a.length() > 16:
 				_bar_go = float(a.substr(16))
+		elif a == "--arrive-views":
+			_arrive_views = true
+		elif a == "--arrive-ride":
+			_arrive_ride = true
+		elif a == "--arrive-log":
+			_arrive_log = true
+			_until_done = true
+			if not _clear_shots:
+				_clear_shots = true
+				_clear_due = []
+				_clear_len = 3.4
 		elif a.begins_with("--clear-at="):
 			_clear_shots = true
 			_until_done = true
@@ -415,12 +466,15 @@ func _ready() -> void:
 	for st in _steps:
 		if done_t >= 0.0:
 			break
-		if not _pilot:
+		# 手の 名前「pilot」（--steps=pilot:21,right:6）：その 手の あいだ だけ 自動操縦（とちゅうまで 自動操縦で 行き、さいごに キー。
+		# しょくどうで わを もった まま よこで つく 船を 作る）
+		var step_pilot: bool = (st["keys"] as Array).has("pilot")
+		if not _pilot and not step_pilot:
 			_press(st["keys"], true)
 		var dt_sum := 0.0
 		var next_log := 0.25
 		while dt_sum < st["sec"] - 0.0001:
-			if _pilot and is_instance_valid(lvl):
+			if (_pilot or step_pilot) and is_instance_valid(lvl):
 				Autopilot.drive(lvl, get_tree())
 			if _child and is_instance_valid(lvl):
 				_child_step(lvl, p)
@@ -468,6 +522,12 @@ func _ready() -> void:
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
+			if _ring_log and is_instance_valid(lvl):
+				await _ring_step(t + get_physics_process_delta_time(), lvl)
+			if _burst_log and is_instance_valid(lvl):
+				await _burst_step(t + get_physics_process_delta_time(), lvl)
+			if _arrive_log and is_instance_valid(lvl):
+				await _arrive_step(t + get_physics_process_delta_time(), lvl)
 			if _until_done and (not is_instance_valid(lvl) or lvl.finished):
 				if _clear_shots and is_instance_valid(lvl) and (_clear_t0 < 0.0 or t < _clear_t0 + _clear_len):
 					if _clear_t0 < 0.0:
@@ -501,8 +561,12 @@ func _ready() -> void:
 					_trace(t, st["name"], p, lvl)
 		if is_instance_valid(lvl):
 			_trace(t, st["name"] + " END", p, lvl)
-		if not _pilot:
+		if not _pilot and not step_pilot:
 			_press(st["keys"], false)
+		if step_pilot and not _pilot and is_instance_valid(lvl):
+			p.autopilot_target = Vector3.INF
+			for a in ["move_up", "move_down", "move_left", "move_right", "action", "dash"]:
+				Input.action_release(a)
 		if _out != "" and RenderingServer.render_loop_enabled:
 			await RenderingServer.frame_post_draw
 			var img := get_viewport().get_texture().get_image()
@@ -540,6 +604,9 @@ func _ready() -> void:
 			pe.points, pe.points_max, "/".join(pe.marks.map(func(m): return str(m))), pe.barriers, pe.spills, pe.spilled])
 	if _bead_log and _bead_stats != null:
 		print(_bead_stats.line())
+	if _arrive_log:
+		_arrive_end()
+	_ring_end()
 	if _cam_log and is_instance_valid(lvl):
 		var fc = lvl.camera
 		print("CAM END frames=%d above_min=%.0f span_min=%.0f vis3=%d/%d ring_min=%.2f pad_min=%.2f end_h=%.2f end_pitch=%.1f end_dist=%.2f" % [_cam_sum["frames"], _cam_sum["above_min"],
@@ -1191,6 +1258,241 @@ func _finale_close(t: float) -> void:
 	_fin_state = ""
 	print("FINALE OUT n=%d t0=%.2f sec=%.2f face_min=%.2f face_avg=%.2f eyes=%.2f hud=%s" % [_fin_n, _fin_t0, t - _fin_t0, _fin_face_min,
 		_fin_face_sum / maxf(_fin_frames, 1), float(_fin_eyes) / maxf(_fin_frames, 1), ",".join(PackedStringArray(_fin_hud.keys()))])
+
+
+# ---------------------------------------------------------------- --arrive-log
+var _arrive_log := false
+var _arrive_ride := false        # つく 前（とびらの 30 m 手前から）も かくれた 割合を はかる（--arrive-ride）
+var _arrive_views := false
+var _arr_viewed := false
+var _arr_next := 0.0
+var _arr_t0 := -1.0
+var _arr_occ: StaticBody3D = null
+var _arr_ride_w: Array[float] = []
+var _arr_last := {}
+var _ring_log := false
+var _ring_raw := false
+var _ring_next := 0.0
+var _ring_shots: Array = []      # 場面の 秒（--ring-shots）
+var _ring_runs: Array = []
+## 「見えて いる」わ（こさ 0.5 いじょう）だけで 数える：w_max・h_max・thick_max。こさに かかわらず：bury_*・cut・near_min
+var _ring_sum := {"frames": 0, "floor_max": 0.0, "floor_frames": 0, "wall_max": 0.0, "wall_frames": 0, "cut_frames": 0, "w_max": 0.0, "h_max": 0.0, "thick_max": 0.0, "near_min": INF, "d_min": INF, "fit_min": 1.0, "lift_max": 0.0, "open_min": 1.0, "a_min": 1.0, "faded_frames": 0, "big_frames": 0, "cut5_frames": 0, "cut_max": 0.0}
+func _ring_step(t: float, lvl) -> void:
+	if lvl.player == null:
+		return
+	var sb := ShipBarrier.of(lvl.player, false)
+	if sb != null and _ring_raw:
+		sb.fit_on = false
+	var rs: Dictionary = ArriveView.ring_state(lvl)
+	if rs.is_empty():
+		return
+	var r := _ring_sum
+	var shown: bool = float(rs["a"]) >= 0.5
+	r["frames"] += 1
+	# 見えて いる（こさ 0.05 より こい）・見えない の つづいた コマ：[見えて いるか, コマ, はじまりの 秒]
+	var seen: bool = float(rs["a"]) > 0.05
+	if _ring_runs.is_empty() or bool(_ring_runs[-1][0]) != seen:
+		_ring_runs.append([seen, 0, t])
+	_ring_runs[-1][1] = int(_ring_runs[-1][1]) + 1
+	if shown:
+		r["floor_max"] = maxf(r["floor_max"], rs["bury_floor"])
+		r["wall_max"] = maxf(r["wall_max"], rs["bury_wall"])
+		if float(rs["bury_floor"]) > 0.05:
+			r["floor_frames"] += 1
+		if float(rs["bury_wall"]) > 0.05:
+			r["wall_frames"] += 1
+		if float(rs["cut"]) > 0.0:
+			r["cut_frames"] += 1
+		if float(rs["cut"]) > 0.05:
+			r["cut5_frames"] += 1
+			print("RINGC t=%5.2f a=%.2f cut=%.2f floor=%.2f wall=%.2f rays=%d lift=%.2f fit=%.2f d=%.2f" % [t, rs["a"], rs["cut"], rs["bury_floor"], rs["bury_wall"], sb.cut_rays if sb != null else -1, rs["lift"], rs["fit"], rs["d"]])
+		r["cut_max"] = maxf(r["cut_max"], rs["cut"])
+		r["w_max"] = maxf(r["w_max"], rs["w"])
+		r["h_max"] = maxf(r["h_max"], rs["h"])
+		r["thick_max"] = maxf(r["thick_max"], rs["thick"])
+		if float(rs["w"]) > 0.6 or float(rs["thick"]) > 40.0:
+			r["big_frames"] += 1
+	else:
+		r["faded_frames"] += 1
+	r["near_min"] = minf(r["near_min"], rs["near"])
+	r["d_min"] = minf(r["d_min"], rs["d"])
+	r["fit_min"] = minf(r["fit_min"], rs["fit"])
+	r["lift_max"] = maxf(r["lift_max"], rs["lift"])
+	r["open_min"] = minf(r["open_min"], rs["open"])
+	r["a_min"] = minf(r["a_min"], rs["a"])
+	if not _ring_shots.is_empty() and _out != "" and t >= float(_ring_shots[0]):
+		await RenderingServer.frame_post_draw
+		var file := _out.path_join("ring_%05.2f.png" % float(_ring_shots[0]))
+		get_viewport().get_texture().get_image().save_png(file)
+		print("saved " + file)
+		_ring_shots.pop_front()
+		_ring_next = 0.0
+	if t < _ring_next - 0.0001:
+		return
+	_ring_next = t + 0.1
+	print("RINGV t=%5.2f n=%d d=%.2f near=%.2f open=%.2f lift=%.2f fit=%.2f a=%.2f floor=%.2f wall=%.2f cut=%.2f w=%.0f h=%.0f thick=%.0f off=%.2f" % [t, rs["n"], rs["d"], rs["near"], rs["open"], rs["lift"], rs["fit"], rs["a"], rs["bury_floor"], rs["bury_wall"], rs["cut"], float(rs["w"]) * 100.0, float(rs["h"]) * 100.0, rs["thick"], rs["off"]])
+
+
+func _ring_end() -> void:
+	if not _ring_log:
+		return
+	var r := _ring_sum
+	# ちらつき：見えない あいだに はさまれた 見えて いる 0.6 秒より みじかい ところ（blips）と、見えて いる あいだに はさまれた
+	# 0.3 秒より みじかい 見えない ところ（winks）。[はじまりの 秒, 長さの 秒]
+	var blips: Array = []
+	var winks: Array = []
+	var hid: Array = []
+	for i in _ring_runs.size():
+		var run: Array = _ring_runs[i]
+		var sec := float(run[1]) / 60.0
+		var inner := i > 0 and i < _ring_runs.size() - 1
+		if not bool(run[0]):
+			hid.append("%.1f:%.1f" % [run[2], sec])
+		if inner and bool(run[0]) and sec < 0.6:
+			blips.append("%.2f:%.2f" % [run[2], sec])
+		if inner and not bool(run[0]) and sec < 0.3:
+			winks.append("%.2f:%.2f" % [run[2], sec])
+	print("RING RUNS hidden=%s blips=%d %s winks=%d %s cut5_frames=%d cut_max=%.2f" % [hid, blips.size(), blips, winks.size(), winks, r["cut5_frames"], r["cut_max"]])
+	print("RING END frames=%d floor_max=%.2f floor_frames=%d wall_max=%.2f wall_frames=%d cut_frames=%d w_max=%.0f h_max=%.0f thick_max=%.0f big_frames=%d near_min=%.2f d_min=%.2f fit_min=%.2f lift_max=%.2f open_min=%.2f a_min=%.2f faded_frames=%d" % [r["frames"], r["floor_max"], r["floor_frames"], r["wall_max"], r["wall_frames"], r["cut_frames"], float(r["w_max"]) * 100.0, float(r["h_max"]) * 100.0, r["thick_max"], r["big_frames"], r["near_min"], r["d_min"], r["fit_min"], r["lift_max"], r["open_min"], r["a_min"], r["faded_frames"]])
+
+
+# ---------------------------------------------------------------- --burst-log
+var _burst_log := false
+var _burst_pick: Array = []      # 絵を 撮る ほうびの 番号（1 から。空 ＝ 撮らない）
+var _burst_n := 0
+var _burst_due: Array = []       # [場面の 秒, 名前]
+var _burst_t0 := -1.0
+func _burst_step(t: float, lvl) -> void:
+	var peri = lvl.get("peristalsis")
+	if peri == null or peri.beads == null or lvl.player == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	var made: int = peri.beads.bursts_made
+	if made > _burst_n:
+		_burst_n = made
+		_burst_t0 = t
+		print("BURST t=%5.2f n=%d big=%d strings=%d" % [t, made, peri.beads.big_got, peri.beads.strings_whole])
+		if _burst_pick.has(made):
+			for dt in [0.03, 0.1, 0.18, 0.26]:
+				_burst_due.append([t + float(dt), "burst_%02d_%.2f" % [made, dt]])
+	# 出て いる あいだ 0.05 秒ごとに：船の 画面の まんなかから 見た すじの 向きの はば（わに なって いないか）
+	if _burst_t0 >= 0.0 and t <= _burst_t0 + 0.34 and cam != null:
+		var st: Dictionary = ArriveView.burst_state(lvl)
+		if not st.is_empty() and (t - _burst_t0) / 0.05 - floorf((t - _burst_t0) / 0.05 + 0.0001) < 0.34:
+			print("BURSTV t=%5.2f dt=%.2f n=%d box=%s ship=%s gap=%.0f below=%d a=%.2f" % [t, t - _burst_t0, st["n"], st["box"], st["ship"], st["gap"], st["below"], st["a"]])
+	if not _burst_due.is_empty() and _out != "" and t >= float(_burst_due[0][0]):
+		await RenderingServer.frame_post_draw
+		var file := _out.path_join("%s.png" % _burst_due[0][1])
+		get_viewport().get_texture().get_image().save_png(file)
+		print("saved " + file)
+		_burst_due.pop_front()
+
+
+var _arr_over_max := 0
+var _arr_hud_n := 0
+func _arrive_step(t: float, lvl) -> void:
+	var peri = lvl.get("peristalsis")
+	if peri == null or lvl.player == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	if not lvl.finished:
+		# のって いる あいだの 船の 大きさ（なみの カメラが 上がって いる あいだ）
+		if peri.riding and lvl.camera.ride > 0.99:
+			_arr_ride_w.append(ArriveView._box(ArriveView.mesh_points(lvl.player.model, 5), cam).size.x)
+		var door_m: float = float(peri._cardia["prog"]) - lvl.path.progress_at(lvl.player.global_position) if not peri._cardia.is_empty() else INF
+		if door_m > 30.0 or t < _arr_next - 0.0001:
+			return
+		_arr_next = t + 0.1
+		if _arrive_ride and _arr_occ == null and not peri._cardia.is_empty():
+			# つく 線の あたりを まん中に（半径 30 m：とびらの 30 m 手前から ついた あとまで 同じ 面で はかる）
+			_arr_occ = ArriveView.make_occluder(lvl, lvl.path.sample(float(peri._cardia["prog"]) - 12.0)["position"])
+			await get_tree().physics_frame
+		print("ARRV t=%5.2f dt=- %s" % [t, ArriveView.line(ArriveView.measure(lvl, _arr_occ))])
+		return
+	if _arr_t0 < 0.0:
+		_arr_t0 = t
+		_arr_next = t
+		if _arr_occ == null:
+			_arr_occ = ArriveView.make_occluder(lvl, lvl.player.global_position)
+			await get_tree().physics_frame
+	if t < _arr_next - 0.0001:
+		return
+	_arr_next = t + 0.1
+	_arr_last = ArriveView.measure(lvl, _arr_occ)
+	if _arrive_views and not _arr_viewed and t - _arr_t0 >= 1.5 and _out != "":
+		_arr_viewed = true
+		await _arrive_view_shots(lvl)
+	var hud = Game.hud
+	var extra := ""
+	if hud != null and is_instance_valid(hud):
+		var msg: Control = hud.get("_msg_panel")
+		var lbl: Label = hud.get("_msg_label") if hud.get("_msg_label") is Label else null
+		if msg != null and msg.visible:
+			extra += " pico=[%s]" % ArriveView._r(msg.get_global_rect())
+			if lbl != null:
+				extra += " lines=%d" % lbl.get_line_count()
+		# 船（描かれた 形の 四角）・とびらの あな に かかる HUD の 部品（かぞえ・札・ほし・ふきだし…）
+		var hr: Dictionary = hud.hud_rects()
+		var sb: Rect2 = (_arr_last.get("ship", {}) as Dictionary).get("box", Rect2())
+		var over: Array[String] = []
+		for k in hr:
+			if (hr[k] as Rect2).has_area() and sb.has_area() and (hr[k] as Rect2).intersects(sb):
+				over.append(String(k))
+		extra += " over=%s" % ("-" if over.is_empty() else ",".join(over))
+		_arr_over_max = maxi(_arr_over_max, over.size())
+		var dt := t - _arr_t0
+		if _arr_hud_n < 3 and dt >= [0.0, 0.6, 1.6][_arr_hud_n] - 0.001:
+			_arr_hud_n += 1
+			var parts: Array[String] = []
+			for k in hr:
+				parts.append("%s:%s" % [k, ArriveView._r(hr[k])])
+			extra += "\n  HUD dt=%.2f shiprect=[%s] %s" % [dt, ArriveView._r(hud.ship_rect()), " ".join(parts)]
+	print("ARRV t=%5.2f dt=%.2f %s%s" % [t, t - _arr_t0, ArriveView.line(_arr_last), extra])
+
+
+## 外の カメラから 3 まい（HUD は かくす）
+func _arrive_view_shots(lvl) -> void:
+	var p: Player = lvl.player
+	var peri = lvl.peristalsis
+	var pp: float = lvl.path.progress_at(p.global_position)
+	var fwd: Vector3 = peri.carry_frame(pp)
+	var right: Vector3 = peri._right_at(pp)
+	var at := p.global_position
+	var game_cam := get_viewport().get_camera_3d()
+	var cam := Camera3D.new()
+	cam.fov = 50.0
+	cam.near = 0.1
+	cam.far = 400.0
+	lvl.add_child(cam)
+	var hud_was: bool = Game.hud.visible
+	Game.hud.visible = false
+	for v in [["side", at + right * 9.0 + Vector3.UP * 1.0, at + fwd * 0.5], ["side_l", at - right * 9.0 + Vector3.UP * 1.0, at + fwd * 0.5],
+			["top", at + Vector3.UP * 11.0 - fwd * 0.5, at + fwd * 0.5], ["front", at + fwd * 9.0 + Vector3.UP * 2.5, at],
+			["back", at - fwd * 9.0 + Vector3.UP * 5.0, at + fwd * 1.0]]:
+		cam.global_position = v[1]
+		cam.look_at(v[2], Vector3.UP if v[0] != "top" else fwd)
+		cam.current = true
+		for i in 2:
+			await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var file := _out.path_join("arr_%s.png" % v[0])
+		img.save_png(file)
+		print("saved " + file)
+	game_cam.current = true
+	cam.queue_free()
+	Game.hud.visible = hud_was
+
+
+func _arrive_end() -> void:
+	var w := 0.0
+	if not _arr_ride_w.is_empty():
+		var a := _arr_ride_w.duplicate()
+		a.sort()
+		w = a[a.size() >> 1]
+	var end_w: float = (_arr_last["ship"]["box"] as Rect2).size.x if _arr_last.has("ship") else 0.0
+	print("ARR END ride_w=%.0f end_w=%.0f" % [w, end_w])
 
 
 # ---------------------------------------------------------------- --clear-shots

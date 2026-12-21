@@ -2932,7 +2932,7 @@ func _check_esophagus() -> void:
 	# クリアの ひとこと：場面の ひとこと ＋ とった バリアの かず（1 まいも なければ「つぶを もっと あつめると バリアに なるよ。」）。
 	# （前は：きれいに とおれた せまい ところの かず。いまは せまい ところの かずも センチも 言わない）
 	var nl: int = peri2.barriers
-	var ct_want: String = "い（胃）の いりぐちに ついた！ " + ((Peristalsis.BARRIER_SAY % nl) if nl > 0 else Peristalsis.NO_BARRIER_SAY)
+	var ct_want: String = "い（胃）の いりぐちに ついた！" + (("\n" + Peristalsis.BARRIER_SAY % nl) if nl > 0 else (" " + Peristalsis.NO_BARRIER_SAY))
 	if ct != ct_want or ct.contains("センチ") or ct.contains("せまい"):
 		_fail("esophagus: クリアの ひとことが ちがう（バリア %d まい）：「%s」（「%s」の はず）" % [nl, ct, ct_want])
 	for prb in EpisodeDB.text_problems(ct):
@@ -3430,16 +3430,20 @@ func _check_eso_door() -> void:
 		await get_tree().physics_frame
 	var peri = lvl.peristalsis
 	var cp: float = peri._cardia["prog"]
+	# つく 線（とびらの finish_before m 手前。しまった とびらの 見えない かべも ここ）から はかる：線の 3 m 手前で おちる・
+	# なみは 線の 8 m 手前。とびらから はかった 数（4 m・9 m）の ままだと、線が とびらの 3.5 m 手前に なった とき 船は
+	# かべが 出る ところ（線の 1 m 手前）より 先に 置かれて、しまった とびらの 前で またずに ついた
+	var line: float = cp - float(peri.finish_before)
 	await _sim_wait(1.2)
 	# よこ −2.0 m に おく：とびらの 前の 大きい つぶ（まんなか。とれる きょり 1.8 m）に とどかない
 	# （しらべが 船を はこぶと、あいだの つぶは はこんだ 道の 上の ものを とる）
-	_eso_put(lvl, cp - 4.0, -2.0)
-	peri.waves[0] = cp - 9.0
+	_eso_put(lvl, line - 3.0, -2.0)
+	peri.waves[0] = line - 8.0
 	await _sim_wait(0.1)
 	peri._lose_wave(lvl.path.progress_at(lvl.player.global_position))
 	var t := 0.0
 	var shut_seen := false
-	var at_door := 0.0      # とびらが しまって いて、船が とびらの 3 m 手前より 先に いた 秒（とびらの 前で まった）
+	var at_door := 0.0      # とびらが しまって いて、船が つく 線の 2 m 手前より 先に いた 秒（とびらの 前で まった）
 	var shut_pp := -INF     # とびらが しまって いる あいだの 船の いちばん 先
 	while t < 12.0 and not lvl.finished:
 		await get_tree().physics_frame
@@ -3448,7 +3452,7 @@ func _check_eso_door() -> void:
 		if not peri.door_open:
 			var spp: float = lvl.path.progress_at(lvl.player.global_position)
 			shut_pp = maxf(shut_pp, spp)
-			if spp > cp - 3.0:
+			if spp > line - 2.0:
 				at_door += get_physics_process_delta_time()
 	_info("eso door: しまった とびらの 前で まった %.2f 秒、しまって いる あいだの 船の いちばん 先 とびらの %.2f m 手前" % [at_door, cp - shut_pp])
 	# （しまって いる あいだの いちばん 先は 見るだけ：とびらの かべ（DoorPlug）を 消しても 船は とびらの わで 0.98 m 手前に とまる）
@@ -15852,6 +15856,7 @@ func _check_gut_finale_chip() -> void:
 
 # ================================================================ しょくどうの ミニゲーム（ねんえきの つぶ あつめ。part 1）
 const BeadView := preload("res://tests/bead_view.gd")
+const ArriveView := preload("res://tests/arrive_view.gd")
 const BeadStats := preload("res://tests/bead_stats.gd")
 
 ## --pack=eso_game[:cam] ：おわりの しらべの まとまり 1 つ だけを 回す（なおしながら 回す・わざと こわして 落ちる ことを 見る）
@@ -15889,7 +15894,9 @@ func _eg_break(name: String) -> bool:
 ##  beads   つぶ：とれる きょり 1.8 m・ひとまたぎで とびこさない・船へ とんで はじける（船の 子・0.4 秒で 消える）・音・
 ##          よみだしの かずと はずみ・とりのがした つぶは 船の うしろで 消える・自動操縦は ひもを たどる
 ##  lane・track（part 1）、score・spill・dare・rows・readout・chips・ghost（part 2 前半。説明は ファイルの おわりの しらべの 上）、
-##  tally・result・texts・easy・players（part 2 後半）、trip・barrier・after（part 3：とった バリアが い（胃）で きく。ファイルの いちばん おわり）
+##  tally・result・texts・easy・players（part 2 後半）、trip・barrier・after（part 3：とった バリアが い（胃）で きく。ファイルの いちばん おわり）、
+##  arrive（ついた ときの 絵：船が 平ら・かくれない・小さく ならない、わが まるごと、ゴールの わが 無い、HUD が 船に かからない、
+##  ピコの ひとことが うごかない）、ring（い（胃）の バリアの わ：カメラが よると ちぢんで 消える・ゆかに もぐらない）
 func _check_eso_game_pack() -> void:
 	if not (_only_place == "" or _only_place == "esophagus"):
 		return
@@ -15948,6 +15955,11 @@ func _check_eso_game_pack() -> void:
 		await _check_eso_first_line()
 	if _eg_wants("sight"):
 		await _check_eso_sight()
+	# ついた ときの 絵・バリアの わの 大きさ（しらべは ファイルの いちばん おわり）
+	if _eg_wants("arrive"):
+		await _check_eso_arrive()
+	if _eg_wants("ring"):
+		await _check_eso_ring()
 	if _pack_part == "save":   # セーブの けっかの きまり（いつもは はじめの セーブの しらべで 走る。ここは 1 つだけ 回す とき）
 		_check_save_pass()
 
@@ -16426,6 +16438,22 @@ func _eg_bead_each(lvl, t: float) -> void:
 		if not live.has(id):
 			e["life"] = maxf(float(e["life"]), t - float((e["born"] as Dictionary)[id]))
 			(e["born"] as Dictionary).erase(id)
+	# ほうびの 光（Burst）の 形：船を かこむ わで ない（緑の わは バリアの しるし）。わの メッシュが 無い・船の 画面の まんなかから
+	# 見て 下が ひろく あいて いる（すじの 無い 角 150 度 いじょう）・船の まんなかより 下に 出る すじは 2 本まで
+	var bs: Dictionary = ArriveView.burst_state(lvl)
+	if not bs.is_empty():
+		e["burst_frames"] = int(e.get("burst_frames", 0)) + 1
+		e["burst_torus"] = maxi(int(e.get("burst_torus", 0)), int(bs["torus"]))
+		e["burst_gap"] = minf(float(e.get("burst_gap", 360.0)), float(bs["gap"]))
+		e["burst_below"] = maxi(int(e.get("burst_below", 0)), int(bs["below"]))
+		e["burst_parts"] = mini(int(e.get("burst_parts", 99)), int(bs["n"]))
+		e["burst_a"] = minf(float(e.get("burst_a", 1.0)), float(bs["a_min"]))
+	# とった つぶの ぽんの 点も 船を かこむ わに ならない（まうえの おうぎ：点の 無い 角 150 度 いじょう・船より 下の 点 なし）
+	var ps: Dictionary = ArriveView.pop_state(lvl)
+	if not ps.is_empty():
+		e["pop_frames"] = int(e.get("pop_frames", 0)) + 1
+		e["pop_gap"] = minf(float(e.get("pop_gap", 360.0)), float(ps["gap"]))
+		e["pop_below"] = maxi(int(e.get("pop_below", 0)), int(ps["below"]))
 	# よみだしの かず
 	var lab: Label = peri._count_label
 	if lab != null and is_instance_valid(lab):
@@ -16515,7 +16543,14 @@ func _check_eso_beads() -> void:
 	if _eg_snd(e, "gate_lit") != b.big_got or b.big_got != 1:
 		_fail("%s: 音 gate_lit が %d 回（大きい つぶ %d こ。1 こ）" % [where, _eg_snd(e, "gate_lit"), b.big_got])
 	if int(e.get("bursts", 0)) != b.strings_whole + b.big_got or b.bursts_made != int(e.get("bursts", 0)):
-		_fail("%s: 船の まわりの わ（Burst）が %d つ（ひも %d ＋ 大きい つぶ %d。作った %d）" % [where, e.get("bursts", 0), b.strings_whole, b.big_got, b.bursts_made])
+		_fail("%s: ほうびの 光（Burst）が %d つ（ひも %d ＋ 大きい つぶ %d。作った %d）" % [where, e.get("bursts", 0), b.strings_whole, b.big_got, b.bursts_made])
+	if int(e.get("burst_frames", 0)) < 10 or int(e.get("burst_torus", 0)) > 0 or float(e.get("burst_gap", 0.0)) < 150.0 or int(e.get("burst_below", 9)) > 2 or int(e.get("burst_parts", 0)) < 5:
+		_fail("%s: ほうびの 光が 船を かこむ わに 見える（見た コマ %d・わの メッシュ %d・すじ %d 本・すじの 無い 角 %.0f 度（150 いじょう）・船より 下の すじ %d 本（2 まで））" % [where, e.get("burst_frames", 0), e.get("burst_torus", 0), e.get("burst_parts", 0), e.get("burst_gap", 0.0), e.get("burst_below", 9)])
+	# すじは すけさせない（赤い かべの 上で うすい 緑は オリーブ色に にごる：ちぢんで 消える）
+	if float(e.get("burst_a", 0.0)) < 0.99:
+		_fail("%s: ほうびの 光の すじが すける（いちばん うすい こさ %.2f。すきとおらない 材質の まま ちぢんで 消える）" % [where, e.get("burst_a", 0.0)])
+	if int(e.get("pop_frames", 0)) < 10 or float(e.get("pop_gap", 0.0)) < 150.0 or int(e.get("pop_below", 9)) > 0:
+		_fail("%s: とった つぶの ぽんが 船を かこむ 点の わに 見える（見た コマ %d・点の 無い 角 %.0f 度（150 いじょう）・船より 下の 点 %d こ（0））" % [where, e.get("pop_frames", 0), e.get("pop_gap", 0.0), e.get("pop_below", 9)])
 	if e.has("sum_bad") or peri0.points != 15:
 		_fail("%s: 点が %d（8 ＋ 2 ＋ 5 ＝ 15）%s" % [where, peri0.points, e.get("sum_bad", "")])
 	if int(e["count_bad"]) > int(e["taken"]) + 2 or int(e["count_ok"]) < 60:
@@ -16524,7 +16559,7 @@ func _check_eso_beads() -> void:
 		_fail("%s: よみだしの かずが はずまない（とった すぐ あと %.2f 倍、0.6 秒 あと 1 から %.2f）" % [where, e["bounce"], e["rest"]])
 	if int(e["fade_seen"]) < 3:
 		_fail("%s: とりのがした つぶが 消える ところを 見て いない（%d コマ）" % [where, e["fade_seen"]])
-	_info("%s: とった %d・とりのがした %d、とぶ つぶ %d こ・わ %d つ（いちばん 長く %.2f 秒）、音 %s、点 %d、かずの はずみ %.2f 倍、よみだし %s" % [where, e["taken"], e["missed"], e["fx"], e.get("bursts", 0), e["life"], e.get("snd", {}), peri0.points, e["bounce"],
+	_info("%s: とった %d・とりのがした %d、とぶ つぶ %d こ・ほうびの 光 %d つ（いちばん 長く %.2f 秒）、音 %s、点 %d、かずの はずみ %.2f 倍、よみだし %s" % [where, e["taken"], e["missed"], e["fx"], e.get("bursts", 0), e["life"], e.get("snd", {}), peri0.points, e["bounce"],
 		lvl.peristalsis._readout.get_global_rect()])
 	# 5 ひとまたぎ：1 コマで 40 m すすんでも、その あいだの つぶ（まんなか 5 つ）を ぜんぶ とる
 	Game.test_overrides = sets.duplicate(true)
@@ -17763,7 +17798,9 @@ func _eb_release() -> void:
 		Input.action_release(a)
 
 
-## なみに のる 1 回（_eg_ride と 同じ 入力。くわえて "slowN" ＝ おそい 子：tests/slow_pilot.gd、乱数の たね N）。
+const PILOT_THEN_M := 15.0   # "pilot>left"・"pilot>right"：つく 線の この m 手前から キー
+## なみに のる 1 回（_eg_ride と 同じ 入力。くわえて "slowN" ＝ おそい 子：tests/slow_pilot.gd、乱数の たね N、
+## "pilot>left"・"pilot>right" ＝ 自動操縦で 行って さいごだけ よこへ、"slow1>left" ＝ おそい 子で 行って さいごだけ よこへ）。
 ## opts：touch（タッチの 画面）、fresh（まっさらな セーブ：てびきが 出る。ふつうは てびき ずみ）、ease（やさしく する かず）、
 ##       keep（ついた あと 場面を のこす：lvl.cleared を Game から はずし、Game.testing を けして 本物の 長さで まつ。
 ##       _eb_cleared_at ＝ つぎの 画面へ すすむ しらせが 来た 秒）、limit（秒）
@@ -17792,7 +17829,7 @@ func _eb_ride(ep_id: String, scene: int, mode: String, sets: Dictionary, each: C
 			lvl.cleared.disconnect(Game._on_level_cleared)
 		lvl.cleared.connect(_eb_on_cleared)
 		Game.testing = false
-	var slow: SlowPilot = SlowPilot.new(int(mode.substr(4))) if mode.begins_with("slow") else null
+	var slow: SlowPilot = SlowPilot.new(int(mode.substr(4).get_slice(">", 0))) if mode.begins_with("slow") else null
 	var limit := float(opts.get("limit", 60.0))
 	var end_t := -1.0
 	while _eb_t < limit:
@@ -17805,8 +17842,24 @@ func _eb_ride(ep_id: String, scene: int, mode: String, sets: Dictionary, each: C
 				break
 		elif mode == "pilot":
 			Autopilot.drive(lvl, get_tree())
+		elif mode.begins_with("pilot>"):
+			# 自動操縦で 行き、つく 線の PILOT_THEN_M m 手前から キーを おす（わを もった まま よこで つく 船）
+			var pr = lvl.peristalsis
+			if pr != null and float(pr._goal_prog) - lvl.path.progress_at(lvl.player.global_position) < PILOT_THEN_M:
+				lvl.player.autopilot_target = Vector3.INF
+				Input.action_press("move_" + mode.substr(6))
+			else:
+				Autopilot.drive(lvl, get_tree())
 		elif slow != null:
-			slow.step(lvl, get_physics_process_delta_time())
+			# "slow1>left"：おそい 子で 行き、つく 線の PILOT_THEN_M m 手前から キー（わ 1 本の まま よこで つく 船）
+			var then := mode.find(">")
+			var pr2 = lvl.peristalsis
+			if then > 0 and pr2 != null and float(pr2._goal_prog) - lvl.path.progress_at(lvl.player.global_position) < PILOT_THEN_M:
+				var key := mode.substr(then + 1)
+				Input.action_release("move_right" if key == "left" else "move_left")
+				Input.action_press("move_" + key)
+			else:
+				slow.step(lvl, get_physics_process_delta_time())
 		elif mode == "left" or mode == "right":
 			Input.action_press("move_" + mode)
 		elif mode.begins_with("tap"):
@@ -17902,6 +17955,8 @@ func _eb_tally_each(lvl, t: float) -> void:
 	if dt > 0.9 and not e.has("pico"):
 		e["pico"] = String(hud._msg_label.text).replace(T.WJ, "") if hud._msg_panel.visible else ""
 		e["pico_lines"] = hud.msg_lines(String(e["pico"]))
+		e["pico_live"] = hud.msg_live_lines()   # 出て いる ふきだしの 行の かず
+		e["pico_w"] = hud.msg_rect().size.x
 		e["banner"] = rects.has("clear")
 		e["missions"] = rects.has("missions")
 
@@ -17972,11 +18027,19 @@ func _check_eso_tally() -> void:
 		if done_at > hold - 1.0 or not peri.tally_done():
 			_fail("%s: かぞえが おわるのが %.2f 秒（場面は %.2f 秒：1 秒 いじょう 前に おわる）" % [where, done_at, hold])
 		# 5 ピコの ひとこと
-		var say_want: String = String(lvl.stage.get("clear_say", "")) + " " + ((Peristalsis.BARRIER_SAY % peri.barriers) if peri.barriers > 0 else Peristalsis.NO_BARRIER_SAY)
+		var say_want: String = String(lvl.stage.get("clear_say", "")) + (("\n" + Peristalsis.BARRIER_SAY % peri.barriers) if peri.barriers > 0 else (" " + Peristalsis.NO_BARRIER_SAY))
 		if String(e.get("pico", "")) != say_want or int(e.get("pico_lines", 9)) > 2:
 			_fail("%s: ピコの ひとことが「%s」（%s 行）。「%s」・2 行まで" % [where, e.get("pico", ""), e.get("pico_lines"), say_want])
 		for prb in EpisodeDB.text_problems(say_want):
 			_fail("%s: 文「%s」: %s" % [where, say_want, prb])
+		# バリアの 文は 2 行めに まるごと（キーの はばでも タッチの はばでも）：前は キーの はばで「…ついた！ ねんえきの バリア／1まい！」と
+		# かずだけが 2 行めに のこった。出て いる ふきだしが 2 行・バリアの 文 だけで 1 行に 入る・ふきだしの はばは 長い ほうの 行まで
+		if peri.barriers > 0:
+			var b_say: String = Peristalsis.BARRIER_SAY % peri.barriers
+			if not String(e.get("pico", "")).ends_with("\n" + b_say) or int(e.get("pico_live", 0)) != 2 or Game.hud.msg_lines(b_say) != 1 or Game.hud.msg_lines(String(lvl.stage.get("clear_say", ""))) != 1:
+				_fail("%s: バリアの 文が 2 行めに まるごと 出て いない（出て いる ふきだし %s 行・「%s」）" % [where, e.get("pico_live"), e.get("pico", "")])
+			if float(e.get("pico_w", 9999.0)) > 700.0:
+				_fail("%s: 2 行の ふきだしの はばが %.0f px（長い ほうの 行に 合わせる：700 まで）" % [where, e.get("pico_w", 0.0)])
 		# 6 やったね！
 		if bool(e.get("banner", false)) != bool(c[5]):
 			_fail("%s: 「やったね！」の 札が %s（あそぶ 場面は 出る・とおりみちは 出ない）" % [where, "出た" if e.get("banner", false) else "出ない"])
@@ -19829,4 +19892,528 @@ func _check_eso_dare_far() -> void:
 			_fail("%s: だん 1 で 2 つめの 大きい つぶの 先に じゃまものが ある（ぶつかった %d 回・%.0f m）" % [where, st["bumps"], st["bump_m"]])
 		lvl = null
 	Game.unload_level()
+	await get_tree().process_frame
+
+
+# ================================================================ しょくどうに ついた ときの 絵・バリアの わ（--pack=eso_game:arrive・ring）
+## ついた あとの 3.6 秒（かぞえが 出て いる あいだ ずっと うつる 絵）を 1 コマずつ はかる（tests/arrive_view.gd）。
+## 前は とびらの 1 m 手前（とびらの あつい ふちの 下）で おわり：カメラが ふちの うらに 入って 船と バリアの わが 切れ（わの 3 わりが
+## かくれた）、ゴールの 黄色い わが ゆかで 切れた 弓に なり、よこで ついた 船は 36 度の 坂で かたむいた まま 6 わり かくれた。
+## 見る もの（どの 走りでも）：
+##   船：場所の 面に かくれない（3 % まで）・ついて 1.2 秒から 平ら（かたむき 4 度まで）で まんなか（よこ 0.4 m まで）・
+##       画面の はばが のって いる あいだの まん中の 値より 小さく ない
+##   バリアの わ：見えて いる わ（こさ 0.05 より こい）は ついた コマから ずっと かくれない（3 % まで）・画面の 外に 出ない。
+##       よこで ついた 船の わは ろうとの かべに 入って いる（はかった：ついた コマ 33〜40 %）ので、まんなかへ すべる あいだ
+##       見せない（peristalsis.gd の _arrive_begin → ShipBarrier.hold_hidden）。0.8 秒までに こさ 1 に もどる。
+##       まんなかで ついた 船（よこ 1 m まで）の わは 1 コマも うすく ならない。つく 前の 12 m（ろうと）でも、見えて いる わは
+##       かべに 切れない（3 % まで。かべぎわの わは 線の 3 m 手前から、2 本 もつ 船は 11 m 手前から 見せない：peristalsis.gd の _approach_ring）
+##   ゴールの わ：つく 線の 20 m 手前から 見えない（とびらの あなから 見える 切れた 黄色い 弓）・ついた あとも 見えない
+##   とびら：あなの ふちが 画面に 入って いる（外は 1 わり まで）
+##   HUD：どの 部品も 船の 描かれた 四角に かからない。あそぶ 場面は「やったね！」の 札が 1.4 秒までに 出て、船の ま上（よこの ずれ 80 px まで）
+##   ピコの ひとこと：出て 0.4 秒から あと 場所も 行の 数も かわらない
+## わざと こわす：EG_BREAK=arrive_line（おわりの 線を 前の 1 m に：船か わが かくれる）、EG_BREAK=goal_fade（近づいても
+##   ゴールの わを うすく しない）、EG_BREAK=arrive_ring（よこで ついても わを かくさない：切れた 弓が 見える）
+var _ea := {}
+
+func _ea_each(lvl, t: float) -> void:
+	var e := _ea
+	var peri = lvl.peristalsis
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if peri == null or cam == null or lvl.player == null:
+		return
+	if not lvl.finished:
+		if bool(e.get("no_fade", false)):
+			peri.goal_fade = false
+		if bool(e.get("no_hold", false)):
+			peri.ring_hold = false
+		if peri.riding and lvl.camera.ride > 0.99:
+			(e["ride_w"] as Array).append(ArriveView._box(ArriveView.mesh_points(lvl.player.model, 5), cam).size.x)
+		# つく 前の 20 m：ゴールの 黄色い わが 見えない（わは とびらの 先。あなから 見えるのは 切れた 弓）
+		var left_m: float = float(peri._goal_prog) - lvl.path.progress_at(lvl.player.global_position)
+		if left_m < 20.0:
+			e["near_frames"] = int(e["near_frames"]) + 1
+			if lvl.goal != null and lvl.goal.ring_shown():
+				e["goal_near"] = int(e["goal_near"]) + 1
+		# つく 前の 12 m（ろうと）：見えて いる わが かべに 切られない。面は つく 線の あたりを まん中に 1 回 作る
+		if left_m < 14.0 and e["occ"] == null and not peri._cardia.is_empty():
+			e["occ"] = ArriveView.make_occluder(lvl, lvl.path.sample(float(peri._cardia["prog"]) - 12.0)["position"])
+			return
+		if left_m < 12.0 and e["occ"] != null:
+			e["pre_n"] = int(e["pre_n"]) + 1
+			if int(e["pre_n"]) % 2 == 0:
+				var pm: Dictionary = ArriveView.measure(lvl, e["occ"])
+				if not pm.is_empty():
+					for rv in pm["rings"]:
+						if float(rv.get("alpha", 1.0)) > 0.05:
+							e["pre_hid"] = maxf(float(e["pre_hid"]), float(rv["hidden"]))
+						else:
+							e["pre_hid0"] = maxf(float(e["pre_hid0"]), float(rv["hidden"]))
+		return
+	if float(e["t0"]) < 0.0:
+		e["t0"] = t
+		if e["occ"] == null:
+			e["occ"] = ArriveView.make_occluder(lvl, lvl.player.global_position)
+		e["side0"] = absf(float(peri._side_of(lvl.player.global_position, lvl.path.progress_at(lvl.player.global_position))))
+		# もって いる わの かずと、ついた コマの わの こさ（よこで ついた 船は この コマから 見せない）
+		var sb0 := ShipBarrier.of(lvl.player, false)
+		if sb0 != null:
+			e["rings"] = sb0.count()
+			for c in sb0.get_children():
+				if c is MeshInstance3D and String(c.name).begins_with("Ring"):
+					e["ring_a0"] = maxf(float(e["ring_a0"]), 1.0 if (c as MeshInstance3D).visible else 0.0)
+		return
+	var dt: float = t - float(e["t0"])
+	if dt > 3.5:
+		return
+	e["frames"] = int(e["frames"]) + 1
+	var hud = Game.hud
+	# ふきだし：毎コマ
+	var msg: Control = hud.get("_msg_panel")
+	if msg != null and msg.visible and msg.modulate.a > 0.5:
+		if float(e["pico_t0"]) < 0.0:
+			e["pico_t0"] = dt
+		if dt - float(e["pico_t0"]) >= 0.4:
+			var r: Rect2 = msg.get_global_rect()
+			var key := "%d,%d %dx%d L%d" % [roundi(r.position.x), roundi(r.position.y), roundi(r.size.x), roundi(r.size.y), hud.get("_msg_label").get_line_count()]
+			if not (e["pico"] as Array).has(key):
+				(e["pico"] as Array).append(key)
+	# 形は 3 コマに 1 回（線を たくさん ひく）
+	if int(e["frames"]) % 3 != 1:
+		return
+	var m: Dictionary = ArriveView.measure(lvl, e["occ"])
+	if m.is_empty():
+		return
+	e["seen"] = int(e["seen"]) + 1
+	var sv: Dictionary = m["ship"]
+	var box: Rect2 = sv["box"]
+	e["hid"] = maxf(float(e["hid"]), float(sv["hidden"]))
+	for rv in m["rings"]:
+		var ra := float(rv.get("alpha", 1.0))
+		e["ring_amin"] = minf(float(e["ring_amin"]), ra)
+		if ra < 0.99:
+			e["ring_back"] = dt   # さいごに うすかった とき
+		if ra > 0.05:
+			# 見えて いる わ：いつでも かくれない
+			e["ring_hid"] = maxf(float(e["ring_hid"]), float(rv["hidden"]))
+		else:
+			e["ring_hid0"] = maxf(float(e["ring_hid0"]), float(rv["hidden"]))
+		e["ring_off"] = maxf(float(e["ring_off"]), float(rv["off"]))
+	if m.has("ring_open"):
+		e["open"] = minf(float(e["open"]), float(m["ring_open"]))
+	if dt >= 0.05 and m.has("goal"):
+		e["goal_late"] = int(e["goal_late"]) + 1
+	if dt >= 1.2:
+		e["late"] = int(e["late"]) + 1
+		e["rings_late"] = mini(int(e["rings_late"]), _e3_rings(lvl.player))
+		e["tilt"] = maxf(float(e["tilt"]), float(m["tilt"]))
+		e["side"] = maxf(float(e["side"]), absf(float(m["side"])))
+		e["w_min"] = minf(float(e["w_min"]), box.size.x)
+		if m.has("door"):
+			e["door_off"] = maxf(float(e["door_off"]), float(m["door"]["off"]))
+		else:
+			e["door_off"] = 1.0
+	var hr: Dictionary = hud.hud_rects()
+	for k in hr:
+		if (hr[k] as Rect2).has_area() and box.has_area() and (hr[k] as Rect2).intersects(box):
+			if not (e["over"] as Array).has(String(k)):
+				(e["over"] as Array).append(String(k))
+	if hr.has("clear"):
+		if float(e["plate_t"]) < 0.0:
+			e["plate_t"] = dt
+		e["plate_dx"] = absf((hr["clear"] as Rect2).get_center().x - box.get_center().x)
+		e["plate_above"] = (hr["clear"] as Rect2).end.y <= box.position.y + 1.0
+
+
+func _check_eso_arrive() -> void:
+	var where := "eso arrive"
+	var broken := _eg_break("arrive_line")
+	var no_fade := _eg_break("goal_fade")
+	var no_hold := _eg_break("arrive_ring")
+	# [話, 入力, タッチ, あそぶ 場面か, わの かず（−1 ＝ 見ない）]。"pilot>right" ＝ わを 2 本 もった まま よこで つく、
+	# "slow1>left" ＝ わ 1 本の まま よこで つく（内の わ だけ：つく 線の 3 m 手前まで 見えて いる）
+	var cases := [["ep02", "pilot", false, true, 2], ["ep02", "slow1", true, true, 1], ["ep02", "left", false, true, 0],
+		["ep02", "pilot>right", false, true, 2], ["ep02", "slow1>left", true, true, 1], ["ep03", "pilot", true, false, 2], ["ep03", "right", false, false, -1]]
+	for cs in cases:
+		var tag := "%s %s:1 %s%s" % [where, cs[0], cs[1], "・タッチ" if cs[2] else ""]
+		_ea = {"t0": -1.0, "occ": null, "ride_w": [], "frames": 0, "seen": 0, "late": 0, "hid": 0.0, "ring_hid": 0.0, "ring_hid0": 0.0, "ring_off": 0.0, "open": 1.0,
+			"ring_a0": 0.0, "ring_amin": 1.0, "ring_back": 0.0, "rings_late": 99, "no_hold": no_hold, "pre_n": 0, "pre_hid": 0.0, "pre_hid0": 0.0,
+			"goal_late": 0, "goal_near": 0, "near_frames": 0, "no_fade": no_fade, "tilt": 0.0, "side": 0.0, "side0": 0.0, "w_min": INF, "door_off": 0.0, "over": [], "pico": [], "pico_t0": -1.0,
+			"plate_t": -1.0, "plate_dx": 0.0, "plate_above": true, "rings": 0}
+		var sets := {"finish_before": 1.0} if broken else {}
+		var lvl = await _eb_ride(cs[0], 1, cs[1], sets, _ea_each, {"keep": true, "touch": cs[2]})
+		var e := _ea
+		if e["occ"] != null and is_instance_valid(e["occ"]):
+			(e["occ"] as Node).queue_free()
+		var rw: Array = e["ride_w"]
+		rw.sort()
+		var ride_w: float = rw[rw.size() / 2] if not rw.is_empty() else 0.0
+		_info("%s: ついて %d コマ（形 %d 回）：ついた ときの よこ %.2f m、船の かくれ %.2f・かたむき %.1f 度・よこ %.2f m・はば %.0f px（のって いる あいだ %.0f）、わ %d 本（見えて いる わの かくれ：つく 前の 12 m %.2f・ついて から %.2f、見せて いない あいだ：つく 前 %.2f・ついて から %.2f、ついた コマの こさ %.0f・いちばん うすい %.2f・さいごに うすかった %.2f 秒・外 %.2f・ひらき %.2f）、ゴールの わが 見えた：つく 前の 20 m %d/%d コマ・ついた あと %d 回、とびらの 外 %.2f、船に かかる HUD %s、札 %.2f 秒（よこの ずれ %.0f px）、ひとこと %s" % [tag,
+			e["frames"], e["seen"], e["side0"], e["hid"], e["tilt"], e["side"], e["w_min"], ride_w, e["rings"], e["pre_hid"], e["ring_hid"], e["pre_hid0"], e["ring_hid0"], e["ring_a0"], e["ring_amin"], e["ring_back"], e["ring_off"], e["open"], e["goal_near"], e["near_frames"], e["goal_late"], e["door_off"], e["over"], e["plate_t"], e["plate_dx"], e["pico"]])
+		if not lvl.finished or int(e["seen"]) < 40 or int(e["late"]) < 25 or rw.size() < 100:
+			_fail("%s: つかなかった・見た コマが 少ない（ついた %s・形 %d 回・1.2 秒から %d 回・のって いる コマ %d）" % [tag, lvl.finished, e["seen"], e["late"], rw.size()])
+			Game.unload_level()
+			continue
+		if float(e["hid"]) > 0.03:
+			_fail("%s: 船が 場所の 面（とびらの ふち・ゆか）に かくれた（%.0f %%。3 %% まで）" % [tag, float(e["hid"]) * 100.0])
+		if float(e["tilt"]) > 4.0 or float(e["side"]) > 0.4:
+			_fail("%s: ついて 1.2 秒から あと 船が かたむいて いる・まんなかに いない（%.1f 度：4 まで、よこ %.2f m：0.4 まで）" % [tag, e["tilt"], e["side"]])
+		if float(e["w_min"]) < ride_w * 0.98:
+			_fail("%s: ついた 船が のって いる あいだより 小さく うつる（%.0f px。のって いる あいだ %.0f px）" % [tag, e["w_min"], ride_w])
+		if int(cs[4]) >= 0 and (int(e["rings"]) != int(cs[4]) or int(e["rings_late"]) != int(cs[4])):
+			_fail("%s: ついた ときの バリアの わが %d 本・1.2 秒から 見えて いる わが %d 本（どちらも %d 本の はず）" % [tag, e["rings"], e["rings_late"], cs[4]])
+		if float(e["ring_hid"]) > 0.03 or float(e["ring_off"]) > 0.0 or float(e["open"]) < E3_OPEN_MIN:
+			_fail("%s: 見えて いる バリアの わが 切れた（ついた コマからの かくれ %.0f %%：3 %% まで、画面の 外 %.0f %%、ひらき %.2f：%.2f いじょう）" % [tag, float(e["ring_hid"]) * 100.0, float(e["ring_off"]) * 100.0, e["open"], E3_OPEN_MIN])
+		if float(e["pre_hid"]) > 0.03:
+			_fail("%s: つく 前の 12 m（ろうと）で 見えて いる バリアの わが かべに 切れた（かくれ %.0f %%：3 %% まで）" % [tag, float(e["pre_hid"]) * 100.0])
+		if int(e["pre_n"]) < 20:
+			_fail("%s: つく 前の 12 m を 見て いない（%d コマ）" % [tag, e["pre_n"]])
+		if int(e["rings"]) > 0:
+			if float(e["ring_back"]) > 0.8:
+				_fail("%s: バリアの わが ついて %.2f 秒に まだ うすい（0.8 秒までに こさ 1 の はず）" % [tag, e["ring_back"]])
+			if float(e["side0"]) < 1.0 and (float(e["ring_amin"]) < 0.99 or float(e["ring_a0"]) < 1.0):
+				_fail("%s: まんなかで ついた 船（よこ %.2f m）の わが うすく なった（いちばん うすい %.2f・ついた コマ %.0f。そのままの はず）" % [tag, e["side0"], e["ring_amin"], e["ring_a0"]])
+		if String(cs[1]).contains(">"):
+			if float(e["side0"]) < 2.5:
+				_fail("%s: よこで つかなかった（ついた ときの よこ %.2f m：2.5 いじょうの はず。この しらべが よこの つきかたを 見て いない）" % [tag, e["side0"]])
+			elif (float(e["ring_hid0"]) < 0.1 and float(e["ring_hid"]) < 0.1) or (float(e["pre_hid0"]) < 0.1 and float(e["pre_hid"]) < 0.1):
+				_fail("%s: よこで ついた 船の わが かべに 入って いない（かくれ：つく 前 %.2f・%.2f、ついて から %.2f・%.2f：どちらも 0.1 いじょうの はず。この しらべが 切れた わを 見て いない）" % [tag, e["pre_hid0"], e["pre_hid"], e["ring_hid0"], e["ring_hid"]])
+		if int(e["near_frames"]) < 20 or int(e["goal_near"]) > 0:
+			_fail("%s: つく 前の 20 m に ゴールの 黄色い わが 見えた（%d/%d コマ。とびらの あなから 見える 切れた 弓）" % [tag, e["goal_near"], e["near_frames"]])
+		if int(e["goal_late"]) > 0:
+			_fail("%s: ついた あとも ゴールの 黄色い わが 見える（%d 回。とびらの ひさしや ゆかで 切れた 弓に なる）" % [tag, e["goal_late"]])
+		if float(e["door_off"]) > 0.1:
+			_fail("%s: ひらいた とびらが 画面に 入って いない（あなの ふちの %.0f %% が 外）" % [tag, float(e["door_off"]) * 100.0])
+		if not (e["over"] as Array).is_empty():
+			_fail("%s: HUD が 船に かかった：%s" % [tag, e["over"]])
+		if (e["pico"] as Array).size() != 1:
+			_fail("%s: ピコの ひとことが うごいた・折りなおした・出なかった（出て 0.4 秒から あとの 四角と 行：%s）" % [tag, e["pico"]])
+		if bool(cs[3]) and (float(e["plate_t"]) < 0.0 or float(e["plate_t"]) > 1.4 or float(e["plate_dx"]) > 80.0 or not bool(e["plate_above"])):
+			_fail("%s:「やったね！」の 札が %.2f 秒（1.4 まで）・船の まんなかから よこ %.0f px（80 まで）・船の 上 %s" % [tag, e["plate_t"], e["plate_dx"], e["plate_above"]])
+		Game.unload_level()
+		await get_tree().process_frame
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.show_episode_select()
+	await get_tree().process_frame
+
+
+## い（胃）へ もって きた バリアの わ（ship_barrier.gd）が せまい ところで 画面を ふさがない・ゆかに もぐらない。
+##  A  ふだん（スタートで とまって いる・ゲームの カメラ）：1 倍・こさ 1・ゆかに もぐって いない（前と 同じ 絵）
+##  B  カメラが 船の 2.2 m うしろ（かべで はねかえった あとの カメラ）：0.4 秒までに わが 見えなく なる。前は 太さ 80 px の 帯が 画面を
+##     よこぎった。その あいだ「こく 見えて いて、はば 60 % か 太さ 40 px を こえる」コマは 0.25 秒まで
+##  C  カメラが 3.0 m うしろ：こさ 1 の まま ちぢむ（1 倍より 小さい）・はば 60 % まで・太さ 40 px まで・ひらきは そのまま
+##  D  ゲームの カメラに もどす：1.2 秒までに 1 倍・こさ 1
+##  E  カメラがわの わの ふちの 下に 台（ゆか）を 置く：0.5 秒までに わが 上がって もぐらない（3 cm まで）。台を どけると 3 秒までに もどる
+##  F  船の よこ 0.9 m に かべを 立てる（わは かべに 入る：上げても ちぢめても なおせない）：0.4 秒までに わが 見えなく なる
+##     （切れた「弓」を 見せない）。かべを どけると 1.2 秒までに こさ 1 に もどる
+##  G  かべに おされて 上から 見おろす カメラ（船から 2.0 m。わの 手前の ふちは まんなかより 近く ならない）：0.4 秒までに
+##     わが 見えなく なる。前は 画面の はばの 6 わりの わが 船の まわりに のこった（ブラウザ版で 見た）
+##  H  いちど 消えた わは、カメラが まだ 近い（うすく なる きょり 2.7 m）あいだ もどらない：かべで 消して から かべを どけ、
+##     カメラを 2.7 m に 置いて 0.8 秒：こさ 0 の まま。ゲームの カメラに もどすと 1.2 秒までに こさ 1。
+##     前は かべを どけた 0.3 秒 あとに うすい わ（こさ 0.6）が 出て、つぎの かべで また 消えた（0.1〜0.2 秒だけ 出る わ）
+##  I  かたむいた かべ（上むきの 成分 0.26：ゆかの なかま。上げても ちぢめても わに 入る）：0.2 秒までに 見えなく なる。
+##     前は 上げきって ちぢめきる まで（0.25 秒）数えず、その あいだ こい 切れた 弓が 見えた
+##  J  2 話の い（胃）を ↑ だけで 30 秒（わ 2 本）：見えない あいだに はさまれた 0.3 秒より みじかい 出なおしが 無い・
+##     こい わ（こさ 0.5 いじょう）の 5 % より 多くが 面の うしろに ある コマは 5 まで（はかった：1。前は 17）
+## わざと こわす：EG_BREAK=ring_fit（fit_on を 切る：前の わ）、EG_BREAK=ring_cut（cut_on を 切る：かべに 切られた わが のこる）、
+## EG_BREAK=ring_dist（dist_on を 切る：上からの 近い カメラで 大きな わが のこる）、EG_BREAK=ring_back（back_on を 切る：
+## 消えた わが すぐ うすく もどる）、EG_BREAK=ring_ahead（ahead_on を 切る：なおせない 坂を 上げきる まで 数えない）
+func _check_eso_ring() -> void:
+	var where := "eso ring"
+	var lvl = await _e3_stomach(2, {})
+	var p = lvl.player
+	for en in get_tree().get_nodes_in_group("enemy"):
+		if lvl.is_ancestor_of(en):
+			en.queue_free()
+	while lvl.elapsed < 2.2:
+		await get_tree().physics_frame
+	var sb := ShipBarrier.of(p, false)
+	if sb == null or sb.count() != 2:
+		_fail("%s: い（胃）に わが 2 本 ない（この しらべが 何も 見て いない）" % where)
+		Game.unload_level()
+		return
+	if _eg_break("ring_fit"):
+		sb.fit_on = false
+	if _eg_break("ring_cut"):
+		sb.cut_on = false
+	if _eg_break("ring_dist"):
+		sb.dist_on = false
+	if _eg_break("ring_back"):
+		sb.back_on = false
+	if _eg_break("ring_ahead"):
+		sb.ahead_on = false
+	var game_cam: Camera3D = get_viewport().get_camera_3d()
+	# A
+	var a: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s A: ふだん：倍 %.2f・こさ %.2f・上げた 高さ %.2f m・もぐり %.2f m・はば %.0f %%・太さ %.0f px・カメラから 船 %.2f m" % [where, a["fit"], a["a"], a["lift"], a["bury_floor"], float(a["w"]) * 100.0, a["thick"], a["d"]])
+	if float(a["fit"]) < 0.999 or float(a["a"]) < 0.999 or float(a["bury_floor"]) > 0.03 or _e3_rings(p) != 2:
+		_fail("%s A: ふだんの わが 前と ちがう（倍 %.2f・こさ %.2f：どちらも 1、もぐり %.2f m、見える わ %d 本）" % [where, a["fit"], a["a"], a["bury_floor"], _e3_rings(p)])
+	# B・C：しらべの カメラ（ゲームの カメラと 同じ 画角）を 船の うしろに 置く
+	var back: Vector3 = (game_cam.global_position - p.global_position)
+	back.y = 0.0
+	back = back.normalized()
+	var tc := Camera3D.new()
+	tc.fov = game_cam.fov
+	tc.near = game_cam.near
+	tc.far = game_cam.far
+	lvl.add_child(tc)
+	tc.global_position = p.global_position + back * 2.0 + Vector3.UP * 0.9
+	tc.look_at(p.global_position + Vector3.UP * 0.3, Vector3.UP)
+	tc.make_current()
+	var big_t := 0.0
+	var gone_at := -1.0
+	var t := 0.0
+	while t < 0.8:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		var rs: Dictionary = ArriveView.ring_state(lvl)
+		if float(rs["a"]) >= 0.5 and (float(rs["w"]) > 0.6 or float(rs["thick"]) > 40.0):
+			big_t += get_physics_process_delta_time()
+		if gone_at < 0.0 and _e3_rings(p) == 0:
+			gone_at = t
+	var b: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s B: カメラ 2.2 m：%.2f 秒で 見えなく なった・大きく こく 見えた %.2f 秒・こさ %.2f・倍 %.2f（そのままなら はば %.0f %%・太さ %.0f px）" % [where, gone_at, big_t, b["a"], b["fit"], float(b["w"]) * 100.0, b["thick"]])
+	if gone_at < 0.0 or gone_at > 0.4 or big_t > 0.25 or float(b["a"]) > 0.02:
+		_fail("%s B: カメラが 2.2 m まで よっても わが のこる（見えなく なった %.2f 秒：0.4 まで、大きく こく 見えた %.2f 秒：0.25 まで、こさ %.2f）" % [where, gone_at, big_t, b["a"]])
+	tc.global_position = p.global_position + back * 2.85 + Vector3.UP * 1.0
+	tc.look_at(p.global_position + Vector3.UP * 0.3, Vector3.UP)
+	for i in 60:
+		await get_tree().physics_frame
+	var c: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s C: カメラ 3.0 m：倍 %.2f・こさ %.2f・はば %.0f %%・太さ %.0f px・ひらき %.2f" % [where, c["fit"], c["a"], float(c["w"]) * 100.0, c["thick"], c["open"]])
+	if float(c["fit"]) > 0.97 or float(c["fit"]) < ShipBarrier.FIT_MIN - 0.001 or float(c["a"]) < 0.999 or float(c["w"]) > 0.6 or float(c["thick"]) > 40.0 or float(c["open"]) < E3_OPEN_MIN or _e3_rings(p) != 2:
+		_fail("%s C: カメラが 3.0 m の わ：倍 %.2f（%.2f〜0.97）・こさ %.2f（1）・はば %.0f %%（60 まで）・太さ %.0f px（40 まで）・ひらき %.2f・見える わ %d 本" % [where, c["fit"], ShipBarrier.FIT_MIN, c["a"], float(c["w"]) * 100.0, c["thick"], c["open"], _e3_rings(p)])
+	# D
+	game_cam.make_current()
+	tc.queue_free()
+	for i in 72:
+		await get_tree().physics_frame
+	var d: Dictionary = ArriveView.ring_state(lvl)
+	if float(d["fit"]) < 0.999 or float(d["a"]) < 0.999:
+		_fail("%s D: ゲームの カメラに もどして 1.2 秒：倍 %.2f・こさ %.2f（どちらも 1 に もどる）" % [where, d["fit"], d["a"]])
+	# E：カメラがわの ふちの 下に 台。上の 面は わの まんなかより 0.42 m 下（たおれた わの 手前の ふちは 0.5〜0.6 m 下）
+	var toward: Vector3 = (game_cam.global_position - p.global_position)
+	toward.y = 0.0
+	toward = toward.normalized()
+	var slab := StaticBody3D.new()
+	slab.collision_layer = 1
+	slab.collision_mask = 0
+	var shp := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = Vector3(3.0, 0.2, 3.0)
+	shp.shape = bx
+	slab.add_child(shp)
+	lvl.add_child(slab)
+	slab.global_position = p.global_position + toward * 2.45 + Vector3.UP * (ShipBarrier.HEIGHT - 0.42 - 0.1)
+	slab.look_at(slab.global_position + toward, Vector3.UP)
+	await get_tree().physics_frame
+	var e0: Dictionary = ArriveView.ring_state(lvl)
+	for i in 30:
+		await get_tree().physics_frame
+	var e1: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s E: 台を 置いた コマ：もぐり %.2f m → 0.5 秒 あと：もぐり %.2f m・上げた 高さ %.2f m・倍 %.2f・ひらき %.2f" % [where, e0["bury_floor"], e1["bury_floor"], e1["lift"], e1["fit"], e1["open"]])
+	if float(e0["bury_floor"]) < 0.08:
+		_fail("%s E: 台が わに 当たって いない（もぐり %.2f m。この しらべが 何も 見て いない）" % [where, e0["bury_floor"]])
+	if float(e1["bury_floor"]) > 0.03 or float(e1["lift"]) < 0.05 or float(e1["open"]) < E3_OPEN_MIN:
+		_fail("%s E: ゆかに もぐった わが 0.5 秒で 上がらない（もぐり %.2f m：0.03 まで、上げた 高さ %.2f m、ひらき %.2f）" % [where, e1["bury_floor"], e1["lift"], e1["open"]])
+	slab.queue_free()
+	for i in 180:
+		await get_tree().physics_frame
+	var e2: Dictionary = ArriveView.ring_state(lvl)
+	if float(e2["lift"]) > float(a["lift"]) + 0.03 or float(e2["fit"]) < 0.999:
+		_fail("%s E: 台を どけて 3 秒：上げた 高さ %.2f m（はじめ %.2f）・倍 %.2f（もどる はず）" % [where, e2["lift"], a["lift"], e2["fit"]])
+	# F：船の よこに かべ（船の 当たり 0.7 m の 外・わの 半径 1.3〜1.6 m の 内がわ）
+	var side: Vector3 = toward.cross(Vector3.UP).normalized()
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	wall.collision_mask = 0
+	var wshp := CollisionShape3D.new()
+	var wbx := BoxShape3D.new()
+	wbx.size = Vector3(3.0, 4.0, 0.2)
+	wshp.shape = wbx
+	wall.add_child(wshp)
+	lvl.add_child(wall)
+	wall.global_position = p.global_position + side * 1.0 + Vector3.UP * 0.5
+	wall.look_at(wall.global_position + side, Vector3.UP)
+	await get_tree().physics_frame
+	var f0: Dictionary = ArriveView.ring_state(lvl)
+	var f_gone := -1.0
+	t = 0.0
+	while t < 0.8:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if f_gone < 0.0 and _e3_rings(p) == 0:
+			f_gone = t
+	var f1: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s F: かべを 立てた コマ：わが かべに 入った 深さ %.2f m・当たる 線 %d 本 → %.2f 秒で 見えなく なった・こさ %.2f・見える わ %d 本" % [where, f0["bury_wall"], sb.cut_rays, f_gone, f1["a"], _e3_rings(p)])
+	if float(f0["bury_wall"]) < 0.2:
+		_fail("%s F: かべが わに 当たって いない（深さ %.2f m。この しらべが 何も 見て いない）" % [where, f0["bury_wall"]])
+	if f_gone < 0.0 or f_gone > 0.4 or float(f1["a"]) > 0.02:
+		_fail("%s F: かべに 切られた わが のこる（見えなく なった %.2f 秒：0.4 まで、こさ %.2f、当たる 線 %d 本）" % [where, f_gone, f1["a"], sb.cut_rays])
+	wall.queue_free()
+	for i in 72:
+		await get_tree().physics_frame
+	var f2: Dictionary = ArriveView.ring_state(lvl)
+	if float(f2["a"]) < 0.999 or _e3_rings(p) != 2:
+		_fail("%s F: かべを どけて 1.2 秒：こさ %.2f・見える わ %d 本（こさ 1・2 本に もどる）" % [where, f2["a"], _e3_rings(p)])
+	# G：上から 見おろす 近い カメラ
+	var tg := Camera3D.new()
+	tg.fov = game_cam.fov
+	tg.near = game_cam.near
+	tg.far = game_cam.far
+	lvl.add_child(tg)
+	tg.global_position = p.global_position + back * 0.9 + Vector3.UP * 2.1
+	tg.look_at(p.global_position + Vector3.UP * 0.3, Vector3.UP)
+	tg.make_current()
+	await get_tree().physics_frame
+	var g0: Dictionary = ArriveView.ring_state(lvl)
+	var g_gone := -1.0
+	var g_big := 0.0
+	t = 0.0
+	while t < 0.8:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		var rg: Dictionary = ArriveView.ring_state(lvl)
+		if float(rg["a"]) >= 0.5 and float(rg["w"]) > 0.5:
+			g_big += get_physics_process_delta_time()
+		if g_gone < 0.0 and _e3_rings(p) == 0:
+			g_gone = t
+	_info("%s G: 上から 2.0 m の カメラ：カメラから 船 %.2f m・手前の ふち %.2f m・そのままなら はば %.0f %% → %.2f 秒で 見えなく なった・こく 大きく 見えた %.2f 秒" % [where, g0["d"], g0["near"], float(g0["w"]) * 100.0, g_gone, g_big])
+	if g_gone < 0.0 or g_gone > 0.4 or g_big > 0.25:
+		_fail("%s G: 上からの 近い カメラで 大きな わが のこる（見えなく なった %.2f 秒：0.4 まで、はば 5 わりより 大きく こく 見えた %.2f 秒：0.25 まで、手前の ふち %.2f m）" % [where, g_gone, g_big, g0["near"]])
+	game_cam.make_current()
+	tg.queue_free()
+	for i in 72:
+		await get_tree().physics_frame
+	# H：かべで 消す → かべを どけて、カメラは うすく なる きょり（2.7 m）
+	var wall2 := StaticBody3D.new()
+	wall2.collision_layer = 1
+	wall2.collision_mask = 0
+	var w2s := CollisionShape3D.new()
+	var w2b := BoxShape3D.new()
+	w2b.size = Vector3(3.0, 4.0, 0.2)
+	w2s.shape = w2b
+	wall2.add_child(w2s)
+	lvl.add_child(wall2)
+	wall2.global_position = p.global_position + side * 1.0 + Vector3.UP * 0.5
+	wall2.look_at(wall2.global_position + side, Vector3.UP)
+	var h0 := _e3_rings(p)
+	for i in 30:
+		await get_tree().physics_frame
+	var h_hidden := _e3_rings(p) == 0
+	var th := Camera3D.new()
+	th.fov = game_cam.fov
+	th.near = game_cam.near
+	th.far = game_cam.far
+	lvl.add_child(th)
+	th.global_position = p.global_position + back * 2.45 + Vector3.UP * 1.4
+	th.look_at(p.global_position + Vector3.UP * 0.3, Vector3.UP)
+	th.make_current()
+	wall2.queue_free()
+	var h_d: float = th.global_position.distance_to(sb.global_position)
+	var h_want: float = smoothstep(ShipBarrier.CAM_GONE, ShipBarrier.CAM_FULL, h_d)
+	var h_max := 0.0
+	t = 0.0
+	while t < 0.8:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		h_max = maxf(h_max, sb.alpha)
+	game_cam.make_current()
+	th.queue_free()
+	for i in 72:
+		await get_tree().physics_frame
+	_info("%s H: かべで 消した（はじめ %d 本・消えた %s）→ かべを どけて カメラ %.2f m（そのままなら こさ %.2f）で 0.8 秒：いちばん こい %.2f → ゲームの カメラで 1.2 秒：こさ %.2f・%d 本" % [where, h0, h_hidden, h_d, h_want, h_max, sb.alpha, _e3_rings(p)])
+	if h0 != 2 or not h_hidden or h_want < 0.2 or h_want > 0.95:
+		_fail("%s H: しらべが 何も 見て いない（はじめの わ %d 本・かべで 消えた %s・カメラ %.2f m の こさ %.2f：0.2〜0.95 の はず）" % [where, h0, h_hidden, h_d, h_want])
+	elif h_max > 0.02:
+		_fail("%s H: いちど 消えた わが、カメラが まだ 近い（%.2f m）のに もどった（こさ %.2f：0 の まま の はず。つぎの かべで また 消える 0.1 秒の わ）" % [where, h_d, h_max])
+	if sb.alpha < 0.999 or _e3_rings(p) != 2:
+		_fail("%s H: ゲームの カメラに もどして 1.2 秒：こさ %.2f・見える わ %d 本（こさ 1・2 本に もどる）" % [where, sb.alpha, _e3_rings(p)])
+	# I：かたむいた かべ（上へ 行くほど 船から はなれる。面の 上むきの 成分 sin 15° ＝ 0.26 ＞ FLOOR_NORMAL：ゆかの なかま）。
+	#    船の 高さで 面は よこ 0.85 m（船の 当たり 0.7 m の 外）、いちばん よけた わ（0.45 m 上・0.75 倍）の 高さでも 1.05 m で わの 中
+	var ramp := StaticBody3D.new()
+	ramp.collision_layer = 1
+	ramp.collision_mask = 0
+	var rps := CollisionShape3D.new()
+	var rpb := BoxShape3D.new()
+	rpb.size = Vector3(4.0, 4.0, 0.2)
+	rps.shape = rpb
+	ramp.add_child(rps)
+	lvl.add_child(ramp)
+	var tilt := deg_to_rad(15.0)
+	# 面の 外むき（船の ほう）：よこの はんたい ＋ 上
+	var n_face: Vector3 = (-side * cos(tilt) + Vector3.UP * sin(tilt)).normalized()
+	# 面は 船の 高さで よこ 0.85 m を とおる。箱の まん中は 面から 0.1 m おく
+	var on_face: Vector3 = p.global_position + side * 0.85
+	ramp.global_position = on_face - n_face * 0.1 + (Vector3.UP * cos(tilt) + side * sin(tilt)) * 1.2
+	ramp.look_at(ramp.global_position - n_face, toward)
+	await get_tree().physics_frame
+	var i_rays0 := sb.cut_rays
+	var i_gone := -1.0
+	t = 0.0
+	while t < 0.6:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if i_gone < 0.0 and _e3_rings(p) == 0:
+			i_gone = t
+	var i1: Dictionary = ArriveView.ring_state(lvl)
+	_info("%s I: かたむいた かべ（上むき %.2f）：%.2f 秒で 見えなく なった・当たる 線 %d 本・上げた 高さ %.2f m・倍 %.2f・もぐり ゆか %.2f m かべ %.2f m" % [where, n_face.y, i_gone, sb.cut_rays, i1["lift"], i1["fit"], i1["bury_floor"], i1["bury_wall"]])
+	if n_face.y <= ShipBarrier.FLOOR_NORMAL or float(i1["lift"]) < ShipBarrier.LIFT_MAX - 0.01 or float(i1["bury_floor"]) < 0.1:
+		_fail("%s I: かたむいた かべが「上げきっても わに 入る ゆか」に なって いない（上むき %.2f・上げた 高さ %.2f m・もぐり %.2f m。この しらべが 何も 見て いない）" % [where, n_face.y, i1["lift"], i1["bury_floor"]])
+	elif i_gone < 0.0 or i_gone > 0.2:
+		_fail("%s I: 上げても ちぢめても なおせない 坂に 切られた わが のこる（見えなく なった %.2f 秒：0.2 まで。はじめの コマの 線 %d 本）" % [where, i_gone, i_rays0])
+	ramp.queue_free()
+	Game.unload_level()
+	await get_tree().process_frame
+	# J：↑ だけの 子 30 秒
+	lvl = await _e3_stomach(2, {"ep": true})
+	p = lvl.player
+	var runs: Array = []      # [見えて いるか, コマ]
+	var cut5 := 0
+	var two := 0
+	var frames := 0
+	Input.action_press("move_up")
+	while lvl.elapsed < 30.0 and is_instance_valid(lvl) and not lvl.finished:
+		await get_tree().physics_frame
+		# わは 場面が はじまって から つく：見つけた コマから こわす
+		sb = ShipBarrier.of(p, false)
+		if sb != null:
+			if _eg_break("ring_back"):
+				sb.back_on = false
+			if _eg_break("ring_ahead"):
+				sb.ahead_on = false
+			if _eg_break("ring_cut"):
+				sb.cut_on = false
+		var rj: Dictionary = ArriveView.ring_state(lvl)
+		if rj.is_empty():
+			continue
+		frames += 1
+		if int(rj["n"]) == 2:
+			two += 1
+		var seen: bool = float(rj["a"]) > 0.05
+		if runs.is_empty() or bool(runs[-1][0]) != seen:
+			runs.append([seen, 0])
+		runs[-1][1] = int(runs[-1][1]) + 1
+		if float(rj["a"]) >= 0.5 and float(rj["cut"]) > 0.05:
+			cut5 += 1
+	Input.action_release("move_up")
+	var blips: Array = []
+	var hides := 0
+	for i in runs.size():
+		if not bool(runs[i][0]):
+			hides += 1
+		elif i > 0 and i < runs.size() - 1 and int(runs[i][1]) < 18:
+			blips.append("%.2f 秒" % (float(runs[i][1]) / 60.0))
+	_info("%s J: ↑ だけ 30 秒：わの ある コマ %d（2 本 %d）・見えなく なった %d 回・0.3 秒より みじかい 出なおし %s・こい わが 5 %% より 多く 切れて 見えた コマ %d" % [where, frames, two, hides, blips, cut5])
+	if frames < 1200 or hides < 2:
+		_fail("%s J: わの ある コマが 少ない・かべで 消えて いない（%d コマ・消えた %d 回。この しらべが 何も 見て いない）" % [where, frames, hides])
+	else:
+		if not blips.is_empty():
+			_fail("%s J: 消えた わが 0.3 秒より みじかく 出て また 消えた：%s（ちらつき）" % [where, blips])
+		if cut5 > 5:
+			_fail("%s J: こい わが 面に 切られて 見えた コマが %d（5 まで。前は 17、ahead_on を 切ると 9）" % [where, cut5])
+	Game.unload_level()
+	SaveData.reset()
+	SaveData.set_setting("volume", 0.0)
+	Game.show_episode_select()
 	await get_tree().process_frame

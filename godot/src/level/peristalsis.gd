@@ -119,10 +119,21 @@ const DOOR_OPEN_K := 1.12    # ひらいた とびらの わの 大きさ
 const DOOR_SHUT_K := 0.6     # しまった とびらの わの 大きさ
 const GOAL_PAST := 4.0       # ゴールの 輪は とびらの この m 先（輪の 当たりが FINISH_BEFORE より 手前に とどかない きょり。
                              # 近づけると 輪の 当たりで とびらの ゲートの 前に おわり、ゲートが 数えられない）
-## おわり（ゴールの 面）と とびらの ゲート（ふちの はねかえりも）は とびらの この m 手前：船も カメラも とびらの 手前（しょくどうの がわ）に
-## いる うちに おわる。前は とびらの 2 m 先で おわり、カメラが とびらの まくの うしろに いて 船が 見えなかった
-const FINISH_BEFORE := 1.0
-const RIM_BACK := 3.5        # とびらの ふちに ぶつかった 船を もどす ところ（とびらの この m 手前。しまった とびらの かべより 前）
+## おわり（ゴールの 面）・とびらの ゲート・ふちの はねかえり・しまった とびらの かべは、どれも とびらの この m 手前（「つく 線」）。
+## 船も カメラも とびらの 手前（しょくどうの がわ）に いる うちに おわる。
+## ・とびらの 2 m 先で おわった 版：カメラが とびらの まくの うしろに いて 船が 見えなかった。
+## ・とびらの 1 m 手前で おわった 版：そこは とびらの わ（NC_Cardia。道に そって ±1.9 m の あつい ひさし）の 下で、
+##   ろうとの いちばん せまい ところ。まんなかの 船は バリアの わが ひさしに 切られ（かくれた わり 0.27〜0.35）、
+##   よこに よった 船は 36° の かべの 坂の 上で 体の 64 % が ひさしに かくれた（ブラウザ版で こわれて 見えた 絵）。
+## いまは ひさしの 手前で つく（かくれた わりは しらべ --pack=eso_game:arrive が 見る）。場面の "finish_before" は はかる とき用
+const FINISH_BEFORE := 3.5
+const RIM_BACK_GAP := 2.5    # とびらの ふちに ぶつかった 船を もどす ところ（つく 線の この m 手前。しまった とびらの かべより 前）
+## ゴールの 黄色い わっかは とびらの 先（GOAL_PAST）に ある：とびらの あなから 見えるのは、いつも ひさしと ゆかに 切られた
+## 2 本の 弓。遠い うちは とびらの 両がわの 小さな 黄色い しるし（「あそこが ゴール」）だが、つく 前の 1 秒は 高さ 40〜120 px の
+## 「こわれた わ」に 見えた（ブラウザ版の 絵）。つく 線まで GOAL_FADE_FAR m から うすく し、GOAL_FADE_NEAR m で 消す：
+## さいごの 1 秒は ひらいた とびら だけ（goal.gd の set_ring_alpha。ついた あとは vanish_on_reach）
+const GOAL_FADE_FAR := 40.0
+const GOAL_FADE_NEAR := 22.0
 const RIM_IN := 0.9          # ふちに ぶつかった 船を door_half より この m 内がわへ よせる
 const HEART_WALL := -1.0     # しんぞうの がわ（道の 右が ＋。ことばでは 言わない）
 const HEART_REST := -3.8     # ふくらんで いない ときの かべの ふちの よこ（m）
@@ -174,6 +185,8 @@ var first_back := 8.0
 var second_back := 10.0
 var second_delay := 0.8
 var door_half := 3.0
+var finish_before := FINISH_BEFORE     # つく 線（とびらの この m 手前）
+var goal_fade := true                  # false ＝ 近づいても ゴールの わっかを うすく しない（しらべが こわして 見る）
 var door_rim := false
 var bpm := 70.0
 var saliva := 0                       # もって いる だえきの しずく（0〜3）
@@ -321,6 +334,8 @@ func setup(lvl: Node) -> void:
 	first_back = float(cfg.get("first_back", first_back))
 	second_back = float(cfg.get("second_back", second_back))
 	wave_cam = float(st.get("wave_cam", 1.0))
+	var fb = st.get("finish_before", FINISH_BEFORE)
+	finish_before = float(fb) if (fb is int or fb is float) else FINISH_BEFORE
 	var ev = st.get("eased", 0)
 	eased = int(ev) if (ev is int or ev is float) else 0
 	if eased > 0:
@@ -469,7 +484,7 @@ func _setup_gates() -> void:
 		best["pinch"] = GATE_PINCH
 		gates.append({"prog": float(best["prog"]), "ring": best, "lit": false, "done": false, "door": false})
 	if not _cardia.is_empty():
-		gates.append({"prog": float(_cardia["prog"]) - FINISH_BEFORE, "ring": _cardia, "lit": false, "done": false, "door": true})
+		gates.append({"prog": float(_cardia["prog"]) - finish_before, "ring": _cardia, "lit": false, "done": false, "door": true})
 		_make_door_plug()
 	if not gates.is_empty():
 		level._add_card_point("narrow", (gates[0]["ring"]["node"] as Node3D).global_position, null)
@@ -485,9 +500,12 @@ func _setup_goal() -> void:
 	if not _cardia.is_empty():
 		var gp := minf(float(_cardia["prog"]) + GOAL_PAST, path.total)
 		level.goal.global_position = (path.sample(gp)["position"] as Vector3) + Vector3.DOWN * 1.7
-		_goal_prog = float(_cardia["prog"]) - FINISH_BEFORE
+		_goal_prog = float(_cardia["prog"]) - finish_before
 	else:
 		_goal_prog = path.progress_at(level.goal.global_position)
+	# ついた しゅんかん、わっかは 足もとへ 来ないで その 場で 消える（goal.gd の vanish_on_reach）
+	if "vanish_on_reach" in level.goal:
+		level.goal.vanish_on_reach = not _cardia.is_empty()
 	# ゴールの 光の はしらは くだの 天井を つきぬけ、輪の うしろの だいだい色の 板に 見える：くだでは 輪だけ（雰囲気画）
 	var beam = level.goal.get("_beam")
 	if beam is Node3D:
@@ -500,10 +518,10 @@ func _setup_goal() -> void:
 		level.goal.global_basis = Basis(rgt, deg_to_rad(35.0)) * level.goal.global_basis
 
 
-## しまった とびらの 見えない かべ（とびらの 面。船だけ とめる。ひらいて いる ときは 当たらない）
+## しまった とびらの 見えない かべ（つく 線。船だけ とめる。ひらいて いる ときは 当たらない）
 func _make_door_plug() -> void:
 	var path: LevelPath = level.path
-	var p := float(_cardia["prog"]) - 1.0
+	var p := float(_cardia["prog"]) - finish_before
 	var smp: Dictionary = path.sample(p)
 	var d: Vector3 = smp["direction"]
 	d.y = 0.0
@@ -577,6 +595,8 @@ func _physics_process(delta: float) -> void:
 		# はじまる 前から 道の 四角を 出して おく（はじめの ひとことの ふきだしを 1 コマめから 道の 外へ 置く）
 		if level != null and not level.finished and level.player != null and level.path != null and level.path.is_valid():
 			_track_points(level.path.progress_at(level.player.global_position))
+		if level != null and level.finished:
+			_arrive_tick(delta)
 		_update_readout(delta)
 		return
 	var path: LevelPath = level.path
@@ -673,10 +693,14 @@ func _physics_process(delta: float) -> void:
 	# ゴールの 面を こえたら つき（とびらの ゲートと 同じ 面：先に ゲートを 数える。ふちで はねかえった コマは 船が もどって
 	# いるので、いまの 位置で 見る）
 	var gp_now := path.progress_at(player.global_position)
+	_fade_goal(gp_now)
+	_approach_ring(gp_now, player)
 	if gp_now >= _goal_prog and level.goal != null and not level.goal.locked:
 		_check_gates(gp_now, player)
 		if path.progress_at(player.global_position) >= _goal_prog:
 			level.goal.on_player_touch(player)
+			if level.finished:
+				_arrive_begin()   # ついた コマの うちに（つぎの コマだと、切れた わが 1 コマ 描かれる）
 	_boost = lerpf(_boost, 1.0 if on else 0.0, 1.0 - exp(-4.0 * delta))
 	if level.camera != null and "boost" in level.camera:
 		level.camera.boost = _boost
@@ -724,6 +748,106 @@ func _set_ride_cam(pp: float, snap: bool) -> void:
 		cam.ride_shift = -_right_at(pp) * _side_of(p.global_position, pp) * (1.0 - CAM_FOLLOW) * wave_cam
 	if snap and cam.has_method("snap_to_target"):
 		cam.snap_to_target()
+
+
+## ゴールの わっかの こさ：つく 線までの m で（GOAL_FADE_FAR〜GOAL_FADE_NEAR）。とびらの ある しょくどう だけ
+func _fade_goal(pp: float) -> void:
+	if _cardia.is_empty() or level.goal == null or not level.goal.has_method("set_ring_alpha"):
+		return
+	level.goal.set_ring_alpha(smoothstep(GOAL_FADE_NEAR, GOAL_FADE_FAR, _goal_prog - pp) if goal_fade else 1.0)
+
+
+## ついた あと（かぞえが 出て いる 3.6 秒）：なみが 船を とびらの 前の まんなかへ そっと おく。よこに よった まま ついた 船は
+## かべの 坂の 上に いて、カメラは よこに ずれた まま（ride_shift は ついた コマで 止まって いた）、船の むこうの とびらは
+## 画面の はしに うつった。いまは ARRIVE_GAIN・ARRIVE_SPEED で まんなかの 線へ すべり（3.4 m で 約 0.6 秒）、カメラも
+## いっしょに まんなかへ もどる。前後には うごかさない（うしろへ さがると ぶつかって はねかえった ように 見える）
+const ARRIVE_GAIN := 6.0     # よこの はやさ ＝ まんなかまでの m × これ（1/s）
+const ARRIVE_SPEED := 9.0    # よこの はやさの 上（m/s）
+const ARRIVE_NEAR := 0.25    # まんなかから この m いないに 来たら「おいた」（おいわいの 札と ほしは ここから：arriving()）
+const ARRIVE_WAIT := 1.0     # おいわいを またせる いちばん 長い 秒（何かに ひっかかって も 札は 出る）
+## ついた ときの よこが この m より 大きい 船の バリアの わは、まんなかへ すべって この m に 入る まで 見せない
+## （ship_barrier.gd の hold_hidden・release）。よこの レーン（±2.8 m）で ついた 船の わは ろうとの かべに 入って いて、
+## ついた コマで わの 33〜40 % が かくれた 弓に なる（はかった：よこ 2.5 m で 外の わの 17〜21 %、1.85 m から 0）。
+## まんなかで ついた 船（よこ 0.5 m まで）の わは そのまま
+const ARRIVE_RING_SIDE := 1.3
+## つく 前の ろうと（とびらへ すぼまる ところ）でも、かべに 切られる わは 見せない（ブラウザ版で、つく 1 コマ 前に 切れた 弓が
+## うつった）。はかった（steer_trace の --arrive-log --arrive-ride。船は ここを 1 秒に 18〜22 m で とおる）：
+##   よこ 3.4 m（かべぎわ）：外の わが 線の 9.1 m 手前から 10〜21 %（10.9 m 手前は 0）、内の わは 線の 1.7 m 手前から 4〜33 %
+##   よこ 3.2 m：線の 2.1 m 手前で 2 %、0.3 m 手前で 25〜29 %　　よこ 2.5 m：線の 上で はじめて 27 %（1.85 m は 0）
+## きまり：線の RING_NEAR_M 手前から よこ RING_NEAR_SIDE より 外で かくす。外の わ（2 まいめ）を もって いる 船は、線の
+## RING_FAR_M 手前から よこ RING_FAR_SIDE より 外でも（内の わ 1 本 だけなら 遠くでは 切れない：はやく かくさない）。
+## いちど かくしたら、よこ RING_NEAR_SIDE − RING_SIDE_BACK より 内がわへ もどるまで 出さない（遠い ほうの はばで 出すと、
+## 近い ほうの はばで すぐ また かくれて ちらつく）。ろうとより 前（のって いる あいだ）の わは かえない
+const RING_FAR_M := 11.0
+const RING_FAR_SIDE := 3.0
+const RING_NEAR_M := 3.0
+const RING_NEAR_SIDE := 1.8
+const RING_SIDE_BACK := 0.3
+var arrive_side := 0.0       # ついた あとの 船の よこ（m。テストが 見る）
+var ring_hold := true        # false ＝ よこで ついても わを かくさない（しらべが こわして 見る）
+var _arrive_t := 0.0         # ついて からの 秒
+var _arrive_begun := false
+func _arrive_begin() -> void:
+	if _arrive_begun:
+		return
+	_arrive_begun = true
+	var player: Player = level.player
+	if player == null or level.path == null or not level.path.is_valid() or _cardia.is_empty() or not ring_hold:
+		return
+	var side := _side_of(player.global_position, level.path.progress_at(player.global_position))
+	var sb := ShipBarrier.of(player, false)
+	if sb != null and absf(side) > ARRIVE_RING_SIDE:
+		sb.hold_hidden()
+
+
+## つく 前（のって いる あいだの さいごの RING_FAR_M）：かべに 切られる ところの わを かくす・まんなかへ もどったら 出す
+func _approach_ring(pp: float, player: Player) -> void:
+	if not ring_hold or level.finished or _cardia.is_empty() or player == null:
+		return
+	var sb := ShipBarrier.of(player, false)
+	if sb == null or sb.count() == 0:
+		return
+	var left := _goal_prog - pp
+	if left > RING_FAR_M:
+		if sb.held:
+			sb.release()
+		return
+	var side := absf(_side_of(player.global_position, pp))
+	var cut := side > RING_NEAR_SIDE if left <= RING_NEAR_M else (sb.count() >= 2 and side > RING_FAR_SIDE)
+	if cut:
+		if not sb.held:
+			sb.hold_hidden()
+	elif sb.held and side < RING_NEAR_SIDE - RING_SIDE_BACK:
+		sb.release()
+
+
+func _arrive_tick(delta: float) -> void:
+	_arrive_begin()
+	_arrive_t += delta
+	var player: Player = level.player
+	if player == null or level.path == null or not level.path.is_valid() or _cardia.is_empty():
+		return
+	var pp: float = level.path.progress_at(player.global_position)
+	var side := _side_of(player.global_position, pp)
+	arrive_side = side
+	var sb := ShipBarrier.of(player, false)
+	if sb != null and sb.held and (absf(side) <= ARRIVE_RING_SIDE or _arrive_t >= ARRIVE_WAIT):
+		sb.release()
+	var right := _right_at(pp)
+	player.external_push += right * clampf(-side * ARRIVE_GAIN, -ARRIVE_SPEED, ARRIVE_SPEED)
+	var cam = level.camera
+	if cam != null and "ride_shift" in cam:
+		cam.ride_shift = -right * side * (1.0 - CAM_FOLLOW) * wave_cam
+
+
+## ついた 船が まだ まんなかへ すべって いるか（Level.party_hold()：その あいだ おいわいの 札と ほしを 置かない）
+func arriving() -> bool:
+	if level == null or not level.finished or _cardia.is_empty() or _arrive_t >= ARRIVE_WAIT:
+		return false
+	var player: Player = level.player
+	if player == null or level.path == null or not level.path.is_valid():
+		return false
+	return absf(_side_of(player.global_position, level.path.progress_at(player.global_position))) > ARRIVE_NEAR
 
 
 ## 船の 前の 道（つぶが くる ところ）：はしの レーン 2 本の TRACK_SECS 秒 先の 点（つぶの 高さ）。画面の 四角は track_rect()。
@@ -856,9 +980,9 @@ func _rim_bump(pp: float, player: Player) -> bool:
 		_use_saliva(-signf(side), null)
 		return false
 	rim_bumps += 1
-	# ふちは やわらかい：船を とびらの 前（RIM_BACK m）の まんなかへ もどす（つぎの なみで まんなかを とおれる。
+	# ふちは やわらかい：船を つく 線の 手前（RIM_BACK_GAP m）の まんなかへ もどす（つぎの なみで まんなかを とおれる。
 	# はしに のこすと、おした まま の 子は また ふちへ いって なんども ぶつかった）
-	var back := float(_cardia["prog"]) - RIM_BACK
+	var back := float(_cardia["prog"]) - finish_before - RIM_BACK_GAP
 	var smp: Dictionary = level.path.sample(back)
 	var keep_side := 0.0
 	player.global_position = (smp["position"] as Vector3) + _right_at(back) * keep_side + Vector3.UP * (player.global_position.y - (smp["position"] as Vector3).y)
@@ -885,7 +1009,7 @@ func _update_door(pp: float, delta: float, player: Player) -> void:
 		Sfx.play("gate_open", 1.0, -6.0)
 	# 船が とびらを まだ こえて いない ときだけ かべを 出す（とおりぬけて いる とちゅうで はさまない）
 	if _door_plug != null:
-		_door_plug.collision_layer = 1 if (not door_open and pp < cp - 2.0) else 0
+		_door_plug.collision_layer = 1 if (not door_open and pp < cp - finish_before - 1.0) else 0
 	door_holding = not door_open and not riding and pp > cp - 8.0 and pp < cp
 	if door_holding:
 		if _hold_t == 0.0:
@@ -1936,10 +2060,13 @@ func _pilot_string_side(pp: float, cur: float) -> float:
 # ---------------------------------------------------------------- おわり
 ## クリアの ひとこと：場面の ひとこと（clear_say）＋ とった バリアの かず「ねんえきの バリア 2まい！」。1 まいも ない ときは
 ## 「つぶを もっと あつめると バリアに なるよ。」（しからない：つぶが 何に なるかを 言う）。
+## バリアの 文は 行を かえて 出す（「\n」。hud.gd の _fit_msg が その 行で 折る）：あいだを 空白に すると、キーの はば（860）で
+## 「…ついた！ ねんえきの バリア／1まい！」と、かずだけが 2 行めに のこった（ついた 絵に 3.6 秒 出る 文）。バリアの 無い
+## ときの 文は 長く、行を かえると タッチの はば（720）で 3 行に なるので 空白の まま（「…つぶを もっと／あつめると バリアに なるよ。」）。
 ## つぶの 無い コース（テスト）は 前の まま：きれいに とおれた せまい ところの かず
 func clear_text(base: String) -> String:
 	if beads != null:
-		return "%s %s" % [base, (BARRIER_SAY % barriers) if barriers > 0 else NO_BARRIER_SAY]
+		return ("%s\n%s" % [base, BARRIER_SAY % barriers]) if barriers > 0 else ("%s %s" % [base, NO_BARRIER_SAY])
 	var n := gates_lit()
 	if n >= gates.size() and n > 0:
 		return "%s せまい ところ %dつ ぜんぶ きれいに とおれた！" % [base, n]
@@ -1986,7 +2113,7 @@ func _on_bead_taken(it: Dictionary) -> void:
 	_check_marks()
 
 
-## ひも 1 本を ぜんぶ とった：＋PT_STRING。船の まわりに 緑の わが ぱっと ひろがり、船が ふくらむ
+## ひも 1 本を ぜんぶ とった：＋PT_STRING。船の 上へ 緑の 光の すじが おうぎに ひらき（ride_beads.gd の burst）、船が ふくらむ
 func _on_string_done(_index: int) -> void:
 	points += PT_STRING
 	string_bonus += 1

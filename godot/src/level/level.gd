@@ -1031,6 +1031,12 @@ func finish() -> void:
 	t.tween_callback(func(): cleared.emit(stage_id, no_damage))
 
 
+## おいわいの 札と ほしを 置くのを まつか（hud.gd の _place_party が 毎コマ きく）：しょくどうに ついた 船が とびらの 前の
+## まんなかへ すべって いる あいだ（peristalsis.gd の arriving()。長くて ARRIVE_WAIT 秒）
+func party_hold() -> bool:
+	return finished and peristalsis != null and peristalsis.arriving()
+
+
 ## クリアして から つぎの 画面までの 秒。とおる 遊びの けっかが ある ときは 長めに 見せる：しょくどうは いつも（かぞえが のぼって
 ## バリアの しるしが ともる まで 1.8 秒。前は ゲートが 1 つも 光らなかった とおりみちは 1.6 秒で、何も とれなかった 子は
 ## 「つぶを もっと…」を 読む 前に 画面が かわった）、口は だえきを とった とき
