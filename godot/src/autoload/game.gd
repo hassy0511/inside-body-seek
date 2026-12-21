@@ -70,10 +70,20 @@ var _found_place := ""
 
 ## 自動テスト用：true のとき カードやメッセージの待ちを短くする
 var testing := false
-## 1 話の たびの あいだ のこる もの（"saliva"：口で あつめた だえきの しずく。しょくどうで つかう）。話を はじめる たびに 空。
-## 口の とおりみちを とばした・つづきから しょくどうに 入った ときは 2（SKIP_SALIVA。とばしても そんしない）
+## 1 話の たびの あいだ のこる もの。話を はじめる たびに 空。
+## "saliva"：口で あつめた だえきの しずく。しょくどうで つかう。口の とおりみちを とばした・つづきから しょくどうに 入った ときは
+##   2（SKIP_SALIVA。とばしても そんしない）
+## "barrier"：しょくどうで とった ねんえきの バリア（0〜2 まい）。つぎの「ハートが へる ことの ある 場面」（い（胃））で、いえきの
+##   いけから ハートを まもる。きまり（design 9 章。テスト `--pack=eso_game:trip`）：
+##   ・とる：しょくどうを おえた とき（_record_pass。けっかの tier − 1）
+##   ・とばす：遊びなおしで「とおりみちを とばす」を えらんで しょくどうを 遊ばなかった ときは 1 まい（SKIP_BARRIER。_fill_trip）
+##   ・つづきから：セーブの「つづき」に いっしょに のこし、resume_episode が もどす（しょくどうの あとで タブを とじても なくならない）
+##   ・つかう：その 場面の Level が はじめに うけとる（level.gd の _take_barriers）。この 辞書からは その 場面を クリアする まで 消さない：
+##     ポーズの「やりなおす」（retry_stage）は もう一度 同じ まい数から。クリアしたら 0（3 話の しょうちょうへは もって いかない）
+##   ・場所だけ（start_stage・?place=）と、話の とちゅうの 場面から 入る テスト（start_episode(…, "scene", n)）は 0：いままでの ハートの 数は かわらない
 var trip: Dictionary = {}
 const SKIP_SALIVA := 2
+const SKIP_BARRIER := 1
 ## さいごに おえた とおる 遊びの けっか（みちの ちずの スタンプ）：{"scene", "result", "new", "better"}。無ければ 空
 var last_pass: Dictionary = {}
 ## テスト・記録用：場面の 辞書に 上から 書く キーと 値（{"step": 3.0} など。子どもの 画面からは 使わない）
@@ -235,6 +245,9 @@ func resume_episode() -> void:
 		show_episode_select()
 		return
 	start_episode(r["ep"], "after", int(r["cleared"]) - 1, r.get("guess", ""))
+	# しょくどうで とった バリアを もどす（start_episode が trip を 空に した あと。つぎの 場面は みちの ちずの ボタンの あと）
+	if typeof(r.get("barrier")) in [TYPE_INT, TYPE_FLOAT]:
+		trip["barrier"] = clampi(int(r["barrier"]), 0, 2)
 
 
 ## クリアずみの カルテの 紙と クイズだけ もういちど（クイズの ほしを 取りなおせる）。出口（exit）は 通らない
@@ -360,14 +373,19 @@ func _after_done() -> void:
 		_enter("exit")
 
 
-## だえきの しずく：口の とおりみちを 遊ばずに（とばした・つづきから）その あとの 場面に 来たら SKIP_SALIVA こ
+## だえきの しずく：口の とおりみちを 遊ばずに（とばした・つづきから）その あとの 場面に 来たら SKIP_SALIVA こ。
+## ねんえきの バリア：「とおりみちを とばす」で しょくどうを 遊ばずに 来たら SKIP_BARRIER まい（つづきから・テストの とちゅうからは つけない）
 func _fill_trip(i: int) -> void:
-	if trip.has("saliva"):
-		return
-	for k in i:
-		if EpisodeDB.gives_saliva(episode, k):
-			trip["saliva"] = SKIP_SALIVA
-			return
+	if not trip.has("saliva"):
+		for k in i:
+			if EpisodeDB.gives_saliva(episode, k):
+				trip["saliva"] = SKIP_SALIVA
+				break
+	if skip_pass and not trip.has("barrier"):
+		for k in i:
+			if EpisodeDB.gives_barrier(episode, k):
+				trip["barrier"] = SKIP_BARRIER
+				break
 
 
 ## みちの ちずを 出す（from ＝ おえた 場面。-1 は 入口）
@@ -500,11 +518,14 @@ func _on_level_cleared(place_id: String, no_damage: bool) -> void:
 	var id: String = episode["id"]
 	SaveData.record_scene(id, scene_index, no_damage)          # ハートの 印は 場面ごと・回を またいで たまる
 	_record_pass()
+	# バリアを うけとった 場面（い（胃））を おえた：つぎの 場面へは もって いかない
+	if level != null and is_instance_valid(level) and level.barrier_from_trip and trip.has("barrier"):
+		trip["barrier"] = 0
 	# ここまでは「つづきから」で もどれる。つづきの 記録は 1 つだけ なので、クリアずみの 話を
 	# 遊びなおして いる ときは、ほかの 話（まだ とちゅう）の つづきを 上書きしない
 	var r := SaveData.resume()
 	if r.is_empty() or r["ep"] == id or not SaveData.is_cleared(id):
-		SaveData.set_resume(id, scene_index + 1, first_guess)
+		SaveData.set_resume(id, scene_index + 1, first_guess, int(trip.get("barrier", -1)))
 	SaveData.mark_card(place_id, "summary")                    # 場所の「まとめ」は クリアで ずかんに 入る
 	# この 場面で はじめて みつけた カード（場所の カード "stage" は はじめて クリアした ときに みつかる。Level.finish()）。
 	# ふつうの 場面は「みつけた ものしりカード」の 画面へ。とおりみちと、新しい カードが 無い ときは すぐ あとの はなしへ
@@ -526,6 +547,9 @@ func _record_pass() -> void:
 	last_pass = {"scene": scene_index, "result": r, "new": got["new"], "better": got["better"]}
 	if r.get("kind") == "saliva" and level.saliva_run != null:
 		trip["saliva"] = level.saliva_run.keep()
+	# しょくどう（つぶの ある コース）：とった バリアを つぎの 場面へ（けっかの tier − 1 まい）
+	if r.get("kind") == "wave" and level.peristalsis != null and level.peristalsis.beads != null:
+		trip["barrier"] = clampi(int(r.get("tier", 1)) - 1, 0, 2)
 
 
 func show_ending() -> void:

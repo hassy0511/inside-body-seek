@@ -29,6 +29,8 @@ extends Node3D
 signal cleared(stage_id: String, no_damage: bool)
 signal missions_changed
 signal hearts_changed(hearts: int)
+## ねんえきの バリアの かずが かわった（player.gd の barrier_changed を そのまま わたす。HUD の しるしが 見る）
+signal barrier_changed(n: int, why: String)
 
 const PlayerScene := preload("res://src/player/player.tscn")
 const FollowCameraScript := preload("res://src/player/follow_camera.gd")
@@ -176,6 +178,19 @@ var signs: Array[GeometryInstance3D] = []
 ## とおる 遊びの けっか（A5。しょくどうは peristalsis.result()）：{"kind", "tier"（1〜3。3 が いちばん）, "value", "falls"}。無ければ 空
 var pass_result: Dictionary = {}
 var data_warnings: Array[String] = []   # データの まちがい（テストが 失敗に する）
+## ねんえきの バリア（しょくどうで とって もって きた ぶん。Game.trip の "barrier"。きまりは game.gd の trip の 説明）。
+## はじめの 1 秒の ひと場面：BARRIER_AT の 秒に 1 まいずつ、船の まわりに わが 出て（ship_barrier.gd）、ハートの 右の 箱に しるしが
+## おちて くる（hud.gd の BarrierBox）。音 barrier_up は 1 回。
+## いけで 1 まい つかったら、いけの しらせが 消えて ふきだしが あいた ときに ピコが 1 回 言う（BARRIER_SAVED_SAY。say_soft では ない：
+## ほかの 文が 消える まで BARRIER_SAY_WAIT 秒 まつ。つかった しゅんかんには 言わない：いけの しらせ（にげかた）を 消さない）
+const BARRIER_AT := [0.3, 0.62]
+const BARRIER_SAVED_SAY := "ねんえきの バリアが いえきから まもって くれた！"
+const BARRIER_SAY_WAIT := 10.0
+var barrier_start := 0             # この 場面に もって きた まい数（0〜2）
+var barrier_from_trip := false     # Game.trip から うけとった（クリアで trip から 消す。game.gd の _on_level_cleared）
+var barrier_said := false          # ピコの ひとことを 言った（場面で 1 回）
+var _barrier_given := 0
+var _barrier_say := -1.0           # バリアを つかって からの 秒（ひとことを まって いる あいだ。まって いなければ −1）
 
 
 func setup(s: Dictionary) -> void:
@@ -210,6 +225,7 @@ func _ready() -> void:
 		saliva_run = SalivaRunScript.new()
 		saliva_run.setup(self)
 		add_child(saliva_run)
+	_take_barriers()
 	if finale_wanted():
 		finale = GutFinaleScript.new()
 		finale.name = "GutFinale"
@@ -230,7 +246,30 @@ func begin() -> void:
 	started = true
 	var intro: String = stage.get("intro", "")
 	if intro != "":
-		say_story(intro, 6.0)
+		if peristalsis != null:
+			_ride_intro = intro   # なみの しょくどう：カメラが 置かれて から（はじめの 物理の コマ。_ride_intro_tick）
+		else:
+			say_story(intro, 6.0)
+
+
+## なみの しょくどうの はじめの ひとこと：begin() の 中で なく、場面の はじめの 物理の コマで 出す（begin() の ときは カメラが まだ
+## 置かれて いなくて、船の 画面の 四角が でたらめ：ふきだしの 置き場を えらべず、つぎの コマで うつった）。なみの 場面の あいだ、
+## ふきだしは えらんだ 置き場から うごかない（msg_sticky()。hud.gd の _place_msg：船が よこに うごける はば ぜんぶを よけて えらび、
+## よい 置き場が あいても もどらない）。前は、はしりだした 船が 画面の 下の まんなか（ふきだしの いつもの 置き場）に 大きく うつる
+## はじめの 1.3 秒に ふきだしが 上や よこへ にげ、船が 上がると 下へ もどり、船が レーンを かえる たびに いったり きたり した
+## （はかった：はじめの ひとことの 6.5 秒に、キーで 2 か所、タッチで 3 か所、よこへ うごかす 子は 4〜7 か所。読んで いる 文が うごく）
+var _ride_intro := ""
+func _ride_intro_tick() -> void:
+	if _ride_intro == "":
+		return
+	var tx := _ride_intro
+	_ride_intro = ""
+	say_story(tx, 6.0)
+
+
+## なみの 場面の あいだ：出て いる ふきだしは、いまの 置き場が ふさがった ときだけ うつす（あいた よい 置き場へ もどさない）
+func msg_sticky() -> bool:
+	return peristalsis != null and started and not finished
 
 
 ## 読む 時間：1 字 0.25 秒（6〜7 さいの 読む はやさ）。base より 短くは しない
@@ -368,6 +407,10 @@ func _collect_markers() -> void:
 		var kind := String(parts[1])
 		var rest: Array = Array(parts.slice(2))
 		if is_pass() and not PASS_KEEP.has(kind) and not (kind == "pickup" and _kind_and_index(rest, DEFAULT_KIND["pickup"])["kind"] == "heart_item"):
+			continue
+		# なみの 場所（しょくどう）には ハートの ひろいものを 出さない：ここでは ハートは へらないので とれず、うしろの 光で
+		# 「とる もの」（ねんえきの つぶ）に 見える
+		if stage.has("waves") and kind == "pickup" and _kind_and_index(rest, DEFAULT_KIND["pickup"])["kind"] == "heart_item":
 			continue
 		markers.append({"node": n, "kind": kind, "rest": rest, "name": mk_name, "position": (n as Node3D).global_position, "basis": (n as Node3D).global_transform.basis})
 	for p in rules.get("skip", []) + rules.get("swap", {}).keys():
@@ -797,6 +840,7 @@ func _spawn_player() -> void:
 	player.camera = camera
 	player.hearts_changed.connect(func(h): hearts_changed.emit(h))
 	player.hurt_happened.connect(func(): damage_taken = true)
+	player.barrier_changed.connect(_on_barrier_changed)
 	_spawn_heading = player.heading
 	player.respawned.connect(func():
 		if _carried_back:
@@ -965,8 +1009,12 @@ func finish() -> void:
 	Sfx.play("clear")
 	var cs: String = stage.get("clear_say", "クリア！")
 	if peristalsis != null:
-		cs = peristalsis.clear_text(cs)   # きれいに とおれた せまい ところの かず
+		cs = peristalsis.clear_text(cs)   # とった バリアの かず（つぶの 無い コースは きれいに とおれた せまい ところの かず）
 		pass_result = peristalsis.result()
+		peristalsis.hide_lumps()   # ついた 絵に かたまりを のこさない
+		# 題の 下の「かぞえ」（とった 点と バリア）。おいわいの 札より 先に 置く（札と ほしは かぞえを よけて 置かれる）。
+		# あそぶ 場面でも とおりみちでも 出す
+		peristalsis.show_tally()
 	elif saliva_run != null:
 		cs = saliva_run.clear_text(cs)   # あつめた だえきの かず
 		pass_result = saliva_run.result()
@@ -979,10 +1027,19 @@ func finish() -> void:
 	if not is_pass() and Game.hud != null and is_instance_valid(Game.hud):
 		Game.hud.celebrate(last)
 	var t := create_tween()
-	# なみに のった きょりを 足した ときは 長めに 見せる（読みおわる 前に つぎの 画面に ならない）
-	var hold := 3.6 if (peristalsis != null and peristalsis.gates_lit() > 0) or (saliva_run != null and saliva_run.got > 0) else (2.5 if last else 1.6)
-	t.tween_interval(0.2 if Game.testing else hold)
+	t.tween_interval(0.2 if Game.testing else clear_hold(last))
 	t.tween_callback(func(): cleared.emit(stage_id, no_damage))
+
+
+## クリアして から つぎの 画面までの 秒。とおる 遊びの けっかが ある ときは 長めに 見せる：しょくどうは いつも（かぞえが のぼって
+## バリアの しるしが ともる まで 1.8 秒。前は ゲートが 1 つも 光らなかった とおりみちは 1.6 秒で、何も とれなかった 子は
+## 「つぶを もっと…」を 読む 前に 画面が かわった）、口は だえきを とった とき
+const RESULT_HOLD := 3.6
+
+func clear_hold(last: bool) -> float:
+	if peristalsis != null or (saliva_run != null and saliva_run.got > 0):
+		return RESULT_HOLD
+	return 2.5 if last else 1.6
 
 
 ## カルテの 話の さいごの 場面か（ここを クリアすると 患者が げんきに なる）。場所モードは false
@@ -1297,6 +1354,7 @@ func _physics_process(delta: float) -> void:
 	if not started or finished:
 		return
 	elapsed += delta
+	_ride_intro_tick()
 	# 流れ
 	if flow_speed > 0.0 and path.is_valid() and player:
 		player.external_push += path.direction_at(player.global_position) * flow_speed
@@ -1317,6 +1375,9 @@ func _physics_process(delta: float) -> void:
 			Game.hud.cut_say(_hint_text(_hint_shown), 1.0)
 		_hint_shown = {}
 	_sequence_tick()
+	# ねんえきの バリア（はじめの ひと場面と、つかった あとの ひとこと）。時間の ヒントより 先：ふきだしが あいた コマに ヒントが
+	# 先に 出ると、ひとことが 10 秒 またされて 出ない まま おわった（い（胃）の ヒントは いけの しらせが 消えた コマに 出る）
+	_barrier_tick(delta)
 	if _hints.size() > 0 and elapsed >= float(_hints[0]["at"]) and not Game.hud_busy() and not _seq_showing:
 		var h: Dictionary = _hints[0]
 		_hints.remove_at(0)
@@ -1511,6 +1572,23 @@ func _first_look_rect(cam: Camera3D) -> Rect2:
 			if r.has_area():
 				out = r if not out.has_area() else out.merge(r)
 	return out
+
+
+## ふきだしと カードの しらせを 置かない 画面の 四角（無ければ 大きさ 0）：なみの しょくどうの 船の 前の 道（つぶが くる
+## ところ。peristalsis.gd の track_rect）。focus_rect と ちがって 題と ミッションの わくは 消さない
+func track_rect() -> Rect2:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or peristalsis == null:
+		return Rect2()
+	return peristalsis.track_rect(cam)
+
+
+## なみの 場面で 船が よこに うごける はば ぜんぶの 画面の 四角（無ければ 大きさ 0。peristalsis.gd の sweep_rect）
+func ship_sweep_rect() -> Rect2:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or peristalsis == null:
+		return Rect2()
+	return peristalsis.sweep_rect(cam)
 
 
 ## いま ふきだしに 出せたか（物語の ひとことの hold の あいだは 出ない）
@@ -1788,6 +1866,10 @@ func _find_card_of(key: String) -> void:
 ## 前の しらせが まだ ある あいだは 出さない：置く ところが 無くて まって いる しらせ（hud.gd の _chip_tick）は
 ## 出る までに 6 秒まで かかり、3 秒で つぎを 出すと、見せる 前に 入れかえて しまう（音だけ 鳴って 何も 出ない）
 func _show_queued_card() -> void:
+	# なみの しょくどうでは、のって いる あいだ しらせを 出さない（つぶの こたえ ＝ 左上の かずと 棒 と 同じ かどで とりあう）。
+	# みつけた カードは ためて おき、ついた ときに _flush_cards が しらせる（「みつけた ものしりカード」と ずかんにも 入る）
+	if peristalsis != null and not finished:
+		return
 	while not _card_queue.is_empty() and _card_cd <= 0.0 and elapsed >= 2.5 and not _chip_up():
 		var key: String = _card_queue.pop_front()
 		if SaveData.card_seen(stage_id, key):
@@ -2349,3 +2431,46 @@ func finale_wanted() -> bool:
 ## いま ひと場面の あいだ（矢印を 出さない・くだの よせを しない・ほかの てきも ハートを へらさない）
 func finale_running() -> bool:
 	return finale != null and finale.running()
+
+
+# ---------------------------------------------------------------- ねんえきの バリア（しょくどうから もって きた ぶん）
+## この 場面が バリアを うけとるか：ハートが へる ことの ある 場面だけ（とおりみちと なみの しょくどうは うけとらない：つぎの 場面まで
+## もって いく）。場面の "barrier"（テスト・撮影。steer_trace の --set=barrier=2）が あれば それ、無ければ Game.trip の "barrier"
+func _take_barriers() -> void:
+	if is_pass() or stage.has("waves"):
+		return
+	if stage.has("barrier"):
+		barrier_start = clampi(int(stage["barrier"]), 0, 2)
+	elif stage.has("ep"):
+		var trip = Game.get("trip")
+		if trip is Dictionary and typeof(trip.get("barrier")) in [TYPE_INT, TYPE_FLOAT]:
+			barrier_start = clampi(int(trip["barrier"]), 0, 2)
+			barrier_from_trip = true
+
+
+func _on_barrier_changed(n: int, why: String) -> void:
+	if why == "used" and not barrier_said and _barrier_say < 0.0:
+		_barrier_say = 0.0
+	barrier_changed.emit(n, why)
+
+
+func _barrier_tick(delta: float) -> void:
+	# はじめの ひと場面：1 まいずつ つける
+	while _barrier_given < barrier_start and elapsed >= float(BARRIER_AT[mini(_barrier_given, BARRIER_AT.size() - 1)]):
+		if _barrier_given == 0:
+			Sfx.play("barrier_up")
+		_barrier_given += 1
+		player.give_barrier()
+	# つかった あとの ひとこと：船が いけの 外に いて（いけの しらせは もう 出ない）、ふきだしが あいて から
+	if _barrier_say >= 0.0:
+		_barrier_say += delta
+		if _barrier_say > BARRIER_SAY_WAIT:
+			_barrier_say = -1.0   # ずっと ほかの 文が 出て いた：もう 言わない（つぎに つかった とき また ためす）
+		elif player.pool_time <= 0.0 and not Game.hud_busy() and _say_now(BARRIER_SAVED_SAY, 3.5):
+			barrier_said = true
+			_barrier_say = -1.0
+
+
+## いま もって いる バリア（まだ つけて いない はじめの ぶんも 数える。テスト・HUD）
+func barriers_left() -> int:
+	return (player.barriers if player != null else 0) + (barrier_start - _barrier_given)

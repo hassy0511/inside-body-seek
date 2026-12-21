@@ -9,7 +9,8 @@ extends Control
 ##   はかった 幅が 本物より せまく、右はしの「つぎは ここ」が わくに ついた）。2 つが ぶつかる ときは 左右へ はなす
 ##   （どちらも 自分の 点の 上から はずれない）
 ## - stamp_row（みちの ちず）：漢字の 下に スタンプの 段。stamp_at の 場所の 下に とおる 遊びの けっかの ふだ
-##   （小さい しるし ＋ ことば。ことばは 地図の 上では なく ここに 出す）
+##   （小さい しるし ＋ ことば。ことばは 地図の 上では なく ここに 出す）。しょくどう（kind "wave"）は しるしの つぎに とった
+##   バリアの しるし（tier − 1 こ。わの 形）、ことばの あとに つぶの しるしと いちばん よい 点（stamp_best。新しい 文は 足さない）
 
 const T := preload("res://src/ui/ui_theme.gd")
 const TAG_H := 34.0           # 上の ふだ（いま ここ／つぎは ここ）の 高さ
@@ -43,6 +44,11 @@ var stamp: Dictionary = {}       # {"kind", "tier", ...}（無ければ 空）
 var stamp_at := -1               # スタンプを 出す 場所の 番号
 var stamp_box: PanelContainer = null   # スタンプの ふだ（テストが 見る）
 var stamp_word: Label = null
+var stamp_best := -1             # しょくどう（wave）の いちばん よい 点（setup の 前に 入れる。0 より 小さければ 出さない）
+var stamp_icons: Control = null  # バリアの しるし（tier − 1 こ。テストが 見る。メタ "n" ＝ 描く かず）
+var stamp_num: Label = null      # いちばん よい 点の かず（テストが 見る）
+const STAMP_ICON := 24.0         # バリアの しるし 1 つ（px。段の 高さ STAMP_ROW_H に 入る）
+const STAMP_BEAD := 20.0         # つぶの しるし（px）
 var tag_now: PanelContainer = null
 var tag_next: PanelContainer = null
 const STAMP_ROW_H := 30.0
@@ -209,10 +215,37 @@ func _add_stamp() -> void:
 	var kind := String(stamp.get("kind", ""))
 	mark.draw.connect(func(): draw_stamp_mark(mark, mark.size * 0.5, STAMP_MARK_R, kind, tier, 0.0, false))
 	hb.add_child(mark)
+	# しょくどう：とった バリアの しるし（わの 形）を tier − 1 こ（字が 読めなくても かずが わかる）
+	var rings := tier - 1 if kind == "wave" else 0
+	if rings > 0:
+		stamp_icons = Control.new()
+		stamp_icons.name = "StampBarriers"
+		stamp_icons.set_meta("n", rings)
+		stamp_icons.custom_minimum_size = Vector2(STAMP_ICON * rings + 2.0 * (rings - 1), STAMP_ICON)
+		stamp_icons.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		stamp_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ic := stamp_icons
+		stamp_icons.draw.connect(func():
+			for i in rings:
+				Peristalsis.draw_barrier_icon(ic, Vector2(STAMP_ICON * 0.5 + (STAMP_ICON + 2.0) * i, ic.size.y * 0.5), STAMP_ICON * 0.5, true))
+		hb.add_child(stamp_icons)
 	stamp_word = T.label(word, 20, T.INK)
 	stamp_word.name = "StampWord"
 	stamp_word.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(stamp_word)
+	# しょくどう：つぶの しるしと いちばん よい 点（「この かずを こえよう」。文は 足さない：ピコの ふきだしは いっぱい）
+	if kind == "wave" and stamp_best >= 0:
+		var bead := Control.new()
+		bead.name = "StampBead"
+		bead.custom_minimum_size = Vector2(STAMP_BEAD + 4.0, STAMP_BEAD)
+		bead.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bead.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bead.draw.connect(func(): Peristalsis.draw_bead_icon(bead, Vector2(4.0 + STAMP_BEAD * 0.5, bead.size.y * 0.5), STAMP_BEAD * 0.5))
+		hb.add_child(bead)
+		stamp_num = T.label(str(stamp_best), 20, T.INK)
+		stamp_num.name = "StampBest"
+		stamp_num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(stamp_num)
 	add_child(stamp_box)
 	stamp_box.size = Vector2.ZERO
 	var ws := stamp_box.get_combined_minimum_size()

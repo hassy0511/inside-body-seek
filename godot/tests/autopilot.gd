@@ -67,6 +67,7 @@ static func nearest_enemy(tree: SceneTree, pos: Vector3) -> Node3D:
 
 ## しょくどう：先の じゃまもの・しんぞうの かべ・とびらの ふちを よける よこの 位置（peristalsis.pilot_side）へ。
 ## なみに のって いる ときは ダッシュしない（よこの はやさ 9 m/s だけで よけられる ことを 見る）
+const PILOT_DAMP := 0.14   # よこの はやさ × この 秒 ぶん、ねらいを 手前へ
 static func _drive_esophagus(lvl, p) -> void:
 	var peri = lvl.peristalsis
 	var prog: float = lvl.path.progress_at(p.global_position)
@@ -76,6 +77,10 @@ static func _drive_esophagus(lvl, p) -> void:
 	var ahead := 1.5 if peri.riding else 7.0   # のって いる ときは 前への はやさは なみが きめる：よこへ まっすぐ
 	var at := clampf(prog + ahead, 0.0, lvl.path.total)
 	var right: Vector3 = peri._right_at(at)
+	# つぶの ある だん：ひもを たどるので、よこの いきおいの ぶん 手前で ゆるめる（そのままだと 行きすぎて ひもの つぶを のがし、
+	# 大きい つぶの 先の あわに ぶつかる：22 m/s の だんで 1.5 m の ねらいが 3.3 m まで 行った）
+	if peri.riding and peri.beads != null:
+		want -= p.velocity.dot(peri._right_at(prog)) * PILOT_DAMP
 	var t: Vector3 = lvl.path.sample(at).position + right * want
 	if absf(want - cur) < 0.25 and peri.riding:
 		t = lvl.path.sample(clampf(prog + 7.0, 0.0, lvl.path.total)).position + right * want

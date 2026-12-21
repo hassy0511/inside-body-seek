@@ -1,5 +1,7 @@
 extends Node
 const Autopilot := preload("res://tests/autopilot.gd")
+const BeadStats := preload("res://tests/bead_stats.gd")
+const BeadView := preload("res://tests/bead_view.gd")
 ## そうじゅうの 記録（ヘッドレスでも 画面つきでも 動く）。決まった 入力を 順に 押して、船と カメラの 向きを 書き出す。
 ##   godot --headless --fixed-fps 60 --path godot res://tests/steer_trace.tscn -- --stage=mouth --steps=left:1,none:0.5,up:1,down:1
 ##   --steps=  「なにを:秒」を「,」で ならべる。なにを ＝ none / left / right / up / down / dash / action を「+」で つなぐ（up+left:1）
@@ -78,12 +80,34 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   --beat-usual  船を さいごの じゅうもうの とどけの 位置（HOLD_FRONT 手前）に 置いて から ゴールを ひらく（ふつうの ばあい：
 ##             さいごに とどけて ひらいた ところ）。--goal-open も つく
 ##   --no-finale  場所の "finale" を 空に して（ひと場面の ない 前の あそび。くらべる ため）
+##   --mock-beads  カメラの 見本：船の レーン（まんなか）と みぎの レーンに つぶを 6 m おきに ずっと ならべる（場面の "course" を さしかえる）
+##   --old-cam  なみの カメラを つかわない（前の カメラ。くらべる ため）
+##   --bead-log  しょくどうの つぶ あつめ：はじめに「COURSE total= start= gates= door= heart= beads= big= strings= bubbles=」、とる たびに
+##             「PICK t= m= side= ship= big= n=」、おわりに 1 行「BEADS t=（ついた 秒）got=とった/ぜんぶ big= strings=ぜんぶ とれた ひも/ひも
+##             lane_changes= per10s=（のって いる 10 秒あたり）gap_max=（とらなかった いちばん 長い 秒）sec_changed= falls= bumps= saves= …」
+##             （はかりかたは tests/bead_stats.gd）
+##   --look  しょくどうの 見た目の くらべ：つぶ・大きい つぶ・あわを よこに ならべた コース（tests/bead_view.gd の look_course。
+##             かたまり なし）に さしかえ、--out の 絵 1 まいごとに「LOOK m= bead=(x,y,r) big=… bubble=… floor=(x,y) file=」
+##   --cam-log  しょくどうの カメラの 合格の 数（tests/bead_view.gd）：1 秒ごとに「CAMV t= m= side= ship_top= y1s= above= span= vis= next_px= ring= pad=」、
+##             おわりに「CAM END frames= above_min= span_min= vis3=（つぶが 3 つ いじょう 見えた コマ）/コマ ring_min= pad_min= end_h= end_pitch= end_dist=」
+##             （はかるのは なみに のって いて、カメラが 上がって いる あいだ。ring・pad は ずっと。end_* は ついた ときの カメラ）
+##   --slow  しょくどうの おそい 子（キーを 入れる）：自動操縦の ねらい（peristalsis.pilot_side）を 0.8 秒 おくれて おい、
+##             よこは 5 m/s まで（キーを コマの 5/9 だけ おす）、ねらいは ±0.7 m（1.5 秒ごとに ひきなおす。数は tests/slow_pilot.gd。
+##             自分の 乱数：--seed=N で かえる）。--steps=none:45 --until-done と いっしょに。「ESO END」の 行の おわりに
+##             points=点/ぜんぶ marks=しるし barriers= spills=こぼした 回数 spilled=こぼした 点（--eso-log。どの 入力でも 出る）
 ##   --view-log[=秒]  はじめの この 秒（ない ときは 3）の あいだ、ピロリきんと かべの さいぼうの 画面の 四角を 書く（tests/view_box.gd）：
 ##             0.5 秒ごとに「VIEW t= kind name d= px= box= inside= hud= ship= clear=」、HUD の 札が かわったら「VIEW HUD」、おわりに
 ##             1 コマずつ 見た「VIEW BEST kind= px= t= name= sec56=」（画面の 中・札の 下で ない・船に かからない コマで いちばん 大きい 高さと、
 ##             そういう 56 px いじょうの まとが いた 秒）
 ##   --guide-seen  ひろい 場所の そうじゅうの てびきを もう おえた セーブで はじめる（1 話の 口で むきを かえて すすんだ 子：2 話より あとの
 ##             ふつうの ようす。つけないと まっさらな セーブで、てびきが ぜんぶ ひらいて 出る）
+##   --clear-at=秒,秒,…  --clear-shots と 同じだが、場面が おわって から この 秒の 絵を 撮る（clear_N.N.png。しょくどうに ついた ときの
+##             かぞえ：0.3 ＝ かずが のぼる とちゅう、1.2 ＝ しるし 1 つめ、2.2 ＝ ぜんぶ ともった あと）。さいごの 秒 ＋ 0.2 秒まで 見る
+##   --barrier-shots[=秒]  ねんえきの バリアを い（胃）で 見る（--set=barrier=2 と いっしょに）：--out の 下に、はじめの ひと場面の 絵
+##             （bar_start_0.20・0.45・0.75・1.10.png：場面の 秒。--episode=ep02:2 で：場所だけ だと はじめの 0.5 秒を またぐ）。この 秒（ない ときは 3.2）に 船を スタートに いちばん 近い いけの ふちの 2.5 m
+##             手前に いけへ 向けて 置く（--steps の ↑ で 入る）。入って 0.5 秒（bar_pool_0.50.png：緑の あわ）、つかう 1 コマ 前
+##             （bar_use_before.png）、つかって 0.05・0.20・0.45・1.00 秒（bar_use_0.05.png…）、ピコの ひとことが 出て 0.3 秒（bar_say.png）。
+##             行：「BARRIER t= n= why=」（かずが かわった）・「BARV t= rings= open= ring=WxH ship=WxH box= hearts=」（0.25 秒ごと）
 ## 出力：「TRACE t= step= pos= hyaw= cyaw= ...」と、HUD に 出た 文「SAY t= ...」（hyaw ＝ 船の 向き、cyaw ＝ カメラの 向き。どちらも 度。0 ＝ -Z、ひだりまわりが ＋）
 
 var _stage := "mouth"
@@ -130,6 +154,14 @@ var _fl_still := 0.0
 var _fl_still_sum := 0.0
 var _fl_hp := {}
 var _t := 0.0   # ラムダは ローカル変数を 値で つかむので、時間は メンバに おく
+var _bead_log := false
+var _bead_stats: RefCounted = null
+var _cam_log := false
+var _look := false
+var _cam_view: RefCounted = null
+var _cam_next := 1.0
+var _cam_sum := {"frames": 0, "above_min": INF, "span_min": INF, "vis3": 0, "ring_min": INF, "pad_min": INF}
+var _slow := false
 
 
 func _ready() -> void:
@@ -226,10 +258,36 @@ func _ready() -> void:
 		elif a == "--beat-usual":
 			_beat_usual = true
 			_goal_open = true
+		elif a == "--mock-beads":
+			# カメラの 見本：船の レーン（まんなか）と みぎの レーンに、つぶを 6 m おきに ずっと ならべる
+			_sets["course"] = BeadView.mock_course()
+		elif a == "--old-cam":
+			_sets["wave_cam"] = 0.0
+		elif a == "--bead-log":
+			_bead_log = true
+		elif a == "--cam-log":
+			_cam_log = true
+		elif a == "--look":
+			_look = true
+			_sets["course"] = BeadView.look_course()
+			_sets["lumps"] = 0
+		elif a == "--slow":
+			_slow = true
 		elif a.begins_with("--view-log"):
 			_view_log = float(a.substr(11)) if a.length() > 11 else 3.0
 		elif a == "--guide-seen":
 			_guide_seen = true
+		elif a.begins_with("--barrier-shots"):
+			_bar_shots = true
+			if a.length() > 16:
+				_bar_go = float(a.substr(16))
+		elif a.begins_with("--clear-at="):
+			_clear_shots = true
+			_until_done = true
+			_clear_due = []
+			for v in a.substr(11).split(",", false):
+				_clear_due.append(float(v))
+			_clear_len = maxf(1.3, float(_clear_due[-1]) + 0.2)
 	for s in steps.split(",", false):
 		var kv := s.split(":")
 		_steps.append({"keys": kv[0].split("+", false), "sec": float(kv[1]) if kv.size() > 1 else 1.0, "name": s})
@@ -366,6 +424,8 @@ func _ready() -> void:
 				Autopilot.drive(lvl, get_tree())
 			if _child and is_instance_valid(lvl):
 				_child_step(lvl, p)
+			if _slow and is_instance_valid(lvl):
+				_slow_step(lvl, p)
 			await get_tree().physics_frame
 			if _fight_log and is_instance_valid(lvl):
 				_fight_step(t + get_physics_process_delta_time(), lvl, p, st["keys"])
@@ -393,17 +453,23 @@ func _ready() -> void:
 					_fin_due.pop_front()
 			if _pick_log and is_instance_valid(lvl):
 				_pick_step(t, lvl, p)
+			if _bead_log and is_instance_valid(lvl):
+				_bead_step(get_physics_process_delta_time(), lvl)
+			if _cam_log and is_instance_valid(lvl):
+				_cam_step(t + get_physics_process_delta_time(), lvl)
 			if _ride_log and is_instance_valid(lvl):
 				_ride_step(t + get_physics_process_delta_time(), lvl, p)
 			if _beat_log and is_instance_valid(lvl):
 				await _beat_step(t, lvl)
 			if _view_log > 0.0 and is_instance_valid(lvl) and t <= _view_log + 0.001:
 				_view_step(t + get_physics_process_delta_time(), lvl)
+			if _bar_shots and is_instance_valid(lvl):
+				await _bar_step(t + get_physics_process_delta_time(), lvl, p)
 			if _big_log and is_instance_valid(lvl) and t >= _big_next:
 				_big_next = t + 0.25
 				_big_step(t, lvl, p)
 			if _until_done and (not is_instance_valid(lvl) or lvl.finished):
-				if _clear_shots and is_instance_valid(lvl) and (_clear_t0 < 0.0 or t < _clear_t0 + 1.3):
+				if _clear_shots and is_instance_valid(lvl) and (_clear_t0 < 0.0 or t < _clear_t0 + _clear_len):
 					if _clear_t0 < 0.0:
 						_clear_t0 = t
 					await _clear_step(t - _clear_t0, lvl)
@@ -443,6 +509,8 @@ func _ready() -> void:
 			var file := _out.path_join("%02d_%s.png" % [n, st["name"].replace(":", "_").replace("+", "_")])
 			img.save_png(file)
 			print("saved " + file)
+			if _look and is_instance_valid(lvl):
+				print(BeadView.look_line(lvl) + " file=" + file.get_file())
 		n += 1
 	if done_t >= 0.0:
 		print("DONE t=%.2f %s" % [done_t, _peri_text(lvl) if is_instance_valid(lvl) else ""])
@@ -468,7 +536,14 @@ func _ready() -> void:
 		print("PICK END max_h=%.1f max_h_opaque=%.1f min_take_dc=%.2f min_take_dn=%.2f takes=%d max_h_a09=%.1f rim_pop=%d max_h_far09=%.1f" % [_pk_max_h, _pk_max_h_opaque, _pk_min_dc, _pk_min_dn, _pk_takes, _pk_max_h_09, _pk_rim_pop, _pk_max_h_far09])
 	if _eso_log and is_instance_valid(lvl) and lvl.get("peristalsis") != null:
 		var pe = lvl.peristalsis
-		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result])
+		print("ESO END t=%.2f gates=%s falls=%d bumps=%d saves=%d shoves=%d rims=%d result=%s points=%d/%d marks=%s barriers=%d spills=%d spilled=%d" % [t, pe.gates_text(), pe.falls, pe.bumps, pe.saves, pe.shoves, pe.rim_bumps, lvl.pass_result,
+			pe.points, pe.points_max, "/".join(pe.marks.map(func(m): return str(m))), pe.barriers, pe.spills, pe.spilled])
+	if _bead_log and _bead_stats != null:
+		print(_bead_stats.line())
+	if _cam_log and is_instance_valid(lvl):
+		var fc = lvl.camera
+		print("CAM END frames=%d above_min=%.0f span_min=%.0f vis3=%d/%d ring_min=%.2f pad_min=%.2f end_h=%.2f end_pitch=%.1f end_dist=%.2f" % [_cam_sum["frames"], _cam_sum["above_min"],
+			_cam_sum["span_min"], _cam_sum["vis3"], _cam_sum["frames"], _cam_sum["ring_min"], _cam_sum["pad_min"], fc._cur_height, rad_to_deg(fc._cur_pitch), fc._cur_distance])
 	print("TRACE DONE")
 	SaveData.set_setting("touch", "auto")
 	var d := DirAccess.open("user://")
@@ -1122,6 +1197,7 @@ func _finale_close(t: float) -> void:
 var _clear_t0 := -1.0
 var _clear_next := 0.0
 var _clear_due := [0.1, 0.5, 1.2]
+var _clear_len := 1.3   # 場面が おわって から 見る 秒（--clear-at で のびる）
 func _clear_step(dt: float, lvl) -> void:
 	var hud = Game.hud
 	if dt >= _clear_next - 0.0001:
@@ -1483,6 +1559,70 @@ func _beat_end(t: float, lvl) -> void:
 	print("BEAT SUM start=%.2f end=%.2f rams=%d shots=%d hurt=%d" % [_bt_start, _bt_end, _bt_rams, _bt_shots, _bt_hurt])
 
 
+## --bead-log：つぶ あつめの 記録（はかるのは tests/bead_stats.gd。smoke.gd と 同じ もの）
+func _bead_step(dt: float, lvl) -> void:
+	var peri = lvl.get("peristalsis")
+	if peri == null:
+		return
+	if _bead_stats == null:
+		_bead_stats = BeadStats.new()
+		var gs: Array = []
+		for g in peri.gates:
+			gs.append("%.0f" % float(g["prog"]))
+		var hz: Array = []
+		for z in peri.heart_zones:
+			hz.append("%.0f-%.0f" % [z.x, z.y])
+		var b = peri.beads
+		print("COURSE total=%.1f start=%.1f gates=%s door=%.1f heart=%s speed=%.0f step=%d beads=%d big=%d strings=%d bubbles=%d lumps=%d" % [
+			lvl.path.total, lvl.path.progress_at(lvl.player.global_position), ",".join(gs), float(peri._cardia.get("prog", -1.0)), ",".join(hz),
+			peri.speed, peri.step, b.count if b != null else 0, b.big_count if b != null else 0, b.strings.size() if b != null else 0,
+			peri.bubbles.size(), peri.lumps.size()])
+		if b != null:
+			b.taken.connect(func(it: Dictionary):
+				var pp: float = lvl.path.progress_at(lvl.player.global_position)
+				print("PICK t=%5.2f m=%.1f side=%.1f ship=%.2f big=%s n=%d" % [_t, it["m"], it["side"], peri._side_of(lvl.player.global_position, pp), it["big"], b.got + b.big_got]))
+	_bead_stats.step(dt, lvl)
+
+
+
+## --cam-log：しょくどうの カメラの 合格の 数（はかるのは tests/bead_view.gd。smoke.gd と 同じ もの）
+func _cam_step(t: float, lvl) -> void:
+	var peri = lvl.get("peristalsis")
+	if peri == null or lvl.finished:
+		return
+	if _cam_view == null:
+		_cam_view = BeadView.new()
+	var cam: Camera3D = lvl.get_viewport().get_camera_3d()
+	# わ・ふくらみとの すきまは 毎コマ（1 秒ごとの コマの あいだに 入って 出る ことが ある）
+	_cam_sum["ring_min"] = minf(_cam_sum["ring_min"], _cam_view.ring_gap(peri, cam.global_position))
+	_cam_sum["pad_min"] = minf(_cam_sum["pad_min"], _cam_view.pad_gap(peri, cam.global_position))
+	if t < _cam_next:
+		return
+	_cam_next += 1.0
+	var f: Dictionary = _cam_view.frame(lvl)
+	var pp: float = lvl.path.progress_at(lvl.player.global_position)
+	var counted: bool = peri.riding and (lvl.camera.ride > 0.99 or peri.wave_cam == 0.0)
+	print("CAMV t=%5.2f m=%5.1f side=%5.2f ship_top=%.0f y1s=%.0f above=%.0f span=%.0f vis=%d next_px=%.0f ring=%.2f pad=%.2f%s" % [t, pp, peri._side_of(lvl.player.global_position, pp),
+		f["ship_top"], f["y_1s"], f["above"], f["span"], f["visible"], f["next_px"], f["ring"], f["pad"], "" if counted else " (not counted)"])
+	if counted:
+		_cam_sum["frames"] += 1
+		if f["y_1s"] != INF:
+			_cam_sum["above_min"] = minf(_cam_sum["above_min"], f["above"])
+		_cam_sum["span_min"] = minf(_cam_sum["span_min"], f["span"])
+		if int(f["visible"]) >= 3:
+			_cam_sum["vis3"] += 1
+
+
+## --slow：しょくどうの おそい 子（tests/slow_pilot.gd。テストの _check_eso_players と 同じ もの）
+const SlowPilot := preload("res://tests/slow_pilot.gd")
+var _slow_pilot: SlowPilot = null
+
+func _slow_step(lvl, _p) -> void:
+	if _slow_pilot == null:
+		_slow_pilot = SlowPilot.new(_seed if _seed >= 0 else 1)
+	_slow_pilot.step(lvl, get_physics_process_delta_time())
+
+
 # ---------------------------------------------------------------- --view-log（はじめの 画面の まとの 大きさ）
 const ViewBox := preload("res://tests/view_box.gd")
 var _view_log := 0.0
@@ -1511,3 +1651,88 @@ func _view_step(t: float, lvl) -> void:
 		_view_next = t + 0.5
 		for it in items:
 			print(ViewBox.line(t, it))
+
+
+# ---------------------------------------------------------------- --barrier-shots
+var _bar_shots := false
+var _bar_go := 3.2
+var _bar_due: Array = [[0.2, "start_0.20"], [0.45, "start_0.45"], [0.75, "start_0.75"], [1.1, "start_1.10"]]   # [秒, なまえ]
+var _bar_placed := false
+var _bar_n := -1
+var _bar_in := -1.0
+var _bar_next := 0.0
+var _bar_hooked := false
+var _bar_prev: Image = null
+
+func _bar_shot(name: String) -> void:
+	if _out == "":
+		return
+	await RenderingServer.frame_post_draw
+	var file := _out.path_join("bar_%s.png" % name)
+	get_viewport().get_texture().get_image().save_png(file)
+	print("saved " + file)
+
+
+func _bar_step(t: float, lvl, p) -> void:
+	if not _bar_hooked:
+		_bar_hooked = true
+		_bar_n = p.barriers
+		lvl.barrier_changed.connect(func(n: int, why: String): print("BARRIER t=%.2f n=%d why=%s" % [_t, n, why]))
+		Game.said.connect(func(text: String):
+			if text == lvl.BARRIER_SAVED_SAY:
+				_bar_due.append([_t + 0.3, "say"]))
+	# いけへ：スタートに いちばん 近い いけの ふちの 2.5 m 手前に、いけへ 向けて 置く
+	if not _bar_placed and t >= _bar_go:
+		_bar_placed = true
+		var best: HazardPool = null
+		for n in lvl.get_children():
+			if n is HazardPool and (best == null or (n.global_position - lvl.spawn_point).length() < (best.global_position - lvl.spawn_point).length()):
+				best = n
+		if best != null:
+			var d: Vector3 = lvl.spawn_point - best.global_position
+			d.y = 0.0
+			d = d.normalized()
+			p.global_position = best.global_position + d * (best.radius + 2.5) + Vector3.UP * 1.2
+			p.velocity = Vector3.ZERO
+			p.heading = -d
+			lvl.camera.snap_to_target()
+			print("BARRIER PLACE t=%.2f pool r=%.1f" % [t, best.radius])
+	if p.pool_time > 0.0 and _bar_in < 0.0:
+		_bar_in = t
+		_bar_due.append([t + 0.5, "pool_0.50"])
+	# つかう 1 コマ 前の 絵：いけの 中に いる あいだ 毎コマ 画面を とって おき、かずが へった コマに 書き出す
+	if _out != "" and _bar_in >= 0.0 and p.barriers == _bar_n and p.barriers > 0 and p.pool_time > 0.8:
+		await RenderingServer.frame_post_draw
+		_bar_prev = get_viewport().get_texture().get_image()
+	if p.barriers < _bar_n:
+		if _bar_prev != null and _out != "":
+			_bar_prev.save_png(_out.path_join("bar_use_before.png"))
+			_bar_prev = null
+		for q in [[0.05, "use_0.05"], [0.2, "use_0.20"], [0.45, "use_0.45"], [1.0, "use_1.00"]]:
+			_bar_due.append([t + float(q[0]), "%s_left%d" % [q[1], p.barriers]])
+	_bar_n = p.barriers
+	for q in _bar_due.duplicate():
+		# はじめの ひと場面の 絵は 場面の 秒（lvl.elapsed）で（場所だけの ときは はじまって 0.5 秒 まって から ここへ 来る：--episode=ep02:2 で）
+		var now: float = lvl.elapsed if String(q[1]).begins_with("start_") else t
+		if now >= float(q[0]) - 0.0001:
+			_bar_due.erase(q)
+			await _bar_shot(String(q[1]))
+	if t >= _bar_next:
+		_bar_next = t + 0.25
+		var sb: ShipBarrier = ShipBarrier.of(p, false)
+		var hud = Game.hud
+		var rects: Dictionary = hud.hud_rects()
+		var ring := Rect2()
+		var cam := get_viewport().get_camera_3d()
+		if sb != null and sb.count() > 0 and cam != null:
+			var rn: MeshInstance3D = sb.get_node_or_null("Ring%d" % sb.count())
+			if rn != null:
+				var tm := rn.mesh as TorusMesh
+				var r := (tm.inner_radius + tm.outer_radius) * 0.5
+				for i in 24:
+					var a := TAU * i / 24.0
+					var pp := cam.unproject_position(rn.global_transform * Vector3(cos(a) * r, 0.0, sin(a) * r))
+					ring = Rect2(pp, Vector2.ZERO) if i == 0 else ring.expand(pp)
+		var sr: Rect2 = hud.ship_rect()
+		print("BARV t=%.2f rings=%d open=%.2f ring=%.0fx%.0f ship=%.0fx%.0f box=%s hearts=%d" % [t, sb.count() if sb != null else 0, sb.openness() if sb != null else 0.0,
+			ring.size.x, ring.size.y, sr.size.x, sr.size.y, str(rects.get("barrier", "-")), p.hearts])

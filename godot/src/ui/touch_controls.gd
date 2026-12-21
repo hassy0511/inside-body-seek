@@ -53,8 +53,12 @@ const PULSE_SCALE := 0.14        # いちばん ふくらんだ とき 1.14 倍
 const PULSE_HZ := 1.6
 const PULSE_RING := 12.0         # 黄色い わの ふとさ px
 ## ゴースト：スティックを はじめて うごかすまで（stick_used。この あそびの あいだ ずっと おぼえる）、手本の まるが いえから
-## GHOST_DIST px すべって うすく なる（GHOST_SEC 秒で 1 回）。なみの しょくどうは よこ（↑ が きかない）
+## GHOST_DIST px すべって うすく なる（GHOST_SEC 秒で 1 回）。なみの しょくどうは よこ（↑ が きかない）。
+## なみの しょくどうでは のる たびに 出す：その 回に よこへ うごかす まで（_ride_used。ほかの 場所で ↑ を おして stick_used に
+## なった 子にも、よこの 手本を もう いちど 見せる）
 var stick_used := false
+var _ride_used := false          # この 回の なみの しょくどうで よこへ うごかした
+var _ride_id := 0                # その 場面（Level）の 番号
 var ghost_on := false            # いま 出して いる（テストが 見る）
 var _ghost_t := 0.0
 var ghost_dir := Vector2.UP
@@ -87,9 +91,16 @@ func _process(delta: float) -> void:
 		for a in ["move_left", "move_right", "move_up", "move_down"]:
 			if Input.is_action_pressed(a):
 				stick_used = true
-	var g := playing and not stick_used and _stick_touch < 0
+	var wave: bool = playing and lvl.get("peristalsis") != null
+	if wave:
+		if lvl.get_instance_id() != _ride_id:
+			_ride_id = lvl.get_instance_id()
+			_ride_used = false
+		if not _ride_used and (Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right")):
+			_ride_used = true
+	var g := playing and _stick_touch < 0 and (not _ride_used if wave else not stick_used)
 	if g:
-		ghost_dir = Vector2.RIGHT if lvl.get("peristalsis") != null else Vector2.UP
+		ghost_dir = Vector2.RIGHT if wave else Vector2.UP
 		_ghost_t = fmod(_ghost_t + delta, GHOST_SEC)
 	if g != ghost_on or g:
 		ghost_on = g

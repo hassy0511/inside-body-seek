@@ -301,7 +301,8 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 				var place: String = EpisodeDB.get_episode(ep_id)["scenes"][num]["place"]
 				var tier := int(f.substr(4))
 				var kind := "saliva" if place == "mouth" else "wave"
-				SaveData.record_pass(ep_id, num, {"kind": kind, "tier": tier, "value": [0, 1, 3][tier - 1]})
+				# しょくどう（wave）の value は 点（tier ＝ バリア ＋ 1：0・1・2 まいの 点の 例）。口（saliva）は ひろった しずく
+				SaveData.record_pass(ep_id, num, {"kind": kind, "tier": tier, "value": ([20, 45, 82] if kind == "wave" else [0, 1, 3])[tier - 1]})
 		Game.start_episode(ep_id, "hop", num, guess)
 		if who != "":
 			# ほかの 患者の 地図で 見る（+as_kenta など。まだ その 患者の 話が 無くても 地図の 形を 見られる）

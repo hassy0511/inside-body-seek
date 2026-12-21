@@ -131,6 +131,8 @@ func on_player_stay(player: Node, _delta: float) -> void:
 	if _steam_cd <= 0.0 and player is Node3D:
 		_steam_cd = STEAM_EVERY
 		_steam((player as Node3D).global_position)
+	if player.has_method("pool_fizz"):
+		player.pool_fizz()   # ねんえきの バリアが あれば 緑の あわ（入った コマから。ハートが へる 前に「はたらいて いる」が 見える）
 	# しらせ：本当に 出た ときだけ 6 秒 まつ。出せなかったら（物語の 文の hold）つぎの フレームで また ためす
 	if _warn_cd <= 0.0:
 		_warn_shown = false

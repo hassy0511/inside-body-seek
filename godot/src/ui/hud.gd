@@ -48,6 +48,14 @@ const MSG_SEP := 14
 const MSG_TEXT := 30
 const MSG_EDGE := 26.0       # 画面の 下・よこの すきま
 const MSG_SHIP_PAD := 8.0    # 船の 四角（船の まわり 1.4 m の はこ。かげまで 入る）から これだけ はなす。大きく すると 下の まんなかが すぐ ふさがり、せまく 背の 高い ふきだしに なる
+## なみの しょくどう（Level.msg_sticky()）の ふきだし：えらんだ 置き場から うごかない（ふさがった ときだけ うつす）。
+## ・置き場を えらぶ ときは、船が よこに うごける はば ぜんぶ（Level.ship_sweep_rect()。よこに MSG_RIDE_SIDE の よゆう）と 前の 道から
+##   MSG_RIDE_ROOM よけいに はなす（えらんだ あと すぐ ふさがる ところを えらばない）。札の すぐ 下の 置き場は 使わない
+## ・行が へる ひろい はばを 先に ためす（上の 置き場は 題の 下 y 108 から 前の 道 y 241〜 まで：2 行の ふきだし（139 px）は 道に ふれる）
+## ・場面の はじめは 船が 下に 大きく うつって いるので、はじめの ひとことは 上の 置き場（題の 下）に 出る。船が 上がった あとの
+##   ひとことは 下の まんなかに 出る（よゆうを つけて えらぶので、なみに のった 船の 四角から 9 px いじょう 下。テストが 6 px を 見る）
+const MSG_RIDE_ROOM := 8.0
+const MSG_RIDE_SIDE := 40.0   # 船の うごける はばの よこの よゆう（はばは はかる ときで 380〜453 px と かわる）
 const MSG_MOVE_SEC := 0.12
 const MSG_STAY_SEC := 1.5    # よけた あと、あいて いる かぎり この 秒は その ままに する
 var _msg_since_move := 0.0
@@ -115,8 +123,9 @@ func _ready() -> void:
 
 	_heart_box = Control.new()
 	_heart_box.position = Vector2(24, 20)
-	_heart_box.custom_minimum_size = Vector2(200, 60)
-	_heart_box.size = Vector2(200, 60)
+	# はばは 白い 板（HEART_PLATE 172）＋ 4 px。前は 200：板の 右の 24 px も ハートの 四角だった（右に バリアの しるしの 箱が つく）
+	_heart_box.custom_minimum_size = Vector2(176, 60)
+	_heart_box.size = Vector2(176, 60)
 	_heart_box.draw.connect(_draw_hearts)
 	_heart_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_heart_box)
@@ -291,6 +300,8 @@ func bind_level(l: Node) -> void:
 		_title_face.visible = true
 	l.missions_changed.connect(_refresh_missions)
 	l.hearts_changed.connect(_on_hearts)
+	if l.has_signal("barrier_changed"):
+		l.barrier_changed.connect(_on_barrier)
 	_refresh_missions()
 	_fit_title()
 
@@ -618,6 +629,15 @@ func _focus_under_missions(delta: float) -> bool:
 	return _focus_hold > 0.0
 
 
+## ふきだしと カードの しらせを 置かない 四角（Level.track_rect()：なみの しょくどうの 船の 前の 道。つぶが ここから くる）。
+## 見て ほしい もの（focus_box）と ちがって、題と ミッションの わくは 消さない（道は いつも ある：わくが ずっと 消える）
+var _track_now := Rect2()
+func track_box() -> Rect2:
+	if level == null or not is_instance_valid(level) or not level.has_method("track_rect"):
+		return Rect2()
+	return level.track_rect()
+
+
 ## 見て ほしい ものの 画面の 四角：出て いる 大きい むしばきん（Level.focus_rect()）に、その むしばきんの「おわりの 絵」の 四角
 ## （Enemy.finale_box()：顔と、やっつけた ときに ぽん！の わが ひろがる ところ）と、やっつけた ぽん！の わ（enemy.gd が
 ## グループ focus_fx に 入れる。わの 半径 "focus_r" m）を 足す。出て いる あいだから ぽん！まで わくと 題を どけた まま
@@ -687,6 +707,7 @@ func _process(delta: float) -> void:
 	if _banner != null or _party_waiting or _finish_done:
 		_clear_panel_tick(delta)
 	_focus_now = focus_box()
+	_track_now = track_box()
 	if _banner == null and not _party_waiting:
 		_title_tick(_focus_now, delta)
 	if _banner == null and not _party_waiting and not _finish_done and _mission_panel.visible:
@@ -730,6 +751,7 @@ func _process(delta: float) -> void:
 			if float(_row_pop[i]) > POP_SEC:
 				_row_pop.erase(i)
 		_mission_panel.queue_redraw()
+	_barrier_box_tick(delta)
 	# ハートが へった あと
 	if _hurt_t >= 0.0:
 		_hurt_t += delta
@@ -880,6 +902,10 @@ func msg_live_lines() -> int:
 	return int(ceil(h / f.get_height(MSG_TEXT) - 0.01))
 
 
+func _msg_sticky() -> bool:
+	return level != null and is_instance_valid(level) and level.has_method("msg_sticky") and level.msg_sticky()
+
+
 ## ふきだしを 置ける ところ（この 順に えらぶ）：下の まんなか・下の ひだり・下の みぎ・上の まんなか・上の ひだり・上の みぎ・
 ## ミッションの わくの すぐ 下・ひだり上の 札の すぐ 下・ひだりの まんなか・みぎの まんなか（上は 題と ポーズの ボタンの 下）
 func _msg_spots(s: Vector2) -> Array[Vector2]:
@@ -937,7 +963,7 @@ func _msg_tiers() -> Array:
 	var out: Array = []
 	for lvl in 3:
 		var cap := cap1 if lvl == 0 else cap2
-		var ws: Array = [0.0] + wide
+		var ws: Array = (wide + [0.0]) if _msg_sticky() else ([0.0] + wide)   # なみの 場面：行が へる ひろい はばが 先
 		for w in MSG_NARROW:
 			if w < base and _lines_at(tx, w) <= cap:
 				ws.append(w)
@@ -966,21 +992,31 @@ func _place_msg(instant: bool) -> void:
 	if ship.has_area():
 		for lvl in 3:
 			sets[lvl].append(ship.grow(MSG_SHIP_PAD))
-	# 見て ほしい もの（話の おわりの 大きい むしばきんと ぽん！。focus_box）も 船と 同じに よける
+	# 見て ほしい もの（話の おわりの 大きい むしばきんと ぽん！。focus_box）も 船と 同じに よける。
+	# 出した コマ（instant）は いまの 四角を 読みなおす（場面の はじめの ひとことは、この コマの _process より 前に 出る：
+	# なみの しょくどうで 1 コマ 船の 前の 道に かかった）
+	if instant:
+		_focus_now = focus_box()
+		_track_now = track_box()
 	var focus := _focus_now
 	if focus.has_area():
 		for lvl in 3:
 			sets[lvl].append(focus.grow(MSG_SHIP_PAD))
+	# なみの しょくどうの 船の 前の 道（つぶが くる ところ）にも 置かない
+	if _track_now.has_area():
+		for lvl in 3:
+			sets[lvl].append(_track_now.grow(MSG_SHIP_PAD))
 	var hr := hud_rects()
 	for k in hr:
-		# ほしは とんで いく とちゅう：よけると ふきだしが ちらちら 動く（ほしは ふきだしを よけて 出る）
-		if k == "pico" or String(k).begins_with("sparkle"):
+		# ほしは とんで いく とちゅう：よけると ふきだしが ちらちら 動く（ほしは ふきだしを よけて 出る）。
+		# しょくどうの「バリア Nまい！」の ふだ（1 秒）も 同じ：ふだの ほうが ふきだしを よけて 出る（peristalsis.gd の _place_placard）
+		if k == "pico" or k == "placard" or String(k).begins_with("sparkle"):
 			continue
 		sets[0].append(hr[k])
 		if k in ["clear"]:
 			sets[1].append(hr[k])
 			sets[2].append(hr[k])
-		elif k in ["hearts", "title", "pause", "stick", "action", "dash", "guide"]:
+		elif k in ["hearts", "barrier", "title", "pause", "stick", "action", "dash", "guide"]:
 			sets[1].append(hr[k])
 	var chip := card_chip()
 	var tiers := _msg_tiers()
@@ -998,20 +1034,44 @@ func _place_msg(instant: bool) -> void:
 	_set_under_spots(hr, chip_rect, view)
 	# いまの ところが あいて いる あいだは、よけた ところから すぐには もどらない（船が 見えたり かくれたり する ときに
 	# ふきだしが いったり きたり しない）。船が 画面に いない ときも 動かない
+	# なみの しょくどう（Level.msg_sticky()）では、いまの ところが あいて いる かぎり ずっと 動かない：よい 置き場が あいても
+	# もどらない（船が レーンを かえる たびに ふきだしが いったり きたり した：よこへ うごかす 子は 6.5 秒に 5〜7 か所）
 	_msg_since_move += get_process_delta_time()
-	if not instant and _msg_panel.visible and _msg_rank >= 0 and (_msg_since_move < MSG_STAY_SEC or not ship.has_area()):
+	if not instant and _msg_panel.visible and _msg_rank >= 0 and (_msg_since_move < MSG_STAY_SEC or not ship.has_area() or _msg_sticky()):
 		var cur := Rect2(_msg_panel.position, _msg_panel.size)
 		var lvl_now: int = tiers[_msg_rank / 100][1] if _msg_rank / 100 < tiers.size() else 2
 		if _rect_free(cur, sets[lvl_now], view):
 			return
-	var got := _pick_msg(tiers, sets, view, 2)
+	# なみの しょくどう：えらぶ ときだけ、船が よこに うごける はば ぜんぶと 前の 道を よゆうを つけて よける
+	var pick_sets := sets
+	if _msg_sticky():
+		pick_sets = [sets[0].duplicate(), sets[1].duplicate(), sets[2].duplicate()]
+		# 船の 帯：よこは 船が うごける はば ぜんぶ、たては いまの 船の 四角。前の 道も 同じ よこの はばに ひろげる
+		# （船が レーンを かえると、カメラが 半分 ついて いって 前の 道も 画面の 中で よこに うごく）
+		var sweep: Rect2 = level.ship_sweep_rect() if level.has_method("ship_sweep_rect") else Rect2()
+		if sweep.has_area() and ship.has_area():
+			var room := MSG_SHIP_PAD + MSG_RIDE_ROOM
+			var x0 := minf(sweep.position.x, ship.position.x) - MSG_RIDE_SIDE
+			var x1 := maxf(sweep.end.x, ship.end.x) + MSG_RIDE_SIDE
+			var bands: Array = [Rect2(x0, ship.position.y, x1 - x0, ship.size.y).grow(room)]
+			if _track_now.has_area():
+				var tx0 := minf(x0, _track_now.position.x)
+				var tx1 := maxf(x1, _track_now.end.x)
+				bands.append(Rect2(tx0, _track_now.position.y, tx1 - tx0, _track_now.size.y).grow(room))
+			for lvl in 3:
+				pick_sets[lvl].append_array(bands)
+	var got := _pick_msg(tiers, pick_sets, view, 2)
 	if chip_hidden and (int(got[0]) < 0 or int(tiers[int(got[0]) / 100][1]) >= 2):
 		# かくれた しらせを よけると 段 0・1 に 置く ところが 無い（船が 画面いっぱい など）：しらせは 無い ものと して
 		# えらびなおす（しらせの ほうが まつ。前は ここで ふきだしと しらせが かさなった）
 		sets[0].erase(chip_rect)
 		sets[1].erase(chip_rect)
+		pick_sets[0].erase(chip_rect)
+		pick_sets[1].erase(chip_rect)
 		_set_under_spots(hr, Rect2(), view)
-		got = _pick_msg(tiers, sets, view, 2)
+		got = _pick_msg(tiers, pick_sets, view, 2)
+	if int(got[0]) < 0 and pick_sets != sets:
+		got = _pick_msg(tiers, sets, view, 2)   # よゆうを つけると どこにも 入らない：いつもの よけかたで
 	var pick := int(got[0])
 	var pick_w := float(got[1])
 	var pick_pos: Vector2 = got[2]
@@ -1029,6 +1089,8 @@ func _place_msg(instant: bool) -> void:
 				var a := r.intersection(ship.grow(MSG_SHIP_PAD)).get_area() * 1000.0 if ship.has_area() else 0.0
 				if focus.has_area():
 					a += r.intersection(focus.grow(MSG_SHIP_PAD)).get_area() * 1000.0
+				if _track_now.has_area():
+					a += r.intersection(_track_now.grow(MSG_SHIP_PAD)).get_area() * 10.0
 				for h in sets[1]:
 					a += r.intersection(h).get_area()
 				if a < best - 0.5:
@@ -1048,6 +1110,11 @@ func _set_under_spots(hr: Dictionary, chip_rect: Rect2, view: Rect2) -> void:
 			_spot_under_l = maxf(_spot_under_l, (hr[k] as Rect2).end.y + MSG_UNDER_GAP)
 	if chip_rect.has_area() and chip_rect.position.x < view.size.x * 0.25:
 		_spot_under_l = maxf(_spot_under_l, chip_rect.end.y + MSG_UNDER_GAP)
+	# なみの しょくどうでは 使わない：札の すぐ 下（y 170〜266）は 船の 前の 道（上の はしが y 241〜309 を うごく）に
+	# 1 秒も しない うちに ふさがれる（はかった：ここへ にげた ふきだしが 0.36 秒で また うつった）
+	if _msg_sticky():
+		_spot_under_r = -1.0
+		_spot_under_l = -1.0
 
 
 ## よい じゅんに ためして、さいしょに あいて いた ところ：[rank（無ければ −1）, はば, 位置]。max_lvl より 上の 段は ためさない。
@@ -1444,7 +1511,8 @@ func _chip_fade_in(chip: Control) -> void:
 func _chip_tick(delta: float) -> void:
 	_chip_below_readout(_chip)   # よみだしは あとから できたり 2 だんに なったり する
 	if _chip_blocked or (_msg_panel.visible and _chip.get_global_rect().intersects(msg_rect())) \
-			or (_focus_now.has_area() and _chip.get_global_rect().intersects(_focus_now.grow(8.0))):
+			or (_focus_now.has_area() and _chip.get_global_rect().intersects(_focus_now.grow(8.0))) \
+			or (_track_now.has_area() and _chip.get_global_rect().intersects(_track_now.grow(8.0))):
 		var was := _chip_blocked
 		_chip_blocked = not _place_chip(_chip)
 		if _chip_blocked and not was:
@@ -1499,6 +1567,8 @@ func _place_chip(chip: Control) -> bool:
 	# 見て ほしい もの（focus_box：1 話の おわりの むしばきん・3 話の おわりの むれと なかま）にも かけない
 	if _focus_now.has_area():
 		avoid.append(_focus_now.grow(8.0))
+	if _track_now.has_area():
+		avoid.append(_track_now.grow(8.0))
 	# いつもの ところ（よみだしが あとから できた・2 だんに なった ときは その 下：_chip_below_readout と 同じ きまり）
 	var home := Vector2(_chip_home.x, maxf(_chip_home.y, _readout_floor()))
 	var cands: Array[Vector2] = [home]
@@ -1546,7 +1616,7 @@ func _readout_floor() -> float:
 	if ro == null:
 		return -INF
 	var h := maxf(ro.size.y, ro.get_combined_minimum_size().y)
-	return ro.position.y + h * (1.0 + READOUT_PULSE * 0.5) + 8.0
+	return ro.position.y + h * (1.0 + _readout_pulse(ro) * 0.5) + 8.0
 
 
 ## しらせが 置く ところが 無くて かくれて まって いる（テストが 見る）
@@ -1559,7 +1629,12 @@ func card_chip() -> Control:
 	return _chip if _chip != null and is_instance_valid(_chip) and not _chip.is_queued_for_deletion() else null
 
 
-## しょくどうの「なみに のって ○ センチ」の わく（無ければ null）
+## よみだしが できごとで ふくらむ 分（よみだしの メタ "pulse"。無ければ READOUT_PULSE：口の だえきの よみだし）
+func _readout_pulse(ro: Control) -> float:
+	return float(ro.get_meta("pulse", READOUT_PULSE))
+
+
+## しょくどうの よみだし（つぶの 点・棒と バリアの しるし・だえきの しずく。peristalsis.gd が 足す）の わく（無ければ null）
 func ride_readout() -> Control:
 	var ro := get_node_or_null("RideReadout") as Control
 	return ro if ro != null and ro.visible and not ro.is_queued_for_deletion() else null
@@ -1578,7 +1653,21 @@ func hud_rects() -> Dictionary:
 	if ro != null:
 		# いちばん ふくらんだ ときの 大きさ（まんなかを 中心に ふくらむ）
 		var r := Rect2(ro.global_position, ro.size.max(ro.get_combined_minimum_size()))
-		out["readout"] = r.grow_individual(r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5, r.size.x * READOUT_PULSE * 0.5, r.size.y * READOUT_PULSE * 0.5)
+		var k := _readout_pulse(ro) * 0.5
+		out["readout"] = r.grow_individual(r.size.x * k, r.size.y * k, r.size.x * k, r.size.y * k)
+	# しょくどうの「バリア Nまい！」の ふだ（船の 上に 1 秒。peristalsis.gd が 足す）
+	var pl := get_node_or_null("RidePlacard") as Control
+	if pl != null and pl.visible and pl.modulate.a > 0.01 and not pl.is_queued_for_deletion():
+		out["placard"] = pl.get_global_rect()
+	# しょくどうに ついた ときの「かぞえ」（題の 下の まんなか。とった 点と バリア。peristalsis.gd が 足す）
+	if level != null and is_instance_valid(level) and level.get("peristalsis") != null:
+		var tr: Rect2 = level.peristalsis.tally_rect()
+		if tr.has_area():
+			out["tally"] = tr
+	# ねんえきの バリアの しるしの 箱（ハートの 板の 右。もって きた 場面だけ）
+	var br := barrier_rect()
+	if br.has_area():
+		out["barrier"] = br
 	if _banner != null:
 		out["clear"] = Rect2(get_global_rect().position + _banner.position, _banner.size)   # ふくらむ 前の 大きさ（さいごの 大きさ）
 	if _sparkles != null and _sparkle_t < SPARKLE_SEC:
@@ -1688,3 +1777,153 @@ func _draw_edge() -> void:
 ## いま ふちが 赤い か（テストが 見る）
 func edge_on() -> bool:
 	return _hurt_t >= 0.0 and _hurt_t <= EDGE_SEC
+
+
+# ---------------------------------------------------------------- ねんえきの バリアの しるし（ハートの 板の 右）
+## しょくどうで とって もって きた バリア（level.barrier_start まい）の しるし：ハートの 板の すぐ 右の 自分の 小さい 箱（"BarrierBox"）。
+## しるしの 形は しょくどうの よみだし・かぞえ・みちの ちずと 同じ（Peristalsis.draw_barrier_icon：緑の わ）。
+## ・はじめ：しるしが 1 つずつ 上から おちて きて はずむ（BARRIER_DROP_SEC。船の まわりの わと 同じ ときに：level.gd の BARRIER_AT）
+## ・いけの 中：のこって いる しるしが よこに ふるえる（バリアが はたらいて いる。船の わの あわと 同じ あいだ）
+## ・つかった：その しるしが ふくらんで 消え（BARRIER_POP_SEC）、灰色の わが のこる。ぜんぶ つかったら BARRIER_GONE_SEC 秒 あとに 箱ごと 消える
+## バリアを もって いない 場面では 箱を 作らない（HUD は 前の まま）。四角は hud_rects() の "barrier"。
+## しるしは 1 つずつ 子の Control（"Icon1"・"Pop1"…）：位置・大きさ・こさを テストが 読む
+const BARRIER_ICON := 36.0
+const BARRIER_GAP := 6.0
+const BARRIER_PAD := 8.0
+const BARRIER_BOX_GAP := 8.0     # ハートの 板と 箱の あいだ（px）
+const BARRIER_DROP_SEC := 0.3
+const BARRIER_DROP_PX := 44.0
+const BARRIER_BOUNCE_SEC := 0.2
+const BARRIER_POP_SEC := 0.35
+const BARRIER_GONE_SEC := 3.0
+const BARRIER_SHAKE_PX := 3.0
+var _barrier_box: Control = null
+var _barrier_icons: Array[Control] = []
+var _barrier_ghosts: Array[Control] = []
+var _barrier_left := 0
+var _barrier_drop: Array[float] = []    # しるしごと：おちて きて からの 秒（まだ なら −1）
+var _barrier_pop: Array[float] = []     # しるしごと：つかって からの 秒（まだ なら −1）
+var _barrier_empty_t := 0.0             # ぜんぶ つかって からの 秒
+var _barrier_t := 0.0
+var barrier_drops := 0                  # おちて きた しるしの かず（テスト）
+var barrier_pops := 0                   # はじけた しるしの かず（テスト）
+var barrier_shaking := false            # いま しるしが ふるえて いる（テスト）
+
+
+func _on_barrier(n: int, why: String) -> void:
+	if _barrier_box == null:
+		_make_barrier_box(maxi(n, int(level.get("barrier_start")) if level != null and level.get("barrier_start") != null else n))
+	if why == "start":
+		for i in range(_barrier_left, mini(n, _barrier_icons.size())):
+			_barrier_drop[i] = 0.0
+			barrier_drops += 1
+	else:
+		for i in range(n, mini(_barrier_left, _barrier_icons.size())):
+			_barrier_pop[i] = 0.0
+			barrier_pops += 1
+	_barrier_left = n
+	_barrier_empty_t = 0.0
+	_barrier_box_tick(0.0)
+
+
+func _make_barrier_box(slots: int) -> void:
+	slots = clampi(slots, 1, 2)
+	_barrier_box = Control.new()
+	_barrier_box.name = "BarrierBox"
+	_barrier_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_barrier_box.position = _heart_box.position + Vector2(HEART_PLATE.end.x + BARRIER_BOX_GAP, HEART_PLATE.position.y)
+	_barrier_box.size = Vector2(BARRIER_PAD * 2.0 + BARRIER_ICON * slots + BARRIER_GAP * (slots - 1), HEART_PLATE.size.y)
+	var plate := T.rounded(HEART_PLATE_COLOR, 20, 0)
+	_barrier_box.draw.connect(func(): _barrier_box.draw_style_box(plate, Rect2(Vector2.ZERO, _barrier_box.size)))
+	add_child(_barrier_box)
+	for i in slots:
+		_barrier_drop.append(-1.0)
+		_barrier_pop.append(-1.0)
+		var home := _barrier_home(i)
+		var icon := Control.new()
+		icon.name = "Icon%d" % (i + 1)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.size = Vector2(BARRIER_ICON, BARRIER_ICON)
+		icon.pivot_offset = icon.size * 0.5
+		icon.position = home
+		icon.visible = false
+		icon.draw.connect(func(): Peristalsis.draw_barrier_icon(icon, icon.size * 0.5, BARRIER_ICON * 0.5, i < _barrier_left))
+		_barrier_box.add_child(icon)
+		_barrier_icons.append(icon)
+		var ghost := Control.new()
+		ghost.name = "Pop%d" % (i + 1)
+		ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ghost.size = icon.size
+		ghost.pivot_offset = icon.pivot_offset
+		ghost.position = home
+		ghost.visible = false
+		ghost.draw.connect(func(): Peristalsis.draw_barrier_icon(ghost, ghost.size * 0.5, BARRIER_ICON * 0.5, true))
+		_barrier_box.add_child(ghost)
+		_barrier_ghosts.append(ghost)
+
+
+## しるし i の おちついた ところ（箱の 中の 左上）
+func _barrier_home(i: int) -> Vector2:
+	return Vector2(BARRIER_PAD + (BARRIER_ICON + BARRIER_GAP) * i, (HEART_PLATE.size.y - BARRIER_ICON) * 0.5)
+
+
+func _barrier_box_tick(delta: float) -> void:
+	if _barrier_box == null:
+		return
+	_barrier_t += delta
+	# いけの 中で バリアが はたらいて いる あいだ（船の わの あわと 同じ）
+	var sb: ShipBarrier = ShipBarrier.of(level.player, false) if level != null and is_instance_valid(level) and level.get("player") != null else null
+	barrier_shaking = sb != null and sb.fizzing and _barrier_left > 0
+	var any := false
+	for i in _barrier_icons.size():
+		var icon := _barrier_icons[i]
+		var ghost := _barrier_ghosts[i]
+		var home := _barrier_home(i)
+		if _barrier_drop[i] < 0.0:
+			icon.visible = false
+			ghost.visible = false
+			continue
+		any = true
+		_barrier_drop[i] += delta
+		var u := clampf(_barrier_drop[i] / BARRIER_DROP_SEC, 0.0, 1.0)
+		var b := clampf((_barrier_drop[i] - BARRIER_DROP_SEC) / BARRIER_BOUNCE_SEC, 0.0, 1.0)
+		icon.visible = true
+		icon.modulate.a = minf(u * 3.0, 1.0)
+		icon.position = home + Vector2(sin(_barrier_t * 42.0 + i * 2.0) * BARRIER_SHAKE_PX if barrier_shaking and i < _barrier_left else 0.0,
+			-BARRIER_DROP_PX * (1.0 - u) * (1.0 - u))
+		icon.scale = Vector2.ONE * (1.0 + 0.3 * sin(b * PI) if u >= 1.0 else 1.0)
+		icon.queue_redraw()
+		if _barrier_pop[i] >= 0.0:
+			_barrier_pop[i] += delta
+			var v := clampf(_barrier_pop[i] / BARRIER_POP_SEC, 0.0, 1.0)
+			ghost.visible = v < 1.0
+			ghost.scale = Vector2.ONE * (1.0 + 0.9 * v)
+			ghost.modulate.a = 1.0 - v
+		else:
+			ghost.visible = false
+	# ぜんぶ つかった：少し のこして から 箱ごと 消す
+	if any and _barrier_left <= 0:
+		_barrier_empty_t += delta
+		_barrier_box.modulate.a = clampf(1.0 - (_barrier_empty_t - BARRIER_GONE_SEC) / 0.3, 0.0, 1.0)
+		_barrier_box.visible = _barrier_box.modulate.a > 0.01
+	else:
+		_barrier_box.modulate.a = 1.0
+		_barrier_box.visible = any
+
+
+## バリアの しるしの 箱の 四角（見えて いなければ 空）
+func barrier_rect() -> Rect2:
+	if _barrier_box == null or not _barrier_box.visible or _barrier_box.modulate.a < 0.05:
+		return Rect2()
+	return Rect2(_barrier_box.global_position, _barrier_box.size)
+
+
+## バリアの しるしの 描いて いる もの（テスト）：[{"lit", "seen", "rect", "pop"}]。lit ＝ 緑の わ（まだ つかって いない）
+func barrier_parts() -> Array:
+	var out: Array = []
+	for i in _barrier_icons.size():
+		var icon := _barrier_icons[i]
+		out.append({"lit": i < _barrier_left, "seen": _barrier_box.visible and icon.visible and icon.modulate.a > 0.5,
+			"rect": Rect2(icon.global_position, icon.size * icon.scale), "pop": _barrier_ghosts[i].visible,
+			"dx": icon.position.x - _barrier_home(i).x, "dy": icon.position.y - _barrier_home(i).y, "k": icon.scale.x})
+	return out

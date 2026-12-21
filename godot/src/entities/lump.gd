@@ -16,6 +16,12 @@ var prog := 0.0          # 道の 上の 位置（m）
 var side := 0.0          # よこの ずれ（m。右が ＋）
 var base_speed := 4.0
 var carried := false     # なみの わが おして はこんで いる（船に ぶつからない）
+## はこばれる かたまりは CARRY_GONE 秒で その場で ちぢんで 見えなく なる（数：carried・prog・gone は peristalsis.gd が つづける）。
+## 前は なみの わの すぐ 前（船の よこ〜うしろ 5.5 m ＝ カメラと 船の あいだ）を ころがりつづけ、おちた あとの 船と ならんで
+## とびらまで 来て 船・大きい つぶ・とびらを かくし、ついた 絵に すけた かたまりが のこった（もう ぶつからない ものを よけさせた）
+const CARRY_GONE := 0.25
+var carry_t := 0.0       # はこばれはじめて からの 秒（carried で なくなると 0 に もどる）
+var shown := 1.0         # 描く 大きさの 倍率（1 ＝ そのまま、0 ＝ 見えない。テストが 見る）
 var gone := false        # い（胃）に 入った
 var ghost := false       # 5 かい おちた あと：すけて ぶつからない（peristalsis.gd の やさしく）
 var spent := 0.0         # ぶつかった・すべった あと この 秒は もう ぶつからない
@@ -124,8 +130,12 @@ func _process(delta: float) -> void:
 	_wobble = maxf(_wobble - delta * 1.2, 0.0)
 	var a := 0.04 + 0.22 * _wobble
 	var w := sin(_t * (5.0 + 9.0 * _wobble)) * a
-	_body.scale = Vector3(1.0 + w, 1.0 - w, 1.0 + w)
+	carry_t = carry_t + delta if carried else 0.0
+	shown = 1.0 - smoothstep(0.0, CARRY_GONE, carry_t)
+	_body.scale = Vector3(1.0 + w, 1.0 - w, 1.0 + w) * maxf(shown, 0.001)
 	_fade()
+	if shown <= 0.02:
+		_body.visible = false
 
 
 ## カメラからの きょりで うすく する（FADE_FAR の 説明）

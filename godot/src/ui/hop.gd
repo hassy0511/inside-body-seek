@@ -8,7 +8,8 @@ extends "res://src/ui/flow_screen.gd"
 ## - とおる 遊びの けっか（A5）が ある 場面の あとは、おえた 場所の 点の よこに スタンプ（D1。コードで 描く まるい しるし：
 ##   なみ／しずく。いちばん よい tier 3 は あかるく ひかる）。ことばは 地図に 出さず、右の ならびの その 場所の 下（route_line の
 ##   スタンプの 段）。いま おえた けっかが はじめて・前より よい ときは 地図の しるしと ならびの ふだが いっしょに ぽんと おちて
-##   音（stamp）。いま おえた けっかが 無い とき（つづきから）は のこって いる いちばん よい けっかを 音 なしで
+##   音（stamp）。いま おえた けっかが 無い とき（つづきから）は のこって いる いちばん よい けっかを 音 なしで。
+##   しょくどうの ふだは バリアの しるし（とった かず）と いちばん よい 点も（route_line の stamp_best）
 ## - 地図の 上の ふだは「つぎは ここ」だけ（いまの 場所は 船が 言う。前は「いま ここ」・スタンプの ことば・「つぎは ここ」が
 ##   150 px に かさなり、船が「いま ここ」の さいごの 字を かくした）。スタンプの しるしは ふだ・とまった 船・つぎの 輪・
 ##   ほかの 点に かからない 向きに 置く（stamp_center）。テストは tag_problems() で 見る
@@ -133,6 +134,10 @@ func _ready() -> void:
 		line.stamp_row = true
 		line.stamp = stamp
 		line.stamp_at = from
+		# しょくどう：いちばん よい 点（いま おえた けっかが いちばんで なくても、のこって いる いちばんを 出す）
+		if String(stamp.get("kind", "")) == "wave":
+			var best := SaveData.pass_best(ep.get("id", ""), from)
+			line.stamp_best = maxi(int(stamp.get("value", 0)), int(best.get("value", 0)))
 	line.setup(stops, cur, to, ROW_SIZE.x - 44.0)
 	rv.add_child(line)
 	stamp_label = line.stamp_word

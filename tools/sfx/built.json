@@ -11,6 +11,26 @@
   "recipe": "c14edc6d017d8b1e",
   "md5": "ab8b7d821179a5a2ceaa956ef7fb2c9c"
  },
+ "barrier_pop": {
+  "recipe": "aa7bd08d30a463e5",
+  "md5": "3d6aad8005899e16ec8c59267742833e"
+ },
+ "barrier_up": {
+  "recipe": "b861c76c9322b8cf",
+  "md5": "de84061c765b52647a594d1154b8be41"
+ },
+ "bead_bonus": {
+  "recipe": "0906b5fcbe5d4636",
+  "md5": "5ccc51b523aecd7915acf95738c49406"
+ },
+ "bead_pick": {
+  "recipe": "109a66a7ce2fbe0e",
+  "md5": "d770b3977624dc6bd0f1838fdc453738"
+ },
+ "bead_spill": {
+  "recipe": "8ad2a1f13626ca41",
+  "md5": "3668e8691f66bd05533ad44d6d3e0a4f"
+ },
  "beep": {
   "recipe": "645ba05c347c8f05",
   "md5": "82005bb91855a4922f418645f95c769b"
@@ -158,6 +178,10 @@
  "stamp": {
   "recipe": "109ccb701fdcef3a",
   "md5": "2f21c772e0e2de84819afc3bfa6a34f2"
+ },
+ "tally_ring": {
+  "recipe": "4ec67c5b7bface90",
+  "md5": "3fa165b70ed631d08b502b0ef686d515"
  },
  "valve_pass": {
   "recipe": "82cc9f9861284f2d",

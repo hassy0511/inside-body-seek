@@ -176,13 +176,13 @@ const EPISODES: Array[Dictionary] = [
 			},
 			{
 				"place": "esophagus",
-				"intro": "かたまりが ごろごろ！ よけて なみに のろう！",
+				"intro": "ひかる つぶを あつめよう！ かたまりは よけてね。",
 				"lumps": 9,
 				"hints": [
-					{"at": 7.0, "unless": "steered", "text": "← → キーで かたまりを よけよう。", "text_touch": "まるを よこに ひいて かたまりを よけよう。"},
+					{"at": 7.0, "unless": "steered", "text": "← → キーで つぶの ほうへ うごこう。", "text_touch": "まるを よこに ひいて つぶを とろう。"},
 				],
 				"missions": [
-					{"type": "reach", "text": "かたまりを よけて い（胃）へ いこう"},
+					{"type": "reach", "text": "つぶを あつめて い（胃）へ いこう"},
 				],
 				"clear_say": "い（胃）の いりぐちに ついた！",
 				"after": {"banner": "てがかり はっけん！", "lines": [
@@ -211,6 +211,7 @@ const EPISODES: Array[Dictionary] = [
 					{"who": "pico", "pic": "stomach_pylori", "text": "はやぐいの かたまりと、ピロリきん。\nふたつが い（胃）を つかれさせていたんだね。"},
 					{"who": "pico", "pic": "stomach_pylori", "text": "ピロリきんは い（胃）の かべに すみついて、\nかべを よわらせていたんだ。"},
 					{"who": "pico", "pic": "stomach_wallcell", "text": "おうえんした かべの さいぼうは ねんえき（粘液）を だして、\nい（胃）を じぶんの いえきから まもっているんだよ。"},
+					{"who": "pico", "text": "きみが あつめた つぶは、しょくどうの かべが だす ねんえき（粘液）。\nたべものを つるっと すべらせて いるんだ。"},
 				]},
 			},
 		],
@@ -252,7 +253,9 @@ const EPISODES: Array[Dictionary] = [
 				"place": "esophagus",
 				"pass": true,
 				"say": "ここは しょくどう（食道）。すぐ そばで しんぞうが どくん どくん。かべの なみが のみこんだ ものを い（胃）へ おくるよ。",
-				"to": "あわを よけて い（胃）へ いこう",
+				"to": "つぶを あつめて い（胃）へ いこう",
+				# はじめの ひとこと：ミッションの 札と 同じ 文を 言わない（無いと "to" ＋「！」）。あわは どの だんにも ある
+				"intro": "あわに きを つけて つぶを とろう！",
 				"hints": [],
 			},
 			{
@@ -441,8 +444,17 @@ func gives_saliva(ep: Dictionary, i: int) -> bool:
 	return is_pass(ep, i) and place_rung(ep, i).get("saliva") is Dictionary
 
 
-## けっかの ことば（スタンプ）："kind" ごとに tier 1・2・3
-const RESULT_WORDS := {"wave": ["とうちゃく", "なみのり", "ひとのみ"], "saliva": ["とうちゃく", "しっとり", "つるつる"]}
+## 場面 i が ねんえきの バリアを くれる とおりみち（つぶの ある コースの なみの しょくどう）か（Game が とばした ときの バリアを きめる）
+func gives_barrier(ep: Dictionary, i: int) -> bool:
+	if not is_pass(ep, i):
+		return false
+	var st := StageDB.get_stage(ep["scenes"][i]["place"])
+	return st.has("waves") and not Peristalsis.course_of(st, place_rung(ep, i)).is_empty()
+
+
+## けっかの ことば（スタンプ）："kind" ごとに tier 1・2・3。
+## しょくどう（wave）は とった バリアの かず（tier − 1 まい。前は 光った せまい ところ：なみのり／ひとのみ）
+const RESULT_WORDS := {"wave": ["とうちゃく", "バリア 1まい", "バリア 2まい"], "saliva": ["とうちゃく", "しっとり", "つるつる"]}
 
 
 static func result_word(r: Dictionary) -> String:
@@ -536,12 +548,13 @@ func scene_stage(ep: Dictionary, i: int) -> Dictionary:
 	var story := place_step(ep["id"], i)
 	st["step_story"] = story
 	st["step"] = maxi(1, story - place_ease(sc["place"]))
+	# やさしく した かず（0〜2）。だんが もう 下がらない 場面（2 話の しょくどう ＝ 1 だんめ）でも やさしく できる ように、
+	# 場所の あそびが 読む（しょくどう：つぶに とどく きょりが 広く なり、ぶつかっても こぼさない。peristalsis.gd）
+	st["eased"] = place_ease(sc["place"])
 	if st.has("ladder"):
+		# やさしく した だんが からっぽ（かたまりも あわも 無い）に ならない：しょくどうの 1 だんめの コースは、かたまりの 無い
+		# 場面で やわらかい あわを 出す（コースの "no_lumps"。peristalsis.gd の plan）
 		st["rung"] = StageDB.ladder_row(st, st["step"])
-		# やさしく した だんが からっぽ（かたまりも あわも 無い）なら、あわを 少し のこす（何も しなくて よい くだに もどさない）
-		var rung: Dictionary = st["rung"]
-		if int(st["step"]) < story and int(st.get("lumps", 0)) == 0 and rung.has("bubbles") and int(rung["bubbles"]) == 0:
-			rung["bubbles"] = int(st.get("ease_bubbles", 0))
 	return st
 
 
@@ -734,9 +747,12 @@ func _check_text(bad: Array[String], where: String, text: String, max_len: int) 
 		bad.append("%s: %s" % [where, p])
 
 
-func _check_lines(bad: Array[String], where: String, lines: Array) -> void:
-	if lines.size() < 1 or lines.size() > 3:
-		bad.append("%s: 1〜3 ページに する（いま %d）" % [where, lines.size()])
+## max_pages：そうだんは 3 ページまで。話の さいごの 場面の あとの はなしだけ 4 ページまで（AFTER_LAST_PAGES：げんいん・その わけ・
+## 子どもが した こと 2 つ。2 話は い（胃）で おうえんした さいぼうと、しょくどうで あつめた つぶ）
+const AFTER_LAST_PAGES := 4
+func _check_lines(bad: Array[String], where: String, lines: Array, max_pages := 3) -> void:
+	if lines.size() < 1 or lines.size() > max_pages:
+		bad.append("%s: 1〜%d ページに する（いま %d）" % [where, max_pages, lines.size()])
 	for l in lines:
 		if l["who"] != "pico" and not PATIENTS.has(l["who"]):
 			bad.append("%s: who「%s」が いない" % [where, l["who"]])
@@ -942,9 +958,10 @@ func validate_episode(ep: Dictionary, no: int) -> Array[String]:
 			bad.append("%s: さいごの 場面には after を 書く（原因の 種あかしは ボタンで 進む 画面に）" % where)
 		if sc.has("after"):
 			_check_text(bad, where + " after.banner", sc["after"].get("banner", "—"), MAX["banner"])
-			_check_lines(bad, where + " after", sc["after"].get("lines", []))
+			var pages := AFTER_LAST_PAGES if i == n - 1 else 3
+			_check_lines(bad, where + " after", sc["after"].get("lines", []), pages)
 			if sc["after"].has("lines_hit"):
-				_check_lines(bad, where + " after.lines_hit", sc["after"]["lines_hit"])
+				_check_lines(bad, where + " after.lines_hit", sc["after"]["lines_hit"], pages)
 	for key in ["what", "why", "next"]:
 		_check_text(bad, "%s karte.%s" % [id, key], ep["karte"].get(key, ""), MAX["karte"])
 	if ep["karte"].has("thanks"):

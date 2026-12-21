@@ -10,6 +10,8 @@ extends HoverBody
 signal hearts_changed(hearts: int)
 signal hurt_happened
 signal respawned
+## ねんえきの バリアの かずが かわった（n ＝ のこり。why："start" ＝ もって きた ぶんを はじめに つけた・"used" ＝ いえきの いけで 1 まい つかった）
+signal barrier_changed(n: int, why: String)
 
 const MAX_HEARTS := 3
 const SPEED := 9.0
@@ -108,6 +110,13 @@ var pool_time := 0.0
 var _pool_hurt_lock := false
 var _pool_out := 0.0
 var _in_pool_now := false
+## ねんえきの バリア（しょくどうで とって もって きた ぶん。0〜2。Level が 場面の はじめに give_barriers で つける）。
+## いえきの いけで ハートが へる かわりに 1 まい つかう（_use_barrier）。てきに ふれた ときは つかわない：ハートが へる
+## （い（胃）の ばいきんは ねんえきの 中に すむ。ねんえきが ばいきんから まもる、とは 教えない）
+var barriers := 0
+var barriers_used := 0          # この 場面で つかった まい数（テスト・ピコの ひとこと）
+var _barrier_safe := 0.0        # 0 より 大きい ＝ いまの まもり（invulnerable）は バリアが まもった あとの もの：船は ちかちか しない
+const BARRIER_SAFE := 1.5       # バリアを つかった あとの まもりの 秒（ハートが へった あとの invulnerable と 同じ）
 
 ## テスト用：ここに座標を入れると その方向へ自動で動く
 ## くだの 場所で Level._tube_lead が 入れる よこへの よせ（道の 右が ＋。←→ を おして いない ときだけ きく。毎コマ 0 に もどす）
@@ -247,9 +256,12 @@ func _physics_process(delta: float) -> void:
 	if invulnerable > 0.0:
 		invulnerable -= delta
 		_blink += delta
-		# クリアの あと（Level.finish() が とても 長く する）は ちかちか しない（おいわいの あいだ 船が 見えて いる）
-		model.visible = invulnerable > CLEAR_SAFE or fmod(_blink, 0.2) < 0.1
+		# クリアの あと（Level.finish() が とても 長く する）は ちかちか しない（おいわいの あいだ 船が 見えて いる）。
+		# バリアが まもった あとも ちかちか しない：ちかちかは「ハートが へった」の しるし（_barrier_safe は まもりが おわる
+		# コマに 下で 0 に する。ここで 秒を へらすと、さいごの 1 コマだけ 先に 0 に なって 船が 1 コマ 消えた）
+		model.visible = invulnerable > CLEAR_SAFE or _barrier_safe > 0.0 or fmod(_blink, 0.2) < 0.1
 	else:
+		_barrier_safe = 0.0
 		model.visible = true
 
 	hover_step(delta)
@@ -1138,8 +1150,53 @@ func pool_hurt(from: Vector3, warned := HazardPool.WARN_CD) -> void:
 		return
 	if _pool_hurt_lock or invulnerable > 0.0 or _respawning:
 		return
-	hurt(from)
+	if barriers > 0:
+		_use_barrier(from)
+	else:
+		hurt(from)
 	_pool_hurt_lock = true
+
+
+## 場面の はじめに もって きた バリアを つける（Level の はじめの ひと場面が 1 まいずつ よぶ）
+func give_barrier() -> void:
+	barriers += 1
+	var sb := ShipBarrier.of(self)
+	if sb != null:
+		sb.add_ring()
+	barrier_changed.emit(barriers, "start")
+
+
+## いえきの いけに いる あいだ（hazard_pool.gd が 毎コマ よぶ）：バリアが あれば わが 明るく ふるえ、緑の あわが のぼる。
+## ハートが へる まで（GRACE 秒）も 見える：いけを かすめた だけでも「バリアが はたらいて いる」が わかる
+func pool_fizz() -> void:
+	if barriers <= 0:
+		return
+	var sb := ShipBarrier.of(self, false)
+	if sb != null:
+		sb.fizz()
+
+
+## いえきの いけで ハートが へる かわりに バリアを 1 まい つかう：わが はじけて 緑の つぶが とびちり、音 barrier_pop、
+## 船は いけの 外へ はじかれる。ハートは へらない・hurt_happened も 出さない（その 場面は「ハートを へらさずに」の ほしに 数える）。
+## はじかれかた・ひるみ・まもりの 秒は ハートが へった とき（hurt）と 同じ：1 まいで いけに いすわれない・2 まいが つづけて
+## 2 コマで なくならない（_pool_hurt_lock は いけから POOL_REST 秒 出る まで とけない）
+func _use_barrier(from: Vector3) -> void:
+	barriers -= 1
+	barriers_used += 1
+	invulnerable = BARRIER_SAFE
+	_barrier_safe = BARRIER_SAFE
+	hit_stun = 0.4
+	_blink = 0.0
+	var away := global_position - from
+	away.y = 0.0
+	if away.length() < 0.01:
+		away = -heading
+	velocity = away.normalized() * 10.0 + Vector3.UP * 2.0
+	var sb := ShipBarrier.of(self, false)
+	if sb != null:
+		sb.pop_ring()
+	Sfx.play("barrier_pop")
+	barrier_changed.emit(barriers, "used")
 
 
 func heal(n := 1) -> void:

@@ -96,6 +96,9 @@ func load_data() -> void:
 		var cleared := _resume_index(ep, int(r["cleared"]), r.get("key", r.get("place")), ver)
 		if cleared >= 1:
 			data["resume"] = {"ep": r["ep"], "cleared": cleared, "key": scene_key(ep, cleared - 1), "guess": r["guess"] if r.get("guess") is String else ""}
+			# しょくどうで とった バリア（0〜2。おえた 場面の 数が セーブと 同じ ときだけ：場面が ならびかわった 話では すてる）
+			if typeof(r.get("barrier")) in [TYPE_INT, TYPE_FLOAT] and cleared == int(r["cleared"]):
+				data["resume"]["barrier"] = clampi(int(r["barrier"]), 0, 2)
 	if ver != VERSION:
 		# v2 から 読みかえた：元の ファイルは 写して のこし、新しい 形で 書きなおす
 		DirAccess.copy_absolute(path, "%s.v%d.json" % [path.get_basename(), ver])
@@ -113,6 +116,11 @@ func _read_pass(parsed: Dictionary) -> void:
 			for k in pb[ep_id].keys():
 				var r = pb[ep_id][k]
 				if k is String and r is Dictionary and r.get("kind") is String and _num(r.get("tier")) and _num(r.get("value")):
+					# しょくどうの 前の きまりの けっか（value ＝ 光った ゲート 0〜3、tier 2・3 ＝ なみのり・ひとのみ）は すてる：
+					# いまは tier ＝ バリア ＋ 1・value ＝ 点（バリア 1 まいは 30 点 いじょう）。のこすと「バリア 2まい・3 点」と 出て、
+					# あたらしい けっかが いつまでも「前より よい」に ならない
+					if r["kind"] == "wave" and int(r["tier"]) >= 2 and int(r["value"]) <= WAVE_OLD_MAX:
+						continue
 					out[k] = {"kind": r["kind"], "tier": clampi(int(r["tier"]), 1, 3), "value": int(r["value"])}
 			if not out.is_empty():
 				data["pass_best"][String(ep_id)] = out
@@ -264,6 +272,7 @@ func record_scene(ep_id: String, scene: int, no_damage: bool) -> void:
 ## ease（場所ごと）：さいごの 2 かいが どちらも tier 1 なら ＋1（EASE_MAX まで）、tier 3 なら −1。
 ## 返す：{"new": はじめての けっか, "better": 前より よい（new も ふくむ）, "best": いちばん よい けっか}
 const EASE_MAX := 2
+const WAVE_OLD_MAX := 3   # しょくどうの 前の きまりの value（光った ゲートの かず）の いちばん 大きい 数（_read_pass が すてる）
 
 func record_pass(ep_id: String, scene: int, result: Dictionary) -> Dictionary:
 	var ep := EpisodeDB.get_episode(ep_id) if EpisodeDB.ids().has(ep_id) else {}
@@ -318,11 +327,14 @@ func resume() -> Dictionary:
 	return data["resume"]
 
 
-func set_resume(ep_id: String, cleared: int, guess: String) -> void:
+## barrier：しょくどうで とって まだ つかって いない ねんえきの バリア（Game.trip の "barrier"。無ければ −1 で、書かない）
+func set_resume(ep_id: String, cleared: int, guess: String, barrier := -1) -> void:
 	var key := ""
 	if EpisodeDB.ids().has(ep_id) and cleared >= 1 and cleared <= EpisodeDB.scene_count(ep_id):
 		key = scene_key(EpisodeDB.get_episode(ep_id), cleared - 1)
 	data["resume"] = {"ep": ep_id, "cleared": cleared, "key": key, "guess": guess}
+	if barrier >= 0:
+		data["resume"]["barrier"] = clampi(barrier, 0, 2)
 	save()
 
 

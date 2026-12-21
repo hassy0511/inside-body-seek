@@ -50,6 +50,7 @@ Godot 4.7（GDScript）で動き、3D モデルは Blender の Python スクリ�
 | `godot/src/autoload/save_data.gd` | セーブ（カルテごとの星・とちゅうのカルテ・見たカード・設定） |
 | `godot/src/level/level.gd` | 場面（場所 1 つ）の読み込み・スポーン・ミッション進行・カードを見つける合図（ゲームは止めない）。話のことは知らず、わたされた辞書だけを読む |
 | `godot/src/level/peristalsis.gd` | 食道のぜん動の波（筋肉の輪がしまり、船をはこぶ）。カルテ 2 の食べ物のかたまり（`entities/lump.gd`）と、気管のふたもここ |
+| `godot/src/level/ride_beads.gd`・`godot/src/player/ship_barrier.gd` | 食道の 遊び：なみの 上で あつめる ねんえきの つぶ（ならびは 場所の `"courses"`）と、あつめた 数で 船に つく バリアの わ（つぎの い（胃）で いえきの いけから まもる）。きまりは `docs/episodes.md` 10.7 |
 | `godot/src/player/` | プレイヤー（ホバー船）・カメラ・おくすりの弾 |
 | `godot/src/entities/` | 敵・ボス・なかま・アイテム・ゴール・チェックポイント・いえきの池・食べ物のかたまり・弁・神経 |
 | `godot/src/ui/` | カルテえらび（`episode_select.gd`）・はなし（`talk.gd`）・よそう（`guess.gd`）・カルテ（`karte.gd`、紙は `karte_sheet.gd`）と、その土台（`flow_screen.gd`）。HUD・ものしりカード（`card.gd`）と「みつけた ものしりカード」（`cards_found.gd`）・タイトル・ずかん・ポーズ・タッチ操作・テーマと絵の差しかえ口（`ui_theme.gd`） |

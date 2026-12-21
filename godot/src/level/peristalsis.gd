@@ -18,18 +18,29 @@ extends Node3D
 ##   もう いちど おして くれる（2 つめの なみ。のこった ものが あると しょくどうは そこから また おす：本当）。
 ##   のせる なみは いつも 1 つ だけ。ハートは へらない（げんきな しょくどうは だれも いためない）。
 ## ・せまい ところ（ゲート）3 つ：のどの すぐ 下（"narrows" の 0.12）、だいどうみゃくが よこを とおる ところ（0.36）、
-##   い（胃）の とびら（NC_Cardia）。そこの わは いつも 少し しまって 見える。前の ゲートから ぶつからずに、なみに のって
-##   とおると 船の 前を みどりの 光の 帯が はしり（黄色は ゴールだけ。とおった わ そのものは 光らせない：カメラの 前を ふさぐ）、左上の わの しるしが 1 つ うまる。はたの かわり（はたは 出さない）。
+##   い（胃）の とびら（NC_Cardia）。そこの わは いつも 少し しまって 見える。3 つの ところに 大きい つぶが 1 つずつ ある
+##   （ひもの となりの レーン・とびらの 前の まんなか）：とると 船の 前を みどりの 光の 帯が はしる（黄色は ゴールだけ。
+##   わ そのものは 光らせない：カメラの 前を ふさぐ）。gates_lit() ＝ とった 大きい つぶの かず（前は「前の ゲートから
+##   ぶつからずに なみに のって とおった かず」。つぶの 無い コースでは いまも そう）。はたの かわり（はたは 出さない）。
+## ・点（points）：つぶ 1・ぜんぶ とれた ひも ＋2・大きい つぶ 5。いちばん 多い 点（points_max）の 45 %・80 %（marks。切り上げ）を
+##   こえると バリア 1 まい：船の まわりに 緑の わ（船の モデルの 子。玉で つつまない）が ぱっと 出て、左上の しるしが ともり、
+##   船の 上に 1 秒「バリア 1まい！」の ふだ（ピコの ふきだしでは ない）。だえき なしで ぶつかると 3 点 こぼす（もう とった
+##   バリアの しるしより 下へは へらない。つぶが 船から よこへ とびだす）。だえきの つるん・とびらの ふちでは こぼさない。
 ## ・い（胃）の とびら：おちて いない なみが とびらを DOOR_AFTER m こえるまでは ひらき、そうで なければ しまる（見えない かべ）。
 ##   しまった とびらの 前で 船は まつ（つぎの なみで ひらく。はさまった ことに しない：door_holding）。
 ##   2 だんめ から、とびらの まんなかから door_half m より 外を とおると ふちに ぶつかる（おちる）。
-## ・じゃまもの（_plan）：かたまり（場面の "lumps"。カルテ 2）と のみこんだ くうきの あわ（だんの "bubbles"）。
-##   なみの わが かたまりに おいつくと、かたまりを おして いっしょに はこぶ（はこばれる かたまりは 船に ぶつからない）。
+## ・じゃまもの（plan）：かたまり（場面の "lumps"。カルテ 2。場所の "lump_at"）と のみこんだ くうきの あわ（コースの "bubble"）。
+##   どちらも レーン（まんなか・±LANE_W m）の まんなかに おく。2 だんめ からは あわの 列（コースの "row"：となりあう レーン 2 つを
+##   ふさぐ あわ 2 つ。のこりの 1 レーンを ひもが とおる。列の あわは ゆれない）。ぶつかった あわは われて 消える（pop_bubble。
+##   前は よこへ ずらした：となりの レーンの ひもの 上に 入った）。
+## ・ねんえきの つぶ（ride_beads.gd）：だんの "course"（場所の "courses"）の ひも・大きい つぶ。きまりは course_problems()。
+##   なみの わが かたまりに おいつくと、かたまりを おして いっしょに はこぶ（はこばれる かたまりは 船に ぶつからない。
+##   つかまった ところで 0.25 秒で ちぢんで 見えなく なる：FoodLump.CARRY_GONE。ついた しゅんかんには どの かたまりも 見せない）。
 ## ・しんぞうの となり（だんの "heart"）：かべが 患者の しんぱくに あわせて ふくらむ。いちばん ふくらんだ ときに
 ##   さわると 船は まんなかへ そっと おされる（おちない・ハートも ゲートも へらない）。
 ## ・だえき（口で あつめた しずく。Game.trip の "saliva"、テストは 場面の "saliva"）：ぶつかる ときに 1 つ つかって つるん と
-##   よこへ すべる（なみに のった まま。おちない）。でも ぶつかったので つぎの せまい ところは 光らない
-##   （だえきが あれば なにも しなくても ぜんぶ 光る、には しない）。とびらの ふちでも つかう。
+##   よこへ すべる（なみに のった まま。おちない・つぶも こぼさない）。列の あわでは あいた レーンの ほうへ すべる。
+##   とびらの ふちでも つかう。
 ## ・おちる かずが ふえると やさしく なる（A6）：3 かいめ から 2 つめの なみが 0.6 秒で 来て、前の じゃまものが 小さく
 ##   ゆれなく なる。5 かいめ から 前と よこの じゃまものは すけて ぶつからない（6 かいめは ない）。
 ## ・とびらの ふちに ぶつかるのは 1 場面に 1 かいまで（もどされた 船は まんなかに おく。同じ ところで なんども はねかえさない）。
@@ -37,17 +48,27 @@ extends Node3D
 ##   ゴールは とびらの すぐ 先（光の はしらを 消して カメラへ かたむける）。ゴールの 面（道の m）を こえたら つく。
 ## ・まんなか（2 つめと 3 つめの せまい ところの あいだ。道の 6 わり）にも じゃまものを ならべる：なみに のった 船が じゃまもの・
 ##   しんぞうの かべ・せまい ところの どれにも であわない あいだは どの だんでも STRETCH_MAX 秒まで（quiet_stretch。テストが 見る）。
-##   かたまりも あわも 無い だん（1 だんめを かたまり なしで）は 場所の "ease_bubbles" の あわ（plan）。その まんなかの あわは
-##   やわらかい（だんの "soft_from"。_soft_bump：ぽよん と よこへ はじかれて なみに のった まま。3 つめは 光らない）：
+##   かたまりも あわも 無い だん（1 だんめを かたまり なしで）は コースの "no_lumps" の あわ（plan）。その あわは
+##   やわらかい（コースの "soft"。_soft_bump：ぽよん と よこへ はじかれて なみに のった まま。つぎの せまい ところは 光らない）：
 ##   やさしく した だんが 2 だんめより おちる かずも つく 時間も ふえない ように。
 ##   とおりすぎた あわは 船の うしろ BUBBLE_FADE_M m で うすく 消え、カメラの すぐ そばでは あみめで ぬける（air_bubble.gd）。
-## ・つくと 左上の よみだしが けっかの スタンプに なる（みちの ちずと 同じ ことばと 色：ひとのみ／なみのり／とうちゃく）。
-##   なにも しないで ついた 子と、よけて ついた 子の ちがいが つく しゅんかんに 見える（前は ピコの ひとことの 数だけ）。
+## ・左上の よみだし（RideReadout）：つぶの しるしと 点（大きい 字。かわると はずむ・こぼすと ふるえる）、だえきの しずく、
+##   文の 行（「なみを まってね」「つるん！」の あいだ だけ）。下に 点の 棒（BAR_W × BAR_H px）と、しるしの ところに バリアの
+##   わの しるし 2 つ（とるまで 灰色）。センチと せまい ところの わの しるし 3 つは 出さない（"body_cm" は データに のこす）。
+## ・つくと 左上の よみだしが けっかの スタンプに なる（みちの ちずと 同じ ことばと 色：バリア 2まい／バリア 1まい／とうちゃく）。
+##   題の 下の まんなかに「かぞえ」（RideTally）：つぶの しるしと「とった 点 / ぜんぶ」が TALLY_COUNT_SEC 秒で のぼり、つづいて
+##   バリアの わが 1 つずつ ぽんと 出る（音 tally_ring）。あそぶ 場面でも とおりみちでも 出る（Level.finish() が show_tally() を よぶ）。
+##   なにも しないで ついた 子と、あつめて ついた 子の ちがいが つく しゅんかんに 見える（前は ピコの ひとことの 数だけ）。
+## ・けっか（result()）：kind "wave"、tier ＝ バリア ＋ 1（3・2・1）、value ＝ 点。みちの ちずの スタンプの 段は バリアの しるしと
+##   いちばん よい 点（route_line.gd）。
+## ・やさしく した とき（場面の "eased" が 1 いじょう：2 回 つづけて バリア 0 まい。SaveData の pass_ease）：つぶに とどく きょりが
+##   EASE_REACH m（ふだん 1.8）に なり、ぶつかっても こぼさない。コースは 同じ（だんが 下がる 場面は 下がった だんの コース）。
 
 const LumpScript := preload("res://src/entities/lump.gd")
 const BubbleScript := preload("res://src/entities/air_bubble.gd")
 const T := preload("res://src/ui/ui_theme.gd")
 const RouteLine := preload("res://src/ui/route_line.gd")
+const BeadsScript := preload("res://src/level/ride_beads.gd")
 
 const ZONE_BACK := 2.0       # しまる わより うしろ 2 m まで（わに おいつかれた ところ）
 const ZONE_FRONT := 9.0      # しまる わの 前 9 m まで（ここで なみに つかまる）
@@ -67,7 +88,22 @@ const BUMP_SLOW := 1.0       # ぶつかって ゆっくりに なる 秒
 const EASE_DELAY := 0.6      # 3 かい おちた あとの 2 つめの なみまでの 秒
 const LUMP_SPEED := 4.0      # かたまりの ふだんの はやさ（m/s）
 const LUMP_SIDE_MAX := 4.2   # じゃまものの よこの はば（m。ゆかの 平らな ところ）
-const RIDE_HALF := 4.2       # 船が いける よこの はば（m。この 外は まんなかへ おしもどす。かべに こすらない）
+## 船が いける よこの はば（m。この 外は まんなかへ おしもどす）。レーンは 3 つ（まんなか・±LANE_W）：←→ を おしつづけた
+## 船は RIDE_HALF ＋ 0.2 m で とまり、よこの レーンの つぶ（とれる きょり 1.8 m）に とどく。前は 4.2 m（かべぎわ）
+const RIDE_HALF := 3.2
+const LANE_W := 2.8          # レーンの はば（まんなかの レーンから よこの レーンの まんなかまで。m。ゆかの 3 つの 谷）
+const BEAD_GAP := 6.0        # ひもの 中の つぶの あいだ（m。なみの はやさ 20 m/s で 0.3 秒）
+## なみに のる あいだ カメラを 上げて 見おろす（follow_camera.gd の ride）。い（胃）の とびらの CAM_BACK_FROM m 手前から
+## CAM_BACK_TO m 手前までで もとの 高さへ もどす（とびらの 前の ついた 絵は 前の まま）
+const CAM_BACK_FROM := 40.0
+const CAM_BACK_TO := 12.0
+const CAM_FOLLOW := 0.5      # カメラが 船の よこの ずれに ついて いく わり（のこりは 船が 画面の 中で よこに うごく）
+## カメラの そばの わは カメラを よけて ひらく（しまった わ・せまい ところの わの 中に カメラが 入らない）：カメラが わの
+## 厚みの CAM_RING_NEAR m 手前から ひらきはじめ、CAM_RING_AT m 手前では カメラの まわり CAM_RING_GAP m が あく
+const CAM_RING_NEAR := 3.0
+const CAM_RING_AT := 0.6
+const CAM_RING_GAP := 0.7
+const RING_SECTORS := 24     # わの 内がわの 半径を はかる 向きの かず（わは まんまるで ない：上が ひくい アーチ）
 const LANE_PUSH := 18.0      # はばの 外での おしもどす はやさ（m/s。ダッシュの よこ 14 より 強い）
 const LANE_SOFT := 0.4       # はばの 外 この m で おしもどしが いっぱいに なる
 const HEART_KEEP := 0.65     # しんぞうの がわの はば：ふくらんで いない かべの ふちから この m 内がわまで
@@ -98,24 +134,45 @@ const SLIDE_TIME := 0.24     # すべる 秒（船の 加速が あるので じ
 const BUBBLE_REACH := 2.5    # 船と あわの よこの あいだが あわの 半径 ＋ これより 大きい ＝ ならぶ までに とどかない
 const BUBBLE_FADE_M := 3.0   # 船が とおりすぎた あわは、船の うしろ この m で すっかり 消える（AirBubble.fade）
 const STRETCH_MAX := 3.5     # なみに のった 船が なにも であわない あいだ（秒）。これより 長いと まつ だけの くだに 見える
-const FALL_SAY := "なみから おちた。つぎの なみを まとう"
+const FALL_SAY := "なみから おちた。つぎの なみを まとう"   # つぶの 無い コースだけ（つぶの ある コースは 左上の「なみを まってね」と こぼれる つぶが 言う）
 const WAIT_TEXT := "なみを まってね"
-const GATE_SAY := "せまい ところ クリア！"
 const SLIP_SAY := "つるん！"
+## 点（設計 6 章）：つぶ 1・ぜんぶ とれた ひも ＋2・大きい つぶ 5。バリアの しるしは いちばん 多い 点の MARK_SHARE（切り上げ）。
+## しるし 1 は はかって 45 % に きめた（設計は 35〜45 %）：なにも おさない・← だけ・→ だけの 船（ふだんの なみのりで いちばん
+## 多くて だん 1：24 点、だん 2：32 点）が しるし 1（36・39 点）より 5 点 いじょう 下で、おそい 子（tests/slow_pilot.gd。
+## いちばん 少なくて 40 点・47 点）は とどく。40 % だと だん 2 の → だけ（だえき 3 こ：32 点）が しるし 1（35 点）の 3 点 下。
+## 数を かえたら テストの「eso players」（smoke.gd の _check_eso_players）と 表（NOTES の table_2b）を はかりなおす
+const PT_BEAD := 1
+const PT_STRING := 2
+const PT_BIG := 5
+const MARK_SHARE := [0.45, 0.8]
+const SPILL := 3             # だえき なしで ぶつかった とき こぼす 点
+## やさしく した とき つぶに とどく よこの きょり（m。ふだんは RideBeads.REACH 1.8）。設計は 2.4 m だが、2.4 m だと なにも
+## おさない 船が やさしく した なみのりで バリアを 1 まい とる（37〜41 点。しるし 1 は 36 点）：2.0 m に した（28〜35 点）
+const EASE_REACH := 2.0
+const BARRIER_SAY := "ねんえきの バリア %dまい！"      # ついた ときの ピコの ひとこと（場面の clear_say の あと）
+const NO_BARRIER_SAY := "つぶを もっと あつめると バリアに なるよ。"   # 20 こ とった 子にも 言う：「あつめて みよう」は 何も とらなかった ように 聞こえた
+const PLACARD_SEC := 1.0     # 船の 上の「バリア Nまい！」の ふだが 出て いる 秒
+const PLACARD_TEXT := "バリア %dまい！"
+const PLACARD_FONT := 28
+const PLACARD_GAP := 10.0    # 船の 四角と ふだの あいだ（px）
+const PLACARD_POP := 1.25    # ふだが 出る ときの ふくらみ（0.18 秒で 1 倍に もどる）
+const SHIP_PULSE := 0.14     # ひもを ぜんぶ とった とき 船が ふくらむ 分
+const SHIP_PULSE_SEC := 0.3
+const BAR_SPEED := 0.9       # 棒が のびる はやさ（1 秒に 棒の 何倍）
+const MARK_BOUNCE_SEC := 0.45
 const HEART_SAY := "となりで しんぞうが どくん どくん！"
 const DOOR_SAY := "とびらの まんなかを とおろう"
-const RIDE_TEXT := "なみに のってる！"
 
 var level: Node = null
 var speed := 20.0
-var body_cm := 25.0                   # 本物の からだでの 長さ（cm）。出す 数は ride_m を この 長さに なおす（おとなの 患者だけ）
-var show_cm := true                   # 左上に センチを 出すか（こどもの 患者は 出さない：長さが たしかで ない）
+var body_cm := 25.0                   # 本物の からだでの 長さ（cm。場所の "waves"。カードの 数と 合う。いまは 画面に 出さない）
 var rung: Dictionary = {}             # いまの だんの 数（StageDB の "ladder" の 行）
 var step := 1
 var start_after := 0.6
 var first_back := 8.0
 var second_back := 10.0
-var second_delay := 1.2
+var second_delay := 0.8
 var door_half := 3.0
 var door_rim := false
 var bpm := 70.0
@@ -149,13 +206,25 @@ var _best_prog := -INF
 var _goal_prog := INF                 # ゴールの 面（道の m）
 var _food_cp: Dictionary = {}         # ものしりカード「food」の 点（いちばん 近い かたまりを さす）
 var _boost := 0.0
+## なみが 船を はこぶ 向きを 道の わくに 合わせるか（false は 前の はこびかた：しらべが こわして 見る）
+var hold_lane := true
+var _carry_prev := Vector3.ZERO   # 前の コマの はこぶ 向き（なみに のって いない あいだは ZERO）
 var _rings: Array[Dictionary] = []    # {node, prog, basis, t, glow, pinch, lit}
 var _cardia: Dictionary = {}
 var gates: Array[Dictionary] = []     # {prog, ring, lit, done, door}
-var _clean := true                    # 前の ゲートから ぶつかって いない
-var _gate_show := 0.0                 # 左上に「せまい ところ クリア！」を 出して いる のこりの 秒
-const GATE_SHOW_SEC := 1.6
-var gate_words := 0                   # よみだしに「せまい ところ クリア！」を 出した 回数（テストが 見る）
+var _clean := true                    # 前の ゲートから ぶつかって いない（つぶの 無い コースの ゲートが つかう）
+var points := 0                       # いまの 点（よみだしの かず）
+var points_max := 0                   # コースの いちばん 多い 点
+var marks: Array[int] = []            # バリアの しるしの 点（marks_for()）
+var barriers := 0                     # とった バリア（0〜2）
+var spill_n := SPILL                  # ぶつかって こぼす 点（やさしく した とき 0）
+var eased := 0                        # やさしく した かず（場面の "eased"。1 いじょうで とどく きょり EASE_REACH・こぼさない）
+var spills := 0                       # こぼした 回数
+var spilled := 0                      # こぼした 点の 合計
+var string_bonus := 0                 # ひもの ほうびを もらった 回数（テスト）
+var placards := 0                     # ふだを 出した 回数（テスト）
+var pops := 0                         # われた あわの かず（テスト）
+var _ship_pulse := 0.0                # ひもを ぜんぶ とった とき 船が ふくらむ のこり（1 → 0）
 var _fall_said := false
 var _flash_from := 0.0                # 光った ゲートの 道の m（その 先の わが ぱっと 光る）
 var _flash := 0.0                     # のこりの 光（1 → 0）
@@ -189,13 +258,50 @@ var _flap_ang := EPI_OPEN
 var _head: Node3D                     # いちばん 近い なみの 先頭（ものしりカード「wave」の 点）
 var _readout: PanelContainer
 var _readout_label: Label
-var _readout_icons: Control
 var _pulse := 0.0
 var _slip_show := 0.0                 # 左上に「つるん！」を 出して いる のこりの 秒（ピコの ふきだしが ふさがって いても 見える）
 var _box_on: StyleBoxFlat = T.rounded(Color(1.0, 0.86, 0.35, 0.92), 18, 0)
 var _box_off: StyleBoxFlat = T.rounded(Color(1, 1, 1, 0.82), 18, 0)
 var _box_result: StyleBoxFlat = null  # ついた あとの スタンプの 色の わく（_update_readout）
 var result_shown := false             # 左上の よみだしが けっかの スタンプに なった（テストが 見る）
+const BAR_W := 240.0             # 点の 棒（px）
+const BAR_H := 24.0
+const BAR_ICON := 44.0           # バリアの しるし（わの 形）の 大きさ（px）
+const BAR_PAD := 4.0             # 棒の 左右の あき
+const BAR_BOX := Vector2(BAR_W + BAR_PAD * 2.0, 48.0)
+const DROP_W := 22.0             # だえきの しずく 1 つの はば
+const ROW_H := 32.0              # よみだしの 1 だんめの 高さ（px）
+const COUNT_BOX := Vector2(48, ROW_H)   # よみだしの かずの 箱（2 けたが 入る）
+const COUNT_FONT := 30
+const TEXT_FONT := 20            # 文の 行（「なみを まってね」「つるん！」・けっか）
+# よみだしの わくの あき（よこ・たて px）と、できごとで ふくらむ 分。よみだしは 272×88 px で いつも 同じ 大きさ：
+# 画面の 2.6 %（ふくらんだ とき 2.9 %。HUD ぜんぶで 16 % まで：smoke.gd の HP_COVER_PANELS）
+const READOUT_PAD := Vector2(12, 4)
+const READOUT_SWELL := 0.06
+const COUNT_LABEL_H := 42.0    # かずの 字の 箱の 高さ（行 ROW_H より 高い。上下に 同じだけ はみ出す）
+const COUNT_BOUNCE := 0.4      # かずが かわった とき かずが ふくらむ 分
+const COUNT_BOUNCE_SEC := 0.22
+var _count_box: Control = null
+var _count_label: Label = null        # とった つぶの かず（テストが 字・見えるか・ふくらみを 見る）
+var _count_shown := -1
+var _count_bounce := 0.0
+var _count_shake := 0.0               # こぼした とき かずが ふるえる のこり（1 → 0）
+const COUNT_SHAKE_SEC := 0.35
+const COUNT_SHAKE_PX := 5.0
+var _bar: Control = null              # 点の 棒と バリアの しるし（テストが 見る）
+var _bar_fill := 0.0                  # 棒の 描いて いる 長さ（0〜1。点へ なめらかに 合わせる）
+var _mark_bounce: Array[float] = [0.0, 0.0]   # しるしが ともった ときの はずみ（1 → 0）
+var _drops: Control = null            # だえきの しずく
+var _bar_back: StyleBoxFlat = null
+var _bar_front: StyleBoxFlat = null
+var _saliva0 := 0                     # はじめに もって いた だえき（しずくの 箱の はば）
+var _placard: PanelContainer = null   # 船の 上の「バリア Nまい！」（HUD の 子 "RidePlacard"）
+var _placard_label: Label = null
+var _placard_t := 0.0
+var _course_beads: Array[Dictionary] = []   # コースの つぶ（course_beads()。自動操縦が ひもを たどる）
+var beads: RideBeads = null           # ねんえきの つぶ（コースの データが ある とき。src/level/ride_beads.gd）
+var wave_cam := 1.0                   # 0 ＝ カメラを 上げない（くらべる ため。場面の "wave_cam"）
+var clock := 0.0                      # 場面が はじまって からの 秒（つぶの 記録）
 
 
 func setup(lvl: Node) -> void:
@@ -214,17 +320,21 @@ func setup(lvl: Node) -> void:
 	start_after = float(cfg.get("start_after", start_after))
 	first_back = float(cfg.get("first_back", first_back))
 	second_back = float(cfg.get("second_back", second_back))
+	wave_cam = float(st.get("wave_cam", 1.0))
+	var ev = st.get("eased", 0)
+	eased = int(ev) if (ev is int or ev is float) else 0
+	if eased > 0:
+		spill_n = 0
 	_swallow_t = start_after
 	var patient := {}
 	if st.has("ep"):
 		patient = EpisodeDB.PATIENTS.get(EpisodeDB.get_episode(st["ep"]).get("patient", ""), {})
-	# こどもの 患者は センチを 出さない（場所だけ・おとなの 患者は 出す）
-	show_cm = bool(patient.get("adult", true))
 	bpm = float(patient.get("bpm", 70)) + float(rung.get("bpm_add", 0))
 	# だえき：口で あつめた しずく（Game.trip）。テストは 場面の "saliva"。3 こまで
 	var trip = Game.get("trip")
 	var sv = st.get("saliva", trip.get("saliva", 0) if trip is Dictionary else 0)
 	saliva = clampi(int(sv), 0, 3) if (sv is int or sv is float) else 0
+	_saliva0 = saliva
 
 
 func _ready() -> void:
@@ -255,6 +365,23 @@ func _ready() -> void:
 	level._add_card_point("wave", Vector3.INF, _head)
 	_setup_heart()
 	_spawn_obstacles()
+	var cb := course_beads(level.stage, rung, path.total)
+	_course_beads = cb
+	if not cb.is_empty():
+		beads = BeadsScript.new()
+		beads.name = "RideBeads"
+		beads.peri = self
+		beads.setup(cb)
+		if eased > 0:
+			beads.reach = EASE_REACH
+		add_child(beads)
+		beads.taken.connect(_on_bead_taken)
+		beads.string_done.connect(_on_string_done)
+		points_max = score_max(cb)
+		marks = marks_for(points_max)
+	_set_ride_cam(path.progress_at(level.player.global_position) if level.player != null else 0.0, true)
+	# 道の 四角は はじめの コマから（はじめの ひとことの ふきだしは 物理の 1 コマめより 前に 出る）
+	_track_points(path.progress_at(level.player.global_position) if level.player != null else 0.0)
 	for cp in level.card_points:
 		if cp["key"] == "food":
 			_food_cp = cp
@@ -277,7 +404,55 @@ func _ring_entry(n: Node3D) -> Dictionary:
 	var a: Vector3 = path.sample(maxf(p - 1.5, 0.0))["position"]
 	var b: Vector3 = path.sample(minf(p + 1.5, path.total))["position"]
 	var t := (b - a).normalized() if a.distance_to(b) > 0.01 else Vector3.FORWARD
-	return {"node": n, "prog": p, "basis": n.global_transform.basis, "t": t, "pinch": 1.0, "lit": 0.0}
+	var out := {"node": n, "prog": p, "basis": n.global_transform.basis, "t": t, "pinch": 1.0, "lit": 0.0}
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		out.merge(ring_shape(n as MeshInstance3D, out["basis"], t))
+	return out
+
+
+## わの 形（しまって いない とき）：{inner: じく（道の むき t）からの きょりの いちばん 小さい 値を まわりの 向き（RING_SECTORS の
+## おうぎ）ごとに、half: じくに そった 半分の 厚み、u: おうぎ 0 の 向き}。カメラを よける のに つかう（_open_for_camera）
+static func ring_shape(n: MeshInstance3D, basis0: Basis, t: Vector3) -> Dictionary:
+	var u := t.cross(Vector3.UP).normalized()
+	var w := t.cross(u)
+	var inner: Array[float] = []
+	inner.resize(RING_SECTORS)
+	inner.fill(INF)
+	var half := 0.0
+	for s in n.mesh.get_surface_count():
+		var verts: PackedVector3Array = n.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+		for v in verts:
+			var rel := basis0 * v
+			var ax := rel.dot(t)
+			var rad := rel - t * ax
+			var k := int(floor(fposmod(atan2(rad.dot(w), rad.dot(u)), TAU) / TAU * RING_SECTORS)) % RING_SECTORS
+			inner[k] = minf(inner[k], rad.length())
+			half = maxf(half, absf(ax))
+	var out: Array[float] = []
+	for k in RING_SECTORS:
+		out.append(minf(inner[k], minf(inner[(k + 1) % RING_SECTORS], inner[(k + RING_SECTORS - 1) % RING_SECTORS])))
+	return {"inner": out, "half": half, "u": u}
+
+
+## カメラの そばの わは カメラを よけて ひらく：しまる 倍率 k を、カメラの まわり CAM_RING_GAP m が あく 大きさまで 上げる
+## （1 ＝ しまって いない 大きさ まで）。f ＝ わの 厚みの 倍率
+func _open_for_camera(r: Dictionary, k: float, f: float, cam_at: Vector3) -> float:
+	if not r.has("inner") or cam_at == Vector3.INF:
+		return k
+	var t: Vector3 = r["t"]
+	var rel := cam_at - (r["node"] as Node3D).global_position
+	var ax := absf(rel.dot(t))
+	var half := float(r["half"]) * f
+	if ax > half + CAM_RING_NEAR:
+		return k
+	var rad := rel - t * rel.dot(t)
+	var u: Vector3 = r["u"]
+	var sec := int(floor(fposmod(atan2(rad.dot(t.cross(u)), rad.dot(u)), TAU) / TAU * RING_SECTORS)) % RING_SECTORS
+	var inner: float = (r["inner"] as Array)[sec]
+	if inner == INF:
+		return k
+	var need := minf((rad.length() + CAM_RING_GAP) / inner, 1.0)
+	return maxf(k, lerpf(k, need, 1.0 - smoothstep(half + CAM_RING_AT, half + CAM_RING_NEAR, ax)))
 
 
 ## せまい ところ："narrows" の わりに いちばん 近い わ。3 つめは い（胃）の とびら
@@ -399,6 +574,9 @@ func second_wait() -> float:
 
 func _physics_process(delta: float) -> void:
 	if level == null or not level.started or level.finished:
+		# はじまる 前から 道の 四角を 出して おく（はじめの ひとことの ふきだしを 1 コマめから 道の 外へ 置く）
+		if level != null and not level.finished and level.player != null and level.path != null and level.path.is_valid():
+			_track_points(level.path.progress_at(level.player.global_position))
 		_update_readout(delta)
 		return
 	var path: LevelPath = level.path
@@ -461,8 +639,17 @@ func _physics_process(delta: float) -> void:
 			pickup_max = maxf(pickup_max, _fall_wait)
 			_fall_wait = -1.0
 	if on:
-		var d: Vector3 = path.direction_at(player.global_position)
-		player.carry_dir = d
+		# はこぶ 向きは、よこの 位置（_side_of）と つぶの 置き場と 同じ わく：いまの 線分の 向き（平ら）。
+		# 前は path.direction_at()（つぎの 線分の 向きへ まぜる）で、何も 押さない 船が まがりかどの 内がわへ
+		# 1.2 m まで 流れ、レーンを 6〜8 回 かえて つぶを 半分 とった（「何も しない ＝ まんなかの レーン」に ならない）
+		var d := carry_frame(pp)
+		if _carry_prev != Vector3.ZERO and hold_lane:
+			# 道が まがったら 船の はやさも いっしょに まわす（まえの はやさが よこへ もれない）
+			var turn := _carry_prev.signed_angle_to(d, Vector3.UP)
+			if absf(turn) > 0.00001:
+				player.velocity = player.velocity.rotated(Vector3.UP, turn)
+		_carry_prev = d
+		player.carry_dir = d if hold_lane else path.direction_at(player.global_position)
 		player.carry_speed = speed
 		player.carry_exact = true
 		if not riding and _since_ride > 0.6:
@@ -477,6 +664,8 @@ func _physics_process(delta: float) -> void:
 	if riding and not on and _off <= 0.0 and player.control_enabled and player.hearts > 0 and pp < path.total - 2.0 and falls < 5:
 		silent_losses += 1
 		_lose_wave(pp)
+	if not on:
+		_carry_prev = Vector3.ZERO
 	riding = on
 	_check_gates(pp, player)
 	_last_prog = pp
@@ -491,7 +680,12 @@ func _physics_process(delta: float) -> void:
 	_boost = lerpf(_boost, 1.0 if on else 0.0, 1.0 - exp(-4.0 * delta))
 	if level.camera != null and "boost" in level.camera:
 		level.camera.boost = _boost
+	_set_ride_cam(pp, false)
+	clock += delta
 	var ship_side := _side_of(player.global_position, pp)
+	if beads != null:
+		beads.step(pp, ship_side, delta, player)
+	_track_points(pp)
 	_keep_in_lane(pp, ship_side, player)
 	_update_heart(pp, ship_side, delta, player)
 	_update_obstacles(pp, ship_side, delta)
@@ -511,12 +705,96 @@ func _physics_process(delta: float) -> void:
 	_update_readout(delta)
 
 
+## なみの カメラ：場面の はじめから 上げて おく（おちても 下げない：ぶつかる たびに カメラが 上下しない）。
+## い（胃）の とびらの 手前で もとの 高さへ もどす（ついた 絵は 前の まま：船・ひらいた とびら・ほし・札）
+func _set_ride_cam(pp: float, snap: bool) -> void:
+	var cam = level.camera
+	if cam == null or not ("ride" in cam):
+		return
+	var k := wave_cam
+	if not _cardia.is_empty():
+		var cp := float(_cardia["prog"])
+		k *= 1.0 - smoothstep(cp - CAM_BACK_FROM, cp - CAM_BACK_TO, pp)
+	cam.ride = k
+	# よこは 船の ずれの CAM_FOLLOW ぶん だけ ついて いく（カメラの 見る 点を まんなか よりへ ずらす）
+	var p: Player = level.player
+	if "ride_shift" in cam and p != null:
+		# とびらの 前で カメラが 下がっても、よこは そのまま（船に ぜんぶ ついて いくと、かべぎわの 船の うしろで
+		# ひくい カメラが わの 足に 入る：はかった −0.5 m）
+		cam.ride_shift = -_right_at(pp) * _side_of(p.global_position, pp) * (1.0 - CAM_FOLLOW) * wave_cam
+	if snap and cam.has_method("snap_to_target"):
+		cam.snap_to_target()
+
+
+## 船の 前の 道（つぶが くる ところ）：はしの レーン 2 本の TRACK_SECS 秒 先の 点（つぶの 高さ）。画面の 四角は track_rect()。
+## ゆかを さがす 線は 物理の コマで ひく（HUD は 毎コマ 四角だけ 読む）
+const TRACK_SECS := [0.45, 1.0, 1.6]
+var track_on := true                  # false ＝ 道の 四角を 出さない（しらべが こわして 見る）
+var _track_pts := PackedVector3Array()
+func _track_points(pp: float) -> void:
+	_track_pts.clear()
+	var cam = level.camera
+	if beads == null or not track_on or cam == null or not ("ride" in cam) or float(cam.ride) < 0.5 or level.finished:
+		return
+	for sec in TRACK_SECS:
+		for side in [-LANE_W, LANE_W]:
+			_track_pts.append(beads.spot(pp + speed * float(sec), side))
+
+
+## 船の 前の 道の 画面の 四角。ピコの ふきだしと カードの しらせは ここに 置かない（Level.track_rect() → hud.track_box()：
+## 前は カルテ 2 の はじめの 5 秒、ふきだしと しらせが 船の すぐ 上の レーンを ふさぎ、つぎの つぶが 見えなかった）。
+## なみの カメラが 上がって いる あいだ だけ（とびらの 前で カメラが 下がったら 無い）
+func track_rect(cam: Camera3D) -> Rect2:
+	var out := Rect2()
+	if cam == null:
+		return out
+	var first := true
+	for w in _track_pts:
+		if cam.is_position_behind(w):
+			continue
+		var sp := cam.unproject_position(w)
+		if first:
+			out = Rect2(sp, Vector2.ZERO)
+			first = false
+		else:
+			out = out.expand(sp)
+	return out
+
+
+## 船が よこに うごける はば ぜんぶの 画面の 四角：いまの 道の ところで、船の はこ（hud.gd の _ship_rect と 同じ ±0.7 m）を
+## よこ −RIDE_HALF・0・＋RIDE_HALF に 置いた 和。なみの 場面の ふきだしは 置き場を えらぶ とき これを よける
+## （Level.ship_sweep_rect() → hud.gd の _place_msg：えらんだ あとで 船が レーンを かえても ふさがらない）
+func sweep_rect(cam: Camera3D) -> Rect2:
+	var out := Rect2()
+	var p: Player = level.player if level != null else null
+	if cam == null or p == null or not is_instance_valid(p):
+		return out
+	var pp: float = level.path.progress_at(p.global_position)
+	var right := _right_at(pp)
+	var side := _side_of(p.global_position, pp)
+	var first := true
+	for to in [-RIDE_HALF, 0.0, RIDE_HALF]:
+		# カメラは 船の よこの ずれの CAM_FOLLOW ぶん ついて くる：画面では のこりの ぶんだけ よこへ うごく
+		var c: Vector3 = p.global_position + right * (float(to) - side) * (1.0 - CAM_FOLLOW) + Vector3.UP * 0.3
+		for i in 8:
+			var q := c + Vector3(0.7 if i & 1 else -0.7, 0.6 if i & 2 else -0.7, 0.7 if i & 4 else -0.7)
+			if cam.is_position_behind(q):
+				return Rect2()
+			var sp := cam.unproject_position(q)
+			out = Rect2(sp, Vector2.ZERO) if first else out.expand(sp)
+			first = false
+	return out
+
+
 # ---------------------------------------------------------------- わ・ゲート・とびら
 func _update_rings(delta: float) -> void:
 	_flash = maxf(_flash - delta / GATE_FLASH_SEC, 0.0)
+	var cam3 := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam_at := cam3.global_position if cam3 != null else Vector3.INF
 	for r in _rings:
 		var a := squeeze_at(r["prog"])
-		var k := (1.0 - SQUEEZE * a) * float(r["pinch"])
+		var k := _open_for_camera(r, (1.0 - SQUEEZE * a) * float(r["pinch"]), 1.0 + 0.35 * a, cam_at)
+		r["k"] = k
 		(r["node"] as Node3D).global_transform.basis = squeeze_basis(r["basis"], r["t"], k, 1.0 + 0.35 * a)
 		# 光った ゲートの わ そのものは 光らせない：光る ときには 船の 位置で、カメラと 船の あいだに 入り 画面の
 		# 半分を みどりで ふさいだ（うすく まぜると ピンクの 上で にごった 茶色）。光は 前を はしる 帯と 左上の わの しるしで 見せる
@@ -555,17 +833,14 @@ func _check_gates(pp: float, player: Player) -> void:
 		if g["door"] and _last_prog < float(g["prog"]) and _rim_bump(pp, player):
 			return
 		g["done"] = true
+		if beads != null:
+			continue   # つぶの ある コース：光る（lit）のは その ところの 大きい つぶを とった とき（_big_taken）
 		g["lit"] = riding and _clean
 		_clean = true
 		if g["lit"]:
 			_flash_from = float(g["prog"])
 			_flash = 1.0
 			Sfx.play("gate_lit")
-			# 左上の よみだしに 出す（ピコの ふきだしには 出さない：よみだしの わが みどりに なるのと 同じ ことを 2 か所で 言わない）。
-			# とびらの ゲートは 出さない：すぐ クリアで、ピコが「せまい ところ 3つ ぜんぶ…」と 言う（同じ しらせを 2 か所に 出さない）
-			if not g["door"]:
-				_gate_show = GATE_SHOW_SEC
-				gate_words += 1
 
 
 ## とびらの ふち（2 だんめ から）：まんなかから door_half m より 外を とおると ぶつかって とびらの 前へ もどる。おちる
@@ -639,21 +914,41 @@ static func plan(stage: Dictionary, row: Dictionary, total: float) -> Array[Dict
 		var r := 1.25 + 0.3 * float(i % 3) / 2.0
 		out.append({"kind": "lump", "meet": float(la[0]) * total, "side": float(la[1]), "r": r,
 			"v": LUMP_SPEED * (0.85 + 0.3 * float((i * 7) % 5) / 4.0)})
-	var nb := int(row.get("bubbles", 0))
-	# かたまりも あわも 無い だん（1 だんめを かたまり なしで とおる：やさしく した とおりみち・場所だけ）は "ease_bubbles" の
-	# あわ（ゆれは だんの まま 0）。なにも しなくて よい くだには しない
-	if nb == 0 and n_lumps == 0:
-		nb = int(stage.get("ease_bubbles", 0))
-	var bub: Array = stage.get("bubble_at", [])
-	for i in mini(nb, bub.size()):
-		var m := float(bub[i][0]) * total
-		var ok := true
-		for o in out:
-			if o["kind"] == "lump" and absf(float(o["meet"]) - m) < gap:
-				ok = false
-		if ok:
-			out.append({"kind": "bubble", "meet": m, "side": float(bub[i][1]), "r": BUBBLE_R, "v": 0.0,
-				"soft": i >= int(row.get("soft_from", 99))})
+	# あわは コースの 行（"bubble"：レーン）から。"no_lumps" の あわは かたまりの 無い 場面だけ（1 だんめを かたまり なしで
+	# とおる：やさしく した とおりみち・場所だけ。からっぽの くだに しない）。"soft" は やわらかい あわ（おちない）
+	var n_lump_out := out.size()
+	var row_i := 0
+	for e in course_of(stage, row):
+		var d: Dictionary = e
+		if d.has("row"):
+			# あわの 列：ふさぐ レーンごとに あわ 1 つ（"row" ＝ 列の 番号、"gap" ＝ あいた レーンの よこ m。ゆれない）
+			var blocked: Array = d["row"]
+			var gap_side := NAN
+			for ln in [-1.0, 0.0, 1.0]:
+				var free := true
+				for bl in blocked:
+					if absf(float(bl) - ln) < 0.01:
+						free = false
+				if free and is_nan(gap_side):
+					gap_side = ln * LANE_W
+			for bl in blocked:
+				out.append({"kind": "bubble", "meet": course_m(d, total), "side": float(bl) * LANE_W, "r": BUBBLE_R, "v": 0.0,
+					"soft": false, "row": row_i, "gap": gap_side})
+			row_i += 1
+			continue
+		if not d.has("bubble") or (bool(d.get("no_lumps", false)) and n_lumps > 0):
+			continue
+		# かたまりの ある 場面で かたまりに 近すぎる あわは 出さない（いまの 話には 無い 組み合わせ。データが まちがって いても
+		# じゃまものが かさならない。きまりは course_problems() が 文に する）
+		var meet := course_m(d, total)
+		var crowded := false
+		for i in n_lump_out:
+			if absf(float(out[i]["meet"]) - meet) < gap:
+				crowded = true
+		if crowded:
+			continue
+		out.append({"kind": "bubble", "meet": meet, "side": float(d["bubble"]) * LANE_W, "r": BUBBLE_R, "v": 0.0,
+			"soft": bool(d.get("soft", false))})
 	out.sort_custom(func(a, b): return a["meet"] < b["meet"])
 	return out
 
@@ -667,6 +962,9 @@ static func quiet_stretch(stage: Dictionary, row: Dictionary, total: float, gate
 	var pts: Array[float] = [from_m, end]
 	for o in plan(stage, row, total):
 		pts.append(float(o["meet"]))
+	# つぶも であう もの（ひもの あいだは 9〜17 m。ひもの 中は 6 m おき）
+	for bd in course_beads(stage, row, total):
+		pts.append(float(bd["m"]))
 	for g in gate_at:
 		pts.append(float(g))
 	var zones: Array[Vector2] = []
@@ -697,6 +995,404 @@ static func quiet_stretch(stage: Dictionary, row: Dictionary, total: float, gate
 	return best
 
 
+# ---------------------------------------------------------------- コース（つぶの ひも・大きい つぶ・あわ。だんの "course"）
+## その だんの コース：だんの "course" は 場所の "courses" の 名前（または ならび そのもの）。場面の "course"（ならび）が
+## あれば それ（テストが こわした コースを 入れる）。1 つの 行（"m" ＝ 道の m。"at" ＝ 道の 長さの わり でも 書ける）：
+##   {"m": 30, "beads": [0, 0, 0.25, 0.5, 0.75, 1]}   つぶの ひも。m ＝ 1 つめの つぶ、数は つぶ 1 つずつの レーン
+##                                                    （−1 ひだり・0 まんなか・1 みぎ × LANE_W m。とちゅうは 小数）。BEAD_GAP m おき
+##   {"m": 49, "big": -1}                             大きい つぶ（レーン）
+##   {"m": 118, "bubble": 0}                          あわ 1 つ（レーン）。"soft": true ＝ やわらかい（ぶつかっても おちない）、
+##                                                    "no_lumps": true ＝ かたまりの 無い 場面だけ 出す
+## きまりは course_problems() が しらべる（テストが どの だんも・かたまり あり なしで よぶ）
+static func course_of(stage: Dictionary, row: Dictionary) -> Array:
+	var c = stage.get("course", null)
+	if c is Array:
+		return c
+	c = row.get("course", null)
+	if c is String:
+		c = (stage.get("courses", {}) as Dictionary).get(c, null)
+	return c if c is Array else []
+
+
+## コースの 行の 道の m
+static func course_m(d: Dictionary, total: float) -> float:
+	return float(d["m"]) if d.has("m") else float(d.get("at", 0.0)) * total
+
+
+## コースの つぶ（道の m の じゅん）：[{m, side, big, string（ひもの 番号。大きい つぶは −1）, k（ひもの 中の 番号）, n（ひもの 長さ）}]
+static func course_beads(stage: Dictionary, row: Dictionary, total: float) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var si := 0
+	for e in course_of(stage, row):
+		var d: Dictionary = e
+		var at := course_m(d, total)
+		if d.has("beads"):
+			var lanes: Array = d["beads"]
+			for k in lanes.size():
+				out.append({"m": at + BEAD_GAP * float(k), "side": float(lanes[k]) * LANE_W, "big": false, "string": si, "k": k, "n": lanes.size()})
+			si += 1
+		if d.has("big"):
+			out.append({"m": at, "side": float(d["big"]) * LANE_W, "big": true, "string": -1, "k": 0, "n": 1})
+	out.sort_custom(func(a, b): return a["m"] < b["m"])
+	return out
+
+
+## うごかない 船（よこ 0・±LAZY_SIDE に いる だけ）が とれる 点（設計 6 章の 点：つぶ 1・ぜんぶ とれた ひも ＋2・大きい つぶ 5）と、
+## コースの いちばん 多い 点。ぶつかって よこへ はねた 船は 数えない（走らせて はかる）。part 2 の バリアの しるし
+## （いちばん 多い 点の 45 %。うごかない 船は それより 5 点 いじょう 下）を きめる ときに 使う
+## 返す もの：{"max": 点, "lazy": {よこ m: 点}, "beads": {よこ m: とれる ふつうの つぶ}}
+static func lazy_points(stage: Dictionary, row: Dictionary, total: float) -> Dictionary:
+	var beads := course_beads(stage, row, total)
+	var n_strings := {}
+	var n_beads := 0
+	var n_big := 0
+	for bd in beads:
+		if bd["big"]:
+			n_big += 1
+		else:
+			n_beads += 1
+			n_strings[int(bd["string"])] = true
+	var out := {"max": PT_BEAD * n_beads + PT_STRING * n_strings.size() + PT_BIG * n_big, "lazy": {}, "beads": {}}
+	for sd in [0.0, -LAZY_SIDE, LAZY_SIDE]:
+		var pts := 0
+		var got := 0
+		var in_string := {}
+		for bd in beads:
+			if absf(float(bd["side"]) - sd) > BeadsScript.REACH:
+				continue
+			if bd["big"]:
+				pts += PT_BIG
+			else:
+				got += 1
+				in_string[int(bd["string"])] = int(in_string.get(int(bd["string"]), 0)) + 1
+				if int(in_string[int(bd["string"])]) == int(bd["n"]):
+					pts += PT_STRING
+		out["lazy"][sd] = pts + PT_BEAD * got
+		out["beads"][sd] = got
+	return out
+
+
+## コースの いちばん 多い 点（course_beads() の ならびから）：つぶ ＋ ひも 1 本ごとに PT_STRING ＋ 大きい つぶ
+static func score_max(beads: Array) -> int:
+	var n := 0
+	var strings := {}
+	for bd in beads:
+		if bd["big"]:
+			n += PT_BIG
+		else:
+			n += PT_BEAD
+			strings[int(bd["string"])] = true
+	return n + PT_STRING * strings.size()
+
+
+## バリアの しるしの 点：いちばん 多い 点の MARK_SHARE（切り上げ。78 点なら 36 と 63、86 点なら 39 と 69）
+static func marks_for(max_points: int) -> Array[int]:
+	var out: Array[int] = []
+	for sh in MARK_SHARE:
+		out.append(int(ceil(float(max_points) * float(sh) - 0.0001)))
+	return out
+
+
+## ひもを たどる 船の よこ（m）：道の m の ところの ひもの 位置。ひもの 中は つぶの あいだを まっすぐ、ひもの あいだは
+## 前の ひもの おわりの レーン（つぎの ひもは そこから はじまる）。はじめの ひもの 前は まんなか
+static func string_side_at(beads: Array, m: float) -> float:
+	var prev := {}
+	for bd in beads:
+		if bd["big"]:
+			continue
+		if float(bd["m"]) > m:
+			if prev.is_empty():
+				return 0.0
+			if int(prev["string"]) != int(bd["string"]):
+				return float(prev["side"])
+			var f := (m - float(prev["m"])) / maxf(float(bd["m"]) - float(prev["m"]), 0.001)
+			return lerpf(float(prev["side"]), float(bd["side"]), f)
+		prev = bd
+	return float(prev["side"]) if not prev.is_empty() else 0.0
+
+
+## コースの きまり（設計 5 章の うち いま ある もの）。まもって いない きまり 1 つに 文 1 つ（空 ＝ よい）。
+## stage ＝ 場所か 場面の 辞書（"lumps" の かずで かたまりの ある なしが きまる）、row ＝ だんの 行、total ＝ 道の 長さ（m）。
+##  1 ひも：つぶ 5〜7 こ、ぜんぶで COURSE_BEADS_MIN〜MAX こ、レーンで おわり、前の ひもの おわった レーンから はじまる、
+##    ひもの あいだは 9〜17 m、よこの はやさ SIDE_SPEED_MAX m/s まで、1 本で レーン 1 つぶん まで
+##  2 はじめの ひも：まんなかの レーンで、のって 1.5 秒 いないに はじまり、みぎへ まがる
+##  3 じゃまもの：レーンの まんなか、ひも 2 本が すぎて から（大きい つぶの 先の あわ だけは その 前でも よい）、はじめの 1 つは
+##    ひもの レーンの よこの 1 つだけの あわ（列で ない）、あいだは gap_s 秒 いじょう（列の 2 つは 1 つに 数える）、
+##    せまい ところ・とびらから 12 m いじょう。だんの "bubbles" は 1 つだけの あわの かず
+##  4 つぶの ところを とおる 船は、どの じゃまものの ぶつかる きょりからも BEAD_CLEAR m いじょう 外（ずっと のった 船が とおる とき）。
+##    ひもの あいだ（つぶの 無い ところ）の 道も じゃまものから LINE_CLEAR m いじょう 外
+##  5 だんが つかう しんぞうの ところでは −1.0 m より ひだりに つぶを おかない
+##  6 大きい つぶ 3 つ：せまい ところ 2 つ（ひもの レーンの となり：1 つめは ひだり、2 つめは みぎ）と、とびらの 10 m 手前の
+##    まんなか。2 だんめ から、1 つめ・2 つめの 大きい つぶの レーンの 14 m（12〜16 m）先に 1 つだけの あわ（もどらせる）
+##  7 どの レーンも それだけでは あつまらない：なにも しない・← だけ・→ だけの 船が とどく つぶは LAZY_SHARE まで
+##  8 STRETCH_MAX 秒ごとに つぶ（ひも）と、うごく わけ（レーンを かえる・じゃまもの・せまい ところ）が ある
+##  9 あわの 列（"row"。だんの "rows" は 列の かず）：となりあう レーン 2 つを ふさぐ。あいた レーンを ひもが とおり、列の 前後
+##    6 m に その レーンの つぶが ある。あいた レーンは、ひもが ROW_IN_LANE 秒 いじょう いた レーンか、となりの レーンから
+##    ROW_LEAD 秒 いじょうの ひもが つれて くる レーン（とおい レーンへは つれて いかない）。あいた レーンの 船の まんなかが
+##    うごける はば（あわの ぶつかる きょり 〜 はばの はし）は ROW_FREE m いじょう。だんが つかう しんぞうの ところには おかない。
+##    （列の あわが カメラから かくれない ことは、走らせる しらべ smoke.gd の _check_eso_rows が 見る）
+const COURSE_BEADS_MIN := 36
+const COURSE_BEADS_MAX := 54       # 2 だんめの コースは 53 こ（列 3 つへ つれて いく まっすぐな ひもの ぶん 前より 6 こ 多い）
+const SIDE_SPEED_MAX := 2.25   # ひもの よこの はやさ（m/s）まで：とれる きょり 1.8 m ÷ 0.8 秒
+const BEAD_CLEAR := 0.8        # つぶの ところの 船と じゃまものの ぶつかる きょりの あいだ（m）
+const LINE_CLEAR := 0.7        # ひもの あいだを すすむ 船の 道と じゃまものの ぶつかる きょりの あいだ（m。となりの レーンの いちばん 大きい かたまりで 0.78）
+const RIDE_FROM := 4.3         # 船が なみに のる ところ（道の m。ごっくんの あと）
+const LAZY_SHARE := 0.55
+const LAZY_SIDE := 3.3         # ← → を おしつづけた 船の よこ（m。RIDE_HALF の 少し 外で とまる）
+const PATH_M := 427.9          # しょくどうの 道の 長さ（m。テストが 本物と くらべる）
+const ROW_IN_LANE := 1.0       # 列の あいた レーンに ひもが いた 秒（いじょう）
+const ROW_LEAD := 1.5          # となりの レーンから つれて くる ひもの 秒（いじょう）
+## 列の あいた レーンで 船の まんなかが うごける はば（m）。設計の 2.4 m は はば ±4.2 m の ときの 数：はばを ±3.2 m に した
+## （設計 4 章）ので、いちばん 広くて RIDE_HALF −（あわの 当たり 0.9 ＋ 船 0.7）＝ 1.6 m。当たりを 大きく すると 落ちる
+const ROW_FREE := 1.6
+const DARE_BEHIND := [12.0, 16.0]   # 大きい つぶの 先の あわ（m。設計は 14 m ＝ 0.7 秒）
+
+static func course_problems(stage: Dictionary, row: Dictionary, total := PATH_M) -> Array[String]:
+	var out: Array[String] = []
+	var course := course_of(stage, row)
+	if course.is_empty():
+		out.append("コースが ない（だんの \"course\"）")
+		return out
+	var spd := float(row.get("speed", 20.0))
+	var beads := course_beads(stage, row, total)
+	var narrows: Array[float] = []
+	for f in stage.get("narrows", []):
+		narrows.append(float(f) * total)
+	var door := float(stage.get("door_at", 1.0)) * total
+	# ---- 1・2 ひも
+	var strings: Array[Dictionary] = []
+	for e in course:
+		var d: Dictionary = e
+		if d.has("beads"):
+			strings.append({"m": course_m(d, total), "lanes": d["beads"]})
+	var n_beads := 0
+	for i in strings.size():
+		var lanes: Array = strings[i]["lanes"]
+		var m0 := float(strings[i]["m"])
+		var name := "ひも %d（%.0f m）" % [i + 1, m0]
+		n_beads += lanes.size()
+		if lanes.size() < 5 or lanes.size() > 7:
+			out.append("%s：つぶが %d こ（5〜7 こ）" % [name, lanes.size()])
+		var last := float(lanes[-1])
+		if absf(last - roundf(last)) > 0.001 or absf(last) > 1.0:
+			out.append("%s：レーンで おわらない（%.2f）" % [name, last])
+		var lo := INF
+		var hi := -INF
+		for k in lanes.size():
+			lo = minf(lo, float(lanes[k]))
+			hi = maxf(hi, float(lanes[k]))
+			if k > 0:
+				var v := absf(float(lanes[k]) - float(lanes[k - 1])) * LANE_W / (BEAD_GAP / spd)
+				if v > SIDE_SPEED_MAX + 0.001:
+					out.append("%s：よこの はやさが %.2f m/s（%.2f まで。つぶ %d → %d）" % [name, v, SIDE_SPEED_MAX, k, k + 1])
+		if hi - lo > 1.001:
+			out.append("%s：1 本で レーンを 2 つ かえる（%.2f 〜 %.2f）" % [name, lo, hi])
+		if i == 0:
+			if absf(float(lanes[0])) > 0.001:
+				out.append("%s：はじめの ひもが まんなかの レーンで はじまらない（%.2f）" % [name, float(lanes[0])])
+			if m0 > RIDE_FROM + 1.5 * spd + 0.001:
+				out.append("%s：はじめの つぶが のって %.2f 秒 あと（1.5 秒 いない）" % [name, (m0 - RIDE_FROM) / spd])
+			var turn := 0.0
+			for k in lanes.size():
+				if absf(float(lanes[k])) > 0.001:
+					turn = float(lanes[k])
+					break
+			if turn <= 0.0:
+				out.append("%s：はじめの ひもが みぎへ まがらない" % name)
+		else:
+			var prev: Dictionary = strings[i - 1]
+			var pl: Array = prev["lanes"]
+			if absf(float(lanes[0]) - float(pl[-1])) > 0.001:
+				out.append("%s：前の ひもの おわった レーン（%.2f）から はじまらない（%.2f）" % [name, float(pl[-1]), float(lanes[0])])
+			var rest := m0 - (float(prev["m"]) + BEAD_GAP * float(pl.size() - 1))
+			if rest < 9.0 - 0.001 or rest > 17.0 + 0.001:
+				out.append("%s：前の ひもとの あいだが %.1f m（9〜17 m）" % [name, rest])
+	if n_beads < COURSE_BEADS_MIN or n_beads > COURSE_BEADS_MAX:
+		out.append("つぶが ぜんぶで %d こ（%d〜%d こ）" % [n_beads, COURSE_BEADS_MIN, COURSE_BEADS_MAX])
+	# ---- 3 じゃまもの
+	var obs := plan(stage, row, total)
+	var two_passed := INF
+	if strings.size() >= 2:
+		two_passed = float(strings[1]["m"]) + BEAD_GAP * float((strings[1]["lanes"] as Array).size() - 1)
+	var n_bub := 0
+	var rows: Array[Dictionary] = []
+	for e in course:
+		if (e as Dictionary).has("bubble") and not bool((e as Dictionary).get("no_lumps", false)):
+			n_bub += 1
+		if (e as Dictionary).has("row"):
+			rows.append({"m": course_m(e, total), "lanes": (e as Dictionary)["row"]})
+	if row.has("bubbles") and int(row["bubbles"]) != n_bub:
+		out.append("だんの bubbles が %d、コースの あわは %d こ" % [int(row["bubbles"]), n_bub])
+	if int(row.get("rows", 0)) != rows.size():
+		out.append("だんの rows が %d、コースの あわの 列は %d こ" % [int(row.get("rows", 0)), rows.size()])
+	var big_list: Array[Dictionary] = []
+	for bd in beads:
+		if bd["big"]:
+			big_list.append(bd)
+	var sway := float(row.get("sway", 0.0))
+	var first_bead := INF
+	var last_bead := -INF
+	for bd in beads:
+		if not bd["big"]:
+			first_bead = minf(first_bead, float(bd["m"]))
+			last_bead = maxf(last_bead, float(bd["m"]))
+	for k in obs.size():
+		var o: Dictionary = obs[k]
+		var name := "%s（%.0f m）" % ["あわ" if o["kind"] == "bubble" else "かたまり", float(o["meet"])]
+		var lane := float(o["side"]) / LANE_W
+		if absf(lane - roundf(lane)) > 0.01 or absf(lane) > 1.01:
+			out.append("%s：レーンの まんなかに ない（よこ %.1f m）" % [name, float(o["side"])])
+		# 大きい つぶの 先の あわ（その レーンの 12〜16 m 先の 1 つだけの あわ）は ひも 2 本の 前でも よい：ひもを たどる 船からは
+		# レーン 1 つ はなれて いて、大きい つぶを とりに 出た 船だけが であう（もどらせる）
+		var dare := false
+		if o["kind"] == "bubble" and not o.has("row"):
+			for bg in big_list:
+				var behind := float(o["meet"]) - float(bg["m"])
+				if absf(float(o["side"]) - float(bg["side"])) < 0.01 and behind >= float(DARE_BEHIND[0]) and behind <= float(DARE_BEHIND[1]):
+					dare = true
+		if float(o["meet"]) < two_passed and not dare:
+			out.append("%s：ひも 2 本が すぎる 前（%.0f m より 前）に ある" % [name, two_passed])
+		if k == 0 and absf(float(o["side"]) - string_side_at(beads, float(o["meet"]))) < LANE_W - 0.01:
+			out.append("%s：はじめの じゃまものが ひもの レーンの 中（よこ %.1f m、ひもは %.1f m）" % [name, float(o["side"]), string_side_at(beads, float(o["meet"]))])
+		if k == 0 and o.has("row"):
+			out.append("%s：はじめの じゃまものが あわの 列（はじめは 1 つだけの あわ）" % name)
+		var same_row: bool = k > 0 and o.has("row") and obs[k - 1].has("row") and int(o["row"]) == int(obs[k - 1]["row"])
+		if k > 0 and not same_row and (float(o["meet"]) - float(obs[k - 1]["meet"])) / spd < float(row.get("gap_s", 1.5)) - 0.01:
+			out.append("%s：前の じゃまものとの あいだが %.2f 秒（%.1f 秒 いじょう）" % [name, (float(o["meet"]) - float(obs[k - 1]["meet"])) / spd, float(row.get("gap_s", 1.5))])
+		var gates: Array[float] = narrows.duplicate()
+		gates.append(door)
+		for g in gates:
+			if absf(float(o["meet"]) - g) < 12.0:
+				out.append("%s：せまい ところ（%.0f m）に 近い（12 m いじょう）" % [name, g])
+		# ---- 4 つぶの ところの 船との きょり（ずっと のった 船が つぶを とおる とき。かたまりは ゆっくり くだって いる）
+		var bump := (0.85 if o["kind"] == "lump" else 0.9) * float(o["r"]) + SHIP_R
+		for bd in beads:
+			if bd["big"]:
+				continue
+			var om := float(o["meet"]) - float(o["v"]) * (float(o["meet"]) - float(bd["m"])) / spd
+			var dx := maxf(absf(float(bd["side"]) - float(o["side"])) - (sway if o["kind"] == "bubble" and not o.has("row") else 0.0), 0.0)
+			var dist := Vector2(float(bd["m"]) - om, dx).length()
+			if dist < bump + BEAD_CLEAR - 0.001:
+				out.append("%s：つぶ（%.0f m、よこ %.1f m）の ところの 船との あいだが %.2f m（ぶつかる きょり %.2f ＋ %.1f m いじょう）" % [name, float(bd["m"]), float(bd["side"]), dist, bump, BEAD_CLEAR])
+		# ひもの あいだ（つぶの 無い 9〜17 m）も ひもを たどる 船の 道：そこに じゃまものを おかない（よける ひまが ない）
+		if first_bead < INF and float(o["meet"]) > first_bead and float(o["meet"]) < last_bead:
+			var off := absf(float(o["side"]) - string_side_at(beads, float(o["meet"]))) - (sway if o["kind"] == "bubble" and not o.has("row") else 0.0)
+			if off < bump + LINE_CLEAR - 0.001:
+				out.append("%s：ひもを たどる 船の 道の 上（道から よこ %.2f m。ぶつかる きょり %.2f ＋ %.1f m いじょう）" % [name, off, bump, LINE_CLEAR])
+	# ---- 5 しんぞうの ところ
+	var hz: Dictionary = stage.get("heart_zones", {})
+	for key in row.get("heart", []):
+		if not hz.has(key):
+			continue
+		for bd in beads:
+			if float(bd["m"]) >= float(hz[key][0]) * total and float(bd["m"]) <= float(hz[key][1]) * total and float(bd["side"]) < -1.0 - 0.001:
+				out.append("しんぞうの ところ（%s）の つぶ（%.0f m）が よこ %.1f m（−1.0 m より ひだりに おかない）" % [key, float(bd["m"]), float(bd["side"])])
+	# ---- 6 大きい つぶ
+	var bigs: Array[Dictionary] = []
+	for bd in beads:
+		if bd["big"]:
+			bigs.append(bd)
+	if bigs.size() != 3 or narrows.size() != 2:
+		out.append("大きい つぶが %d こ（せまい ところ 2 つと とびらの 前の 3 こ）" % bigs.size())
+	else:
+		for i in 2:
+			var bg: Dictionary = bigs[i]
+			var name := "大きい つぶ %d（%.0f m）" % [i + 1, float(bg["m"])]
+			if absf(float(bg["m"]) - narrows[i]) > 4.0:
+				out.append("%s：せまい ところ（%.0f m）に ない" % [name, narrows[i]])
+			var lane := float(bg["side"]) / LANE_W
+			if absf(lane - roundf(lane)) > 0.01:
+				out.append("%s：レーンの まんなかに ない" % name)
+			var d := float(bg["side"]) - string_side_at(beads, float(bg["m"]))
+			var want := -1.0 if i == 0 else 1.0
+			if d * want < 2.4 or d * want > 3.7:
+				out.append("%s：ひもの レーンの %s となりに ない（ひもから %.1f m。2.4〜3.7 m）" % [name, "ひだり" if i == 0 else "みぎ", d])
+		if int(stage.get("step", row.get("step", 0))) >= 2 or bool(row.get("rim", false)):
+			for i in 2:
+				var bgi: Dictionary = bigs[i]
+				var found := false
+				for o in obs:
+					var behind := float(o["meet"]) - float(bgi["m"])
+					if o["kind"] == "bubble" and not o.has("row") and absf(float(o["side"]) - float(bgi["side"])) < 0.01 and behind >= float(DARE_BEHIND[0]) and behind <= float(DARE_BEHIND[1]):
+						found = true
+				if not found:
+					out.append("大きい つぶ %d（%.0f m）の レーンの %.0f〜%.0f m 先に あわが ない（2 だんめ から）" % [i + 1, float(bgi["m"]), float(DARE_BEHIND[0]), float(DARE_BEHIND[1])])
+		var b3: Dictionary = bigs[2]
+		if absf(float(b3["side"])) > 0.01 or door - float(b3["m"]) < 8.0 or door - float(b3["m"]) > 12.0:
+			out.append("大きい つぶ 3（%.0f m）：とびら（%.0f m）の 8〜12 m 手前の まんなかに ない" % [float(b3["m"]), door])
+	# ---- 9 あわの 列
+	var row_bump := 0.9 * BUBBLE_R + SHIP_R
+	for rw in rows:
+		var m := float(rw["m"])
+		var name := "あわの 列（%.0f m）" % m
+		var ln: Array = (rw["lanes"] as Array).duplicate()
+		ln.sort()
+		if ln.size() != 2 or absf(float(ln[1]) - float(ln[0]) - 1.0) > 0.01 or absf(float(ln[0]) - roundf(float(ln[0]))) > 0.01 or absf(float(ln[0]) + 0.5) > 0.51:
+			out.append("%s：となりあう レーン 2 つを ふさいで いない（%s）" % [name, str(rw["lanes"])])
+			continue
+		var gs := (1.0 if float(ln[0]) < -0.5 else -1.0) * LANE_W
+		var line := string_side_at(beads, m)
+		if absf(line - gs) > 0.01:
+			out.append("%s：ひもが あいた レーン（よこ %.1f m）を とおらない（ひもは %.1f m）" % [name, gs, line])
+		var near := false
+		for bd in beads:
+			if not bd["big"] and absf(float(bd["m"]) - m) <= BEAD_GAP + 0.001 and absf(float(bd["side"]) - gs) < 0.01:
+				near = true
+		if not near:
+			out.append("%s：あいた レーンに つぶが ない（列の 前後 %.0f m）" % [name, BEAD_GAP])
+		# あいた レーンへの つれて きかた：ひもが ROW_IN_LANE 秒 いじょう その レーンに いたか、となりの レーンから ROW_LEAD 秒
+		# いじょうの ひも（つぶが つづく）が つれて くる。とおい レーン（2 つ となり）からは つれて こない
+		var in_lane := absf(string_side_at(beads, m - ROW_IN_LANE * spd) - gs) < 0.01
+		if not in_lane:
+			var lead_from := m
+			for st in strings:
+				var m0s := float(st["m"])
+				var m1s := m0s + BEAD_GAP * float((st["lanes"] as Array).size() - 1)
+				if m >= m0s - 0.001 and m <= m1s + BEAD_GAP + 0.001:
+					lead_from = m0s
+			var far := absf(string_side_at(beads, m - ROW_LEAD * spd) - gs) > LANE_W + 0.01
+			if (m - lead_from) / spd < ROW_LEAD - 0.001 or far:
+				out.append("%s：あいた レーンへ つれて くる ひもが みじかい（その レーンに %.1f 秒 いたか、となりから %.1f 秒の ひも。いまは %.2f 秒%s）" % [
+					name, ROW_IN_LANE, ROW_LEAD, (m - lead_from) / spd, "・とおい レーンから" if far else ""])
+		var free := RIDE_HALF - row_bump
+		if free < ROW_FREE - 0.001 or LANE_W - row_bump < BEAD_CLEAR - 0.001:
+			out.append("%s：あいた レーンの 船が うごける はばが %.1f m（%.1f m いじょう。レーンの まんなかから あわの ぶつかる きょりまで %.1f m）" % [name, free, ROW_FREE, LANE_W - row_bump])
+		for key in row.get("heart", []):
+			if hz.has(key) and m >= float(hz[key][0]) * total - 3.0 and m <= float(hz[key][1]) * total + 3.0:
+				out.append("%s：しんぞうの ところ（%s）の 中に ある" % [name, key])
+	# ---- 7 どの レーンも それだけでは あつまらない
+	for sd in [0.0, -LAZY_SIDE, LAZY_SIDE]:
+		var got := 0
+		for bd in beads:
+			if not bd["big"] and absf(float(bd["side"]) - sd) <= BeadsScript.REACH:
+				got += 1
+		if n_beads > 0 and float(got) / float(n_beads) > LAZY_SHARE + 0.001:
+			out.append("よこ %.1f m に いる だけで つぶの %d／%d が とれる（%d %% まで）" % [sd, got, n_beads, int(LAZY_SHARE * 100.0)])
+	# ---- 8 STRETCH_MAX 秒ごとに つぶと うごく わけ
+	var bead_at: Array[float] = [RIDE_FROM]
+	var steer_at: Array[float] = [RIDE_FROM]
+	for bd in beads:
+		bead_at.append(float(bd["m"]))
+	for st in strings:
+		var lanes: Array = st["lanes"]
+		for k in range(1, lanes.size()):
+			if absf(float(lanes[k]) - float(lanes[k - 1])) > 0.001:
+				steer_at.append(float(st["m"]) + BEAD_GAP * float(k))
+	for o in obs:
+		steer_at.append(float(o["meet"]))
+	for g in narrows:
+		steer_at.append(g)
+	bead_at.append(door)
+	steer_at.append(door)
+	for pair in [[bead_at, "つぶ"], [steer_at, "うごく わけ（レーンを かえる・じゃまもの・せまい ところ）"]]:
+		var pts: Array[float] = pair[0]
+		pts.sort()
+		for i in range(1, pts.size()):
+			if (pts[i] - pts[i - 1]) / spd > STRETCH_MAX + 0.001:
+				out.append("%.0f〜%.0f m（%.1f 秒）に %s が ない（%.1f 秒まで）" % [pts[i - 1], pts[i], (pts[i] - pts[i - 1]) / spd, pair[1], STRETCH_MAX])
+	return out
+
+
 func _spawn_obstacles() -> void:
 	var path: LevelPath = level.path
 	var sway := float(rung.get("sway", 0.0))
@@ -723,7 +1419,8 @@ func _spawn_obstacles() -> void:
 			b.prog = o["meet"]
 			b.base_side = o["side"]
 			b.side = o["side"]
-			b.sway = sway
+			b.sway = 0.0 if o.has("row") else sway   # 列の あわは ゆれない（すきまが せまく ならない）
+			b.row_gap = float(o.get("gap", NAN))
 			b.soft = bool(o.get("soft", false))
 			b.phase = float(k) * 1.7
 			k += 1
@@ -765,6 +1462,10 @@ func _update_obstacles(pp: float, ship_side: float, delta: float) -> void:
 			lp.gone = true          # い（胃）に 入った
 			lp.visible = false
 			continue
+		if lp.carried:
+			# はこばれる かたまりは つかまった ところで ちぢんで 消える（lump.gd の CARRY_GONE）。ここでは 数だけ つづける：
+			# 置きなおさない（なみの わの 前 ＝ 船の よこ〜カメラと 船の あいだ へ うつすと、船と とびらを かくした）
+			continue
 		lp.scale = Vector3.ONE * clampf((path.total - LUMP_END - lp.prog) / 10.0, 0.05, 1.0) * _ease_scale(lp.prog, pp)
 		_ease_look(lp, pp)
 		_place_obstacle(lp, lp.prog - before)
@@ -774,6 +1475,10 @@ func _update_obstacles(pp: float, ship_side: float, delta: float) -> void:
 			nearest = lp
 	for b in bubbles:
 		b.t += delta
+		if b.popped:
+			# われた あわ：すっと 消える（もう ぶつからない・自動操縦も 見ない）
+			b.fade = maxf(b.fade - delta / AirBubble.POP_SEC, 0.0)
+			continue
 		if b.prog > pp and falls < 3:
 			b.side = b.base_side + b.sway * sin(TAU * b.t / 3.0 + b.phase)
 		b.scale = Vector3.ONE * _ease_scale(b.prog, pp)
@@ -789,6 +1494,13 @@ func _update_obstacles(pp: float, ship_side: float, delta: float) -> void:
 	# ものしりカード「food」は いちばん 近い かたまりで 見つかる
 	if nearest != null and not _food_cp.is_empty():
 		_food_cp["node"] = nearest
+
+
+## ついた しゅんかん：のこった かたまりを ぜんぶ 見えなく する（ついた 絵に すけた かたまりを のこさない）。Level.finish() が よぶ
+func hide_lumps() -> void:
+	for lp in lumps:
+		if is_instance_valid(lp):
+			lp.visible = false
 
 
 ## 3 かい おちたら 前の じゃまものは 0.8 倍
@@ -835,6 +1547,8 @@ func on_obstacle_touched(o: Node3D, player: Node) -> void:
 		return
 	if bool(o.get("carried")) or bool(o.get("ghost")) or float(o.get("spent")) > 0.0:
 		return
+	if o is AirBubble and (o as AirBubble).popped:
+		return
 	var pp: float = level.path.progress_at(player.global_position)
 	var ship_side := _side_of(player.global_position, pp)
 	var away := signf(ship_side - float(o.get("side")))
@@ -844,27 +1558,26 @@ func on_obstacle_touched(o: Node3D, player: Node) -> void:
 		_soft_bump(away, o, ship_side)
 		return
 	if saliva > 0:
+		# あわの 列では あいた レーンの ほうへ すべる（となりの あわの ほうへ すべると、しずくを 2 つ つかう）
+		if o is AirBubble and not is_nan((o as AirBubble).row_gap) and absf((o as AirBubble).row_gap - ship_side) > 0.05:
+			away = signf((o as AirBubble).row_gap - ship_side)
 		_use_saliva(away, o)
 		return
 	_off = OFF_TIME
 	_lose_wave(pp)
 	bumps += 1
 	o.set("spent", 0.6)
-	# じゃまものも ぷるんと よこへ ずれる（同じ ものに なんども ぶつからない）
+	_spill(pp)
 	if o is FoodLump:
+		# かたまりは ぷるんと よこへ ずれる（同じ ものに なんども ぶつからない）
 		var lp := o as FoodLump
 		lp.side = clampf(lp.side - away * 2.4, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
 		if absf(lp.side - ship_side) < 1.5:
 			lp.side = clampf(ship_side + away * 2.6, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
 	elif o is AirBubble:
-		# あわも ぷるんと よこへ（かべぎわの あわに、つぎの なみで また ぶつからない。前は おした まま の 子が 5 かい ぶつかった）
-		var ab := o as AirBubble
-		ab.base_side = clampf(ab.base_side - away * 2.6, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
-		if absf(ab.base_side - ship_side) < 2.0:
-			ab.base_side = clampf(ship_side + away * 2.8, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
-		ab.side = ab.base_side
-	if o.has_method("wobble"):
-		o.wobble()
+		# あわは われる（つぎの なみで また ぶつからない。前は よこへ 2.6 m ずらして いて、となりの レーン ＝ つぶの ひもの 上に
+		# 入った）。列の あわは 2 つ とも われる（はじかれた 船が となりの あわに もう 1 回 ぶつかって 2 回 こぼさない）
+		pop_bubble(o as AirBubble)
 	(player as Player).bump(o.global_position, 7.0, BUMP_SLOW)
 	if o is FoodLump:
 		Sfx.play("lump_bump")
@@ -872,8 +1585,37 @@ func on_obstacle_touched(o: Node3D, player: Node) -> void:
 		Sfx.play("bubble_bump")
 
 
-## だえきで つるん：よこへ やく 1.5 m すべって なみに のった まま（おちない・なくす 時間 なし）。
-## ぶつかった ことには かわりないので、つぎの せまい ところは 光らない（_clean ＝ false）
+## あわが われる：AirBubble.POP_SEC 秒で 消えて、もう ぶつからない（自動操縦も 見ない）。列の あわは 2 つ とも
+func pop_bubble(ab: AirBubble) -> void:
+	for b in bubbles:
+		var same_row: bool = not is_nan(ab.row_gap) and not is_nan(b.row_gap) and absf(b.prog - ab.prog) < 0.01
+		if b == ab or same_row:
+			b.popped = true
+			b.gone = true
+			b.wobble()
+			pops += 1
+
+
+## ぶつかって つぶを こぼす（だえきが 無い とき だけ よぶ）：spill_n 点（もう とった バリアの しるしより 下へは へらない）。
+## こぼれた つぶは 船から よこへ とびだして 消え（RideBeads.spill）、よみだしの かずが ふるえる
+func _spill(pp: float) -> void:
+	if beads == null or spill_n <= 0:
+		return
+	var keep := marks[barriers - 1] if barriers > 0 and barriers <= marks.size() else 0
+	var lose := mini(spill_n, points - keep)
+	if lose <= 0:
+		return
+	points -= lose
+	spills += 1
+	spilled += lose
+	_count_shake = 1.0
+	Sfx.play("bead_spill")
+	if level.player != null:
+		beads.spill(level.player, _right_at(pp), lose, 0.0)
+
+
+## だえきで つるん：よこへ やく 1.5 m すべって なみに のった まま（おちない・なくす 時間 なし・つぶも こぼさない）。
+## つぶの 無い コースでは、ぶつかった ことには かわりないので つぎの せまい ところは 光らない（_clean ＝ false）
 func _use_saliva(away: float, o: Node3D) -> void:
 	saliva -= 1
 	saves += 1
@@ -890,8 +1632,9 @@ func _use_saliva(away: float, o: Node3D) -> void:
 
 
 ## やわらかい あわ（1 だんめの まんなか。やさしく した とおりみち・場所だけ）：ぽよん と よこへ はじかれて なみに のった まま
-## （おちない・なくす 時間 なし。だえきは つかわない）。ぶつかった ことには かわりないので、つぎの せまい ところは 光らない
-func _soft_bump(away: float, o: Node3D, ship_side: float) -> void:
+## （おちない・なくす 時間 なし。だえきは つかわない）。あわは われ、だえきを もって いなければ つぶを こぼす（もって いれば
+## こぼさない：だえきが ある あいだは なにも なくさない）
+func _soft_bump(away: float, o: Node3D, _ship_side: float) -> void:
 	bumps += 1
 	soft_bumps += 1
 	_clean = false
@@ -899,13 +1642,11 @@ func _soft_bump(away: float, o: Node3D, ship_side: float) -> void:
 	_slide_dir = away
 	_pulse = 1.0
 	o.set("spent", 1.0)
+	if saliva <= 0:
+		_spill(float(o.get("prog")))
 	if o is AirBubble:
-		var ab := o as AirBubble
-		ab.base_side = clampf(ab.base_side - away * 2.6, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
-		if absf(ab.base_side - ship_side) < 2.0:
-			ab.base_side = clampf(ship_side + away * 2.8, -LUMP_SIDE_MAX, LUMP_SIDE_MAX)
-		ab.side = ab.base_side
-	if o.has_method("wobble"):
+		pop_bubble(o as AirBubble)
+	elif o.has_method("wobble"):
 		o.wobble()
 	Sfx.play("bubble_bump")
 
@@ -920,8 +1661,9 @@ func _lose_wave(pp: float) -> void:
 	falls += 1
 	_fall_wait = 0.0
 	_left_t = 0.0
-	# はじめて おちた ときに 言う（ほかの 文が 出て いたら つぎに おちた とき）
-	if not _fall_said and not Game.hud_busy():
+	# はじめて おちた ときに 言う（ほかの 文が 出て いたら つぎに おちた とき）。つぶの ある コースでは 言わない：左上の
+	# 「なみを まってね」と こぼれる つぶが 言う（同じ ことを ふきだしと 2 か所で 言わない。2 つめの なみは 0.8 秒で 来る）
+	if beads == null and not _fall_said and not Game.hud_busy():
 		_fall_said = true
 		Game.say_soft(FALL_SAY, 2.5)
 
@@ -1087,6 +1829,12 @@ func _side_of(pos: Vector3, prog: float) -> float:
 	return (pos - (smp["position"] as Vector3)).dot(right)
 
 
+## なみが 船を はこぶ 向き：道の その ところの 線分の 向き（平ら）。_side_of・_right_at・つぶの 置き場と 同じ わく
+func carry_frame(prog: float) -> Vector3:
+	var dd: Vector3 = level.path.sample(clampf(prog, 0.0, level.path.total))["direction"]
+	return Vector3(dd.x, 0.0, dd.z).normalized()
+
+
 func _right_at(prog: float) -> Vector3:
 	var dd: Vector3 = level.path.sample(clampf(prog, 0.0, level.path.total))["direction"]
 	return Vector3(dd.x, 0.0, dd.z).normalized().cross(Vector3.UP)
@@ -1099,6 +1847,8 @@ func _set_flap(deg: float) -> void:
 # ---------------------------------------------------------------- 自動操縦（テスト）
 ## 先 look m の じゃまもの・しんぞうの かべ・とびらを よける よこの 位置（m）
 func pilot_side(pp: float, cur: float, look := 45.0) -> float:
+	if not _course_beads.is_empty():
+		return _pilot_string_side(pp, cur)
 	var best := cur
 	var best_cost := INF
 	var cp := float(_cardia.get("prog", INF))
@@ -1130,9 +1880,66 @@ func pilot_side(pp: float, cur: float, look := 45.0) -> float:
 	return best
 
 
+## つぶの ある だんの 自動操縦：ひもを たどる（PILOT_LEAD 秒 先の ひもの よこ）。大きい つぶの 手前では ひもと 大きい つぶの
+## あいだへ よる（どちらも とどく ところ。とどかない ほど はなれて いれば 大きい つぶを とる）。じゃまものが その 道に あれば
+## いちばん 近い あいた レーンへ（コースは ひもの 道が あいて いる ように 書いて あるので、ふつうは はたらかない）
+const PILOT_LEAD := 0.22
+const PILOT_BIG_FROM := 0.7    # 大きい つぶの この 秒 手前から よる
+const PILOT_BIG_KEEP := 1.3    # 大きい つぶから この m まで よる（とれる きょり 1.8 m の 内がわ）
+const PILOT_SEE := 0.6         # じゃまものを 見る 先（秒。大きい つぶの 16 m 先の あわは、大きい つぶを とって から よける）
+func _pilot_string_side(pp: float, cur: float) -> float:
+	var m := pp + speed * PILOT_LEAD
+	var want := string_side_at(_course_beads, m)
+	for bd in _course_beads:
+		if not bd["big"] or pp > float(bd["m"]) + 0.5 or m < float(bd["m"]) - speed * PILOT_BIG_FROM:
+			continue
+		var line := string_side_at(_course_beads, float(bd["m"]))
+		var d := float(bd["side"]) - line
+		if absf(d) <= PILOT_BIG_KEEP:
+			want = line
+		else:
+			want = float(bd["side"]) - signf(d) * PILOT_BIG_KEEP
+		break
+	var cp := float(_cardia.get("prog", INF))
+	if cp != INF and pp > cp - 40.0:
+		want = clampf(want, -(door_half - 0.8), door_half - 0.8)
+	# じゃまもの：1 秒 先までに ならぶ ものの ぶつかる きょり ＋ 0.3 m の 中なら、近い がわへ 出る
+	for o in lumps + bubbles:
+		if bool(o.get("gone")) or bool(o.get("carried")) or bool(o.get("ghost")):
+			continue
+		var op: float = o.prog
+		if op < pp - 1.5 or op > pp + speed * PILOT_SEE:
+			continue
+		var os: float = o.side
+		var keep: float = o.radius * float(o.scale.x) + SHIP_R + 0.45
+		if o is AirBubble:
+			keep += (o as AirBubble).sway
+			os = (o as AirBubble).base_side
+		if absf(want - os) < keep:
+			var a := os - keep
+			var b := os + keep
+			var lo := -RIDE_HALF
+			for z in heart_zones:
+				if pp + speed > z.x and pp < z.y:
+					lo = heart_edge + 1.2
+			var a_ok := a >= lo
+			var b_ok := b <= RIDE_HALF
+			if a_ok and b_ok:
+				want = a if absf(a - cur) < absf(b - cur) else b
+			elif a_ok or b_ok:
+				want = a if a_ok else b
+			else:
+				want = a if lo - a < b - RIDE_HALF else b   # どちらも はみ出す：はみ出しの 小さい ほう
+	return want
+
+
 # ---------------------------------------------------------------- おわり
-## クリアの ひとこと：場所の ひとこと ＋ きれいに とおれた せまい ところの かず（とおれなかった かずは 言わない）
+## クリアの ひとこと：場面の ひとこと（clear_say）＋ とった バリアの かず「ねんえきの バリア 2まい！」。1 まいも ない ときは
+## 「つぶを もっと あつめると バリアに なるよ。」（しからない：つぶが 何に なるかを 言う）。
+## つぶの 無い コース（テスト）は 前の まま：きれいに とおれた せまい ところの かず
 func clear_text(base: String) -> String:
+	if beads != null:
+		return "%s %s" % [base, (BARRIER_SAY % barriers) if barriers > 0 else NO_BARRIER_SAY]
 	var n := gates_lit()
 	if n >= gates.size() and n > 0:
 		return "%s せまい ところ %dつ ぜんぶ きれいに とおれた！" % [base, n]
@@ -1157,22 +1964,348 @@ func gates_text() -> String:
 	return s
 
 
-## 場面の けっか（A5）：kind "wave"、value ＝ 光った ゲートの かず。tier 3 ＝ 3 つ（ひとのみ）、2 ＝ 1〜2（なみのり）、1 ＝ 0（とうちゃく）
+## 場面の けっか（A5）：kind "wave"、tier ＝ とった バリア ＋ 1（2 まい ＝ 3・1 まい ＝ 2・なし ＝ 1）、value ＝ 点。
+## バリアの かずは どこでも tier − 1（SaveData.record_pass は kind・tier・value だけ のこす）。
+## つぶの 無い コース（テストの "rung": {}）は 前の まま：value ＝ 光った ゲート、tier 3 ＝ 3 つ・2 ＝ 1〜2・1 ＝ 0
 func result() -> Dictionary:
+	if beads != null:
+		return {"kind": "wave", "tier": clampi(barriers, 0, 2) + 1, "value": points, "falls": falls}
 	var n := gates_lit()
 	return {"kind": "wave", "tier": 3 if n >= 3 else (2 if n >= 1 else 1), "value": n, "falls": falls}
 
 
-## なみに のって すすんだ 長さを 本物の からだの センチに なおした 数（カードの「やく 25 センチ」と 合う）
-func ride_cm() -> int:
-	var total: float = level.path.total if level != null and level.path != null else 0.0
-	if total <= 0.0:
-		return 0
-	return int(round(clampf(ride_m / total, 0.0, 1.0) * body_cm))
+# ---------------------------------------------------------------- 点・バリア
+## つぶを とった：ふつうの つぶは ＋PT_BEAD と 小さい 音（よく 鳴るので みじかい）。大きい つぶは _big_taken。
+## かずは _update_readout が よみだしに 出して はずませる
+func _on_bead_taken(it: Dictionary) -> void:
+	if it["big"]:
+		_big_taken(it)
+	else:
+		points += PT_BEAD
+		Sfx.play("bead_pick")
+	_check_marks()
+
+
+## ひも 1 本を ぜんぶ とった：＋PT_STRING。船の まわりに 緑の わが ぱっと ひろがり、船が ふくらむ
+func _on_string_done(_index: int) -> void:
+	points += PT_STRING
+	string_bonus += 1
+	Sfx.play("bead_bonus")
+	var player: Player = level.player
+	if player != null:
+		beads.burst(player, _right_at(level.path.progress_at(player.global_position)))
+		_ship_pulse = 1.0
+	_check_marks()
+
+
+## 大きい つぶを とった：＋PT_BIG。その ところの ゲート（せまい ところ 2 つ・とびら）が 光った ことに なり、みどりの 光の 帯が
+## 前へ はしる（前は「きれいに とおった せまい ところ」の できごと。gates_lit() ＝ とった 大きい つぶの かず）
+func _big_taken(it: Dictionary) -> void:
+	points += PT_BIG
+	var i := int(it.get("idx", -1))
+	if i >= 0 and i < gates.size():
+		gates[i]["lit"] = true
+	_flash_from = float(it["m"])
+	_flash = 1.0
+	Sfx.play("gate_lit")
+	if level.player != null:
+		beads.burst(level.player, _right_at(float(it["m"])), true)
+
+
+## 点が しるしを こえた：バリア 1 まい
+func _check_marks() -> void:
+	while barriers < marks.size() and points >= marks[barriers]:
+		barriers += 1
+		_barrier_won()
+
+
+## バリアを とった：船の まわりに 細い わが 光と いっしょに 出て、よみだしの しるしが ともって はずみ、船の 上に ふだ、音
+func _barrier_won() -> void:
+	Sfx.play("barrier_up")
+	if barriers - 1 < _mark_bounce.size():
+		_mark_bounce[barriers - 1] = 1.0
+	_pulse = 1.0
+	_add_ring()
+	_show_placard()
+
+
+## 船の まわりの バリアの わ（船の 子 "BarrierRings"。バリア 1 まいに 細い わ 1 本）。形と うごきは src/player/ship_barrier.gd：
+## 同じ わが つぎの 場面（い（胃））へ ついて いく。玉で つつまない：うしろの カメラから 船が 見えなく なる
+func _add_ring() -> void:
+	var sb := ShipBarrier.of(level.player)
+	if sb != null:
+		sb.add_ring()
+
+
+## 船の まわりの わの かず（テスト）
+func ring_count() -> int:
+	var sb := ShipBarrier.of(level.player if level != null else null, false)
+	return sb.count() if sb != null else 0
+
+
+func _update_rings_fx(delta: float) -> void:
+	var player: Player = level.player if level != null else null
+	if player != null and player.model != null and (_ship_pulse > 0.0 or player.model.scale != Vector3.ONE):
+		_ship_pulse = maxf(_ship_pulse - delta / SHIP_PULSE_SEC, 0.0)
+		player.model.scale = Vector3.ONE * (1.0 + SHIP_PULSE * sin(_ship_pulse * PI))
+
+
+## 船の 上の ふだ「バリア Nまい！」（HUD の 子 "RidePlacard"。ピコの ふきだしでは ない：ふきだしが ふさがって いても 出る）
+func _show_placard() -> void:
+	if Game.hud == null or not is_instance_valid(Game.hud):
+		return
+	if _placard == null or not is_instance_valid(_placard):
+		_placard = PanelContainer.new()
+		_placard.name = "RidePlacard"
+		_placard.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_placard.add_theme_stylebox_override("panel", T.rounded(Color(1, 1, 1, 0.95), 16, 3, BeadsScript.LINE))
+		_placard_label = T.label("", PLACARD_FONT, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+		_placard_label.name = "Text"
+		_placard_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_placard.add_child(_placard_label)
+		Game.hud.add_child(_placard)
+	_placard_label.text = PLACARD_TEXT % barriers
+	_placard_t = PLACARD_SEC
+	placards += 1
+	_placard.visible = true
+	_placard.modulate.a = 0.0
+	_placard.reset_size()
+	_place_placard()
+
+
+## ふだの 置き場：船の すぐ 上（船の 四角 hud.ship_rect() の 上 PLACARD_GAP px）。ほかの HUD の 部品（ふきだし・題・よみだし…）に
+## かかる ときは 船の よこ。どこも あいて いなければ その コマは 見せない（わ・しるし・音が つたえる）
+func _place_placard() -> void:
+	if _placard == null or not is_instance_valid(_placard) or not _placard.visible:
+		return
+	var hud = Game.hud
+	if hud == null or not is_instance_valid(hud):
+		return
+	var ship: Rect2 = hud.ship_rect()
+	var s := _placard.size.max(_placard.get_combined_minimum_size())
+	var view: Vector2 = hud.get_viewport().get_visible_rect().size
+	var shown := false
+	# 置く あいだは ふくらみを もどす（ふくらんだ まま global_position を 書くと 左上の かどが とまり、下へ ふくらんで 船に かかった）
+	_placard.scale = Vector2.ONE
+	if ship.has_area():
+		var block: Array[Rect2] = []
+		var hr: Dictionary = hud.hud_rects()
+		for k in hr:
+			if k != "placard" and not String(k).begins_with("sparkle"):
+				block.append(hr[k])
+		var cx := ship.get_center().x - s.x * 0.5
+		var top := ship.position.y - PLACARD_GAP - s.y
+		var mid := ship.get_center().y - s.y * 0.5
+		for p in [Vector2(cx, top), Vector2(ship.position.x - s.x * 0.7, top), Vector2(ship.end.x - s.x * 0.3, top),
+				Vector2(ship.end.x + PLACARD_GAP, mid), Vector2(ship.position.x - PLACARD_GAP - s.x, mid)]:
+			var q := Vector2(roundf(clampf(p.x, 8.0, view.x - 8.0 - s.x)), roundf(p.y))
+			# 出る ときの ふくらみ（PLACARD_POP 倍。下の ふちを 中心に 上と よこへ）も 入れた 四角で あきを 見る
+			var grow := PLACARD_POP - 1.0
+			var r := Rect2(q.x - s.x * grow * 0.5, q.y - s.y * grow, s.x * PLACARD_POP, s.y * PLACARD_POP)
+			if r.position.y < 8.0 or r.end.y > view.y - 8.0 or r.intersects(ship):
+				continue
+			var free := true
+			for b in block:
+				if r.intersects(b):
+					free = false
+					break
+			if free:
+				_placard.global_position = q
+				shown = true
+				break
+	var t := PLACARD_SEC - _placard_t
+	_placard.modulate.a = minf(clampf(t / 0.08, 0.0, 1.0), clampf(_placard_t / 0.15, 0.0, 1.0)) if shown else 0.0
+	# ふくらむ 中心は 下の ふちの まんなか（船の ほうへは ふくらまない）
+	_placard.pivot_offset = Vector2(s.x * 0.5, s.y)
+	_placard.scale = Vector2.ONE * (1.0 + (PLACARD_POP - 1.0) * maxf(1.0 - t / 0.18, 0.0))
+
+
+func _update_placard(delta: float) -> void:
+	if _placard == null or not is_instance_valid(_placard) or not _placard.visible:
+		return
+	_placard_t -= delta
+	# ついた：ふだは すぐ しまう（船の 上は「やったね！」の ところ）
+	if _placard_t <= 0.0 or (level != null and level.finished):
+		_placard.visible = false
+		return
+	_place_placard()
+
+
+## いま 見えて いる ふだの 四角（無ければ 空。テスト）
+func placard_rect() -> Rect2:
+	if _placard == null or not is_instance_valid(_placard) or not _placard.visible or _placard.modulate.a < 0.05:
+		return Rect2()
+	return _placard.get_global_rect()
+
+
+# ---------------------------------------------------------------- ついた ときの かぞえ
+## ついた しゅんかんの「かぞえ」（HUD の 子 "RideTally"。題の すぐ 下の まんなか）：つぶの しるし・「とった 点 / ぜんぶ」・バリアの
+## わの しるし 2 つ。かずは 0 から TALLY_COUNT_SEC 秒で のぼり（かずの はばは さいごの かずで とって おく：箱は うごかない）、
+## のぼりきったら とった バリアの しるしが 1 つずつ ぽんと ともる（TALLY_RING_AT から TALLY_RING_GAP 秒おき。音 tally_ring）。
+## とって いない しるしは 灰色の まま のこる（「あと 1 まい とれた」が 見える）。
+## あそぶ 場面（2 話）でも とおりみち（3 話）でも 出る。題・ミッションの わく・「やったね！」・左上の よみだしに かからない：
+## 四角は hud.hud_rects() の "tally"（「やったね！」の 札と ほしは これを よけて 置かれる：hud.gd の _place_party）。
+## Level.finish() が、おいわい（hud.celebrate）より 先に よぶ
+const TALLY_COUNT_SEC := 0.8
+const TALLY_RING_AT := 1.0
+const TALLY_RING_GAP := 0.4
+const TALLY_FONT := 40
+const TALLY_ICON := 48.0         # バリアの しるし（px）
+const TALLY_BEAD := 40.0         # つぶの しるし（px）
+const TALLY_GAP := 8.0           # 題の 札の 下から かぞえまで（px）
+const TALLY_POP_SEC := 0.3       # かぞえが 出る・しるしが ともる ときの はずみ
+var _tally: PanelContainer = null
+var _tally_count: Label = null
+var _tally_marks: Control = null
+var _tally_t := -1.0                  # かぞえが 出て からの 秒（出て いなければ −1）
+var tally_value := 0                  # いま かぞえに 出て いる かず（テスト）
+var tally_lit := 0                    # ともった バリアの しるし（テスト）
+var _tally_pop: Array[float] = [0.0, 0.0]
+var _tally_home := Rect2()            # かぞえの 四角（ふくらむ 前。置いた ときに おぼえる：ふくらんで いる あいだの global_position は ずれる）
+
+
+func show_tally() -> void:
+	if beads == null or _tally != null or Game.hud == null or not is_instance_valid(Game.hud):
+		return
+	var hud: Control = Game.hud
+	_tally = PanelContainer.new()
+	_tally.name = "RideTally"
+	_tally.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := T.rounded(Color(1, 1, 1, 0.95), 24, 4, BeadsScript.LINE)
+	sb.content_margin_left = 20
+	sb.content_margin_right = 18
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	_tally.add_theme_stylebox_override("panel", sb)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tally.add_child(hb)
+	var icon := Control.new()
+	icon.name = "Bead"
+	icon.custom_minimum_size = Vector2(TALLY_BEAD, TALLY_ICON)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(func(): draw_bead_icon(icon, icon.size * 0.5, TALLY_BEAD * 0.5))
+	hb.add_child(icon)
+	_tally_count = T.label(tally_text(points), TALLY_FONT, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+	_tally_count.name = "Count"
+	_tally_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tally_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(_tally_count)
+	_tally_marks = Control.new()
+	_tally_marks.name = "Barriers"
+	_tally_marks.custom_minimum_size = Vector2(TALLY_ICON * marks.size() + 6.0 * maxi(marks.size() - 1, 0), TALLY_ICON)
+	_tally_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tally_marks.draw.connect(_draw_tally_marks)
+	hb.add_child(_tally_marks)
+	hud.add_child(_tally)
+	# はばは さいごの かず（いちばん はばの 広い 字）で きめて から、0 に もどす：のぼる あいだ 箱が うごかない
+	_tally.reset_size()
+	_tally_count.custom_minimum_size = Vector2(maxf(_tally_count.get_combined_minimum_size().x, _tally_count.size.x), 0.0)
+	_tally_count.text = tally_text(0)
+	_tally.reset_size()
+	var view: Vector2 = hud.get_viewport().get_visible_rect().size
+	var top: float = (hud.hud_rects()["title"] as Rect2).end.y + TALLY_GAP
+	_tally.global_position = Vector2(roundf((view.x - _tally.size.x) * 0.5), roundf(top))
+	_tally_home = Rect2(_tally.global_position, _tally.size)
+	_tally.pivot_offset = _tally.size * 0.5
+	_tally_t = 0.0
+	tally_value = 0
+	tally_lit = 0
+	_update_tally(0.0)
+
+
+## かぞえの 字：「とった 点 / ぜんぶ」
+func tally_text(n: int) -> String:
+	return "%d / %d" % [n, points_max]
+
+
+## つぶの しるし（緑の まる・こい ふち・白い 光の てん。よみだし・かぞえ・みちの ちずで 同じ 形）
+static func draw_bead_icon(c: CanvasItem, o: Vector2, r: float) -> void:
+	c.draw_circle(o, r, BeadsScript.LINE)
+	c.draw_circle(o, r * 0.85, BeadsScript.EDGE)
+	c.draw_circle(o + Vector2(-r * 0.1, -r * 0.1), r * 0.58, BeadsScript.CORE)
+	c.draw_circle(o + Vector2(-r * 0.33, -r * 0.4), r * 0.2, Color(1, 1, 1, 0.95))
+
+
+## バリアの しるし（わの 形。とる まで 灰色、とったら 緑。よみだしの 棒・かぞえ・みちの ちずで 同じ 形）。o ＝ まんなか、r ＝ 半径
+static func draw_barrier_icon(c: CanvasItem, o: Vector2, r: float, won: bool) -> void:
+	c.draw_circle(o, r - 1.0, Color(1, 1, 1, 0.96))
+	c.draw_arc(o, r - 1.0, 0.0, TAU, 40, BeadsScript.LINE if won else Color(0.5, 0.45, 0.5), 2.0, true)
+	c.draw_arc(o, r * 0.56, 0.0, TAU, 40, BeadsScript.CORE if won else Color(0.74, 0.72, 0.75), r * 0.3, true)
+	if won:
+		c.draw_arc(o, r * 0.56 + r * 0.15, 0.0, TAU, 40, BeadsScript.LINE, maxf(r * 0.07, 1.0), true)
+		c.draw_arc(o, r * 0.56 - r * 0.15, 0.0, TAU, 40, BeadsScript.LINE, maxf(r * 0.07, 1.0), true)
+
+
+## かぞえの しるしの 描く もの（_draw_tally_marks は これを 描く だけ。テストも 読む）：[{"center", "r", "won", "k"}]
+func tally_parts() -> Array:
+	var out: Array = []
+	for i in marks.size():
+		var b := _tally_pop[i] if i < _tally_pop.size() else 0.0
+		out.append({"center": Vector2(TALLY_ICON * 0.5 + (TALLY_ICON + 6.0) * i, TALLY_ICON * 0.5), "r": TALLY_ICON * 0.5 - 2.0,
+			"won": i < tally_lit, "k": 1.0 + 0.4 * sin(b * PI)})
+	return out
+
+
+func _draw_tally_marks() -> void:
+	for m in tally_parts():
+		_tally_marks.draw_set_transform(m["center"], 0.0, Vector2.ONE * float(m["k"]))
+		draw_barrier_icon(_tally_marks, Vector2.ZERO, float(m["r"]), bool(m["won"]))
+	_tally_marks.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _update_tally(delta: float) -> void:
+	if _tally == null or not is_instance_valid(_tally) or _tally_t < 0.0:
+		return
+	_tally_t += delta
+	# かず：0 → 点（はじめは はやく、おわりは ゆっくり）
+	var u := clampf(_tally_t / TALLY_COUNT_SEC, 0.0, 1.0)
+	var shown := int(roundf(float(points) * (1.0 - (1.0 - u) * (1.0 - u))))
+	if shown != tally_value or _tally_count.text != tally_text(shown):
+		tally_value = shown
+		_tally_count.text = tally_text(shown)
+	# バリアの しるし：かずが のぼりきって から 1 つずつ
+	var lit := 0
+	for i in barriers:
+		if _tally_t >= TALLY_RING_AT + TALLY_RING_GAP * i:
+			lit += 1
+	while tally_lit < lit:
+		if tally_lit < _tally_pop.size():
+			_tally_pop[tally_lit] = 1.0
+		tally_lit += 1
+		Sfx.play("tally_ring")
+	for i in _tally_pop.size():
+		_tally_pop[i] = maxf(_tally_pop[i] - delta / TALLY_POP_SEC, 0.0)
+	_tally_marks.queue_redraw()
+	# 出る とき ぽんと ふくらむ（まんなかを 中心に。四角は hud_rects() が ふくらむ 前の 大きさで 返す）
+	var k := clampf(_tally_t / TALLY_POP_SEC, 0.0, 1.0)
+	_tally.scale = Vector2.ONE * (1.0 + 0.18 * sin(k * PI))
+	_tally.modulate.a = clampf(_tally_t / 0.08, 0.0, 1.0)
+
+
+## かぞえの 四角（ふくらむ 前の 大きさ。出て いなければ 空。hud.gd の hud_rects() と テストが 読む）
+func tally_rect() -> Rect2:
+	if _tally == null or not is_instance_valid(_tally) or not _tally.visible:
+		return Rect2()
+	return _tally_home
+
+
+## かぞえが おわった（かずが のぼりきり、バリアの しるしが ぜんぶ ともった）
+func tally_done() -> bool:
+	return _tally_t >= 0.0 and tally_value == points and tally_lit == barriers and _tally_t >= TALLY_COUNT_SEC
 
 
 # ---------------------------------------------------------------- 左上の よみだし
-## 1 だんめ：なみの しるしと 文。2 だんめ：せまい ところの わの しるし 3 つ（光ったら みどりで ぬる）と だえきの しずく
+## よみだしの かず ＝ いまの 点（つぶ ＋ ひもの ほうび ＋ 大きい つぶ − こぼした ぶん）
+func bead_count() -> int:
+	return points
+
+
+## 1 だんめ：つぶの しるし・かず（点）・だえきの しずく・文（「なみを まってね」「つるん！」・ついた あとの けっか）。
+## 2 だんめ：点の 棒と、しるしの ところの バリアの しるし 2 つ（わの 形。とる まで 灰色）。
+## つぶの 無い コース（テストの "rung": {} など）は なみの しるし・しずく・文 だけ。
+## センチと、せまい ところの わの しるし 3 つは 出さない（とる ものと こたえを 同じ かどに ならべる：かずと 棒が こたえ）
 func _make_readout() -> void:
 	if Game.hud == null or not is_instance_valid(Game.hud):
 		return
@@ -1180,33 +2313,78 @@ func _make_readout() -> void:
 	_readout.name = "RideReadout"
 	_readout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_readout.position = Vector2(24, 84)
+	_readout.set_meta("pulse", READOUT_SWELL)   # hud.gd が ふくらんだ ときの 四角を はかる
+	for sb in [_box_on, _box_off]:
+		_pad_box(sb)
 	_readout.add_theme_stylebox_override("panel", _box_off)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 2)
+	vb.add_theme_constant_override("separation", 0)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
+	hb.add_theme_constant_override("separation", 4)
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.custom_minimum_size = Vector2(0, ROW_H)
 	var icon := Control.new()
-	icon.custom_minimum_size = Vector2(40, 34)
+	icon.custom_minimum_size = Vector2(28 if beads != null else 40, ROW_H)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.draw.connect(func(): _draw_wave_icon(icon))
 	hb.add_child(icon)
-	_readout_label = T.label("", 24, T.INK)
+	# かず（つぶの ある だん）。Label は ならべる 入れものの 子に しない（入れものは 子の scale を 1 に もどす）：
+	# 大きさの きまった 箱の 中に 置いて、かずが かわると はずませる
+	_count_box = Control.new()
+	_count_box.name = "BeadCount"
+	_count_box.custom_minimum_size = COUNT_BOX
+	_count_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_count_box.visible = beads != null
+	_count_label = T.label("0", COUNT_FONT, T.INK, HORIZONTAL_ALIGNMENT_CENTER)
+	_count_label.name = "Count"
+	_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 字の 箱は 行より 高い（かなの フォントの 行の 高さ）：行の まんなかに 合わせて 上下に はみ出させる（数字は 行に 入る）
+	_count_label.size = Vector2(COUNT_BOX.x, COUNT_LABEL_H)
+	_count_label.position = Vector2(0, (ROW_H - COUNT_LABEL_H) * 0.5)
+	_count_label.pivot_offset = Vector2(COUNT_BOX.x, COUNT_LABEL_H) * 0.5
+	_count_box.add_child(_count_label)
+	hb.add_child(_count_box)
+	# だえきの しずく（口で あつめた かず。つかった しずくは うすい わく：「つるん」で 1 つ へる）
+	_drops = Control.new()
+	_drops.name = "Drops"
+	_drops.custom_minimum_size = Vector2(maxi(_saliva0, saliva) * DROP_W, ROW_H)
+	_drops.visible = maxi(_saliva0, saliva) > 0
+	_drops.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_drops.draw.connect(func(): _draw_drops(_drops))
+	hb.add_child(_drops)
+	_readout_label = T.label("", TEXT_FONT, T.INK)
+	_readout_label.name = "Text"
+	_readout_label.visible = false
+	_readout_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hb.add_child(_readout_label)
 	vb.add_child(hb)
-	_readout_icons = Control.new()
-	_readout_icons.name = "GateIcons"
-	_readout_icons.custom_minimum_size = Vector2(40 + 3 * 34 + 3 * 22 + 8, 30)
-	_readout_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_readout_icons.draw.connect(func(): _draw_gate_icons(_readout_icons))
-	vb.add_child(_readout_icons)
+	_bar = Control.new()
+	_bar.name = "ScoreBar"
+	_bar.custom_minimum_size = BAR_BOX
+	_bar.visible = beads != null
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.draw.connect(func(): _draw_bar(_bar))
+	vb.add_child(_bar)
 	_readout.add_child(vb)
 	Game.hud.add_child(_readout)
 
 
+## わくの あき（T.rounded は 22・12 px。よみだしは 小さく まとめる）
+func _pad_box(sb: StyleBoxFlat) -> void:
+	sb.content_margin_left = READOUT_PAD.x
+	sb.content_margin_right = READOUT_PAD.x
+	sb.content_margin_top = READOUT_PAD.y
+	sb.content_margin_bottom = READOUT_PAD.y
+
+
 ## なみの しるし（字で なく 形で 描く：ブラウザ版の フォントに 無い 記号を つかわない）
 func _draw_wave_icon(c: Control) -> void:
+	if beads != null:
+		# つぶの ある だん：つぶの しるし（緑の まる・こい ふち・白い 光の てん。つぶと 同じ 色）
+		draw_bead_icon(c, Vector2(14.0, ROW_H * 0.5), 13.0)
+		return
 	var col := Color(0.93, 0.42, 0.5) if riding else Color(0.75, 0.55, 0.6)
 	if result_shown:
 		col = RouteLine.EDGE
@@ -1218,32 +2396,71 @@ func _draw_wave_icon(c: Control) -> void:
 		c.draw_polyline(pts, col, 4.0, true)
 
 
-## わの しるし 3 つ（まだ ＝ わくだけ、光った ＝ みどりで ぬる。赤には しない）と だえきの しずく（もって いる かず）
-func _draw_gate_icons(c: Control) -> void:
-	var y := 15.0
-	var x := 48.0 + 12.0
-	var n := maxi(gates.size(), 3)
-	for i in n:
-		var lit: bool = i < gates.size() and gates[i]["lit"]
-		if lit:
-			c.draw_circle(Vector2(x, y), 12.0, GATE_GLOW.lightened(0.2))
-		c.draw_arc(Vector2(x, y), 12.0, 0.0, TAU, 32, Color(0.3, 0.62, 0.42) if lit else Color(0.62, 0.5, 0.55), 3.5, true)
-		c.draw_circle(Vector2(x, y), 5.0, Color(1, 1, 1, 0.85) if lit else Color(1, 1, 1, 0.0))
-		x += 34.0
-	x += 6.0
-	for i in saliva:
-		var cx := x + 8.0
+## だえきの しずく：もって いる かず（水色）と、つかった かず（うすい わく）
+func _draw_drops(c: Control) -> void:
+	var y := ROW_H * 0.5
+	for i in maxi(_saliva0, saliva):
+		var cx := DROP_W * (float(i) + 0.5)
 		var pts := PackedVector2Array()
 		for k in 17:
 			var a := PI * float(k) / 16.0
 			pts.append(Vector2(cx + cos(a) * 7.0, y + 4.0 + sin(a) * 7.0))
 		pts.append(Vector2(cx, y - 11.0))
-		c.draw_colored_polygon(pts, Color(0.55, 0.82, 1.0))
-		c.draw_circle(Vector2(cx - 2.5, y + 3.0), 2.0, Color(1, 1, 1, 0.9))
-		x += 22.0
+		if i < saliva:
+			c.draw_colored_polygon(pts, Color(0.55, 0.82, 1.0))
+			c.draw_circle(Vector2(cx - 2.5, y + 3.0), 2.0, Color(1, 1, 1, 0.9))
+		else:
+			pts.append(pts[0])
+			c.draw_polyline(pts, Color(0.55, 0.62, 0.72, 0.55), 2.0, true)
+
+
+## 点の 棒の 描く もの（_draw_bar は これを 描く だけ。テストも 読む）：
+## {"back": Rect2, "fill": Rect2, "marks": [{"center", "r", "won", "k"（はずみの 倍）, "near"（もうすぐ：ふくらんで いる）}]}
+const MARK_NEAR := 5            # つぎの しるしまで この 点 いない で「もうすぐ」
+const MARK_NEAR_SWELL := 0.25   # もうすぐの しるしの ふくらみ（1〜1.25 倍）
+const MARK_NEAR_SEC := 0.6      # ふくらんで ちぢむ 1 回の 秒
+var _near_t := 0.0
+func bar_parts() -> Dictionary:
+	var y := (BAR_BOX.y - BAR_H) * 0.5
+	var back := Rect2(BAR_PAD, y, BAR_W, BAR_H)
+	var fill := Rect2(BAR_PAD + 3.0, y + 3.0, (BAR_W - 6.0) * clampf(_bar_fill, 0.0, 1.0), BAR_H - 6.0)
+	var mk: Array = []
+	for i in marks.size():
+		var x := BAR_PAD + BAR_W * float(marks[i]) / float(maxi(points_max, 1))
+		var b := _mark_bounce[i] if i < _mark_bounce.size() else 0.0
+		# もうすぐ：つぎの しるしまで MARK_NEAR 点 いない なら、その しるしが ゆっくり ふくらんで は ちぢむ（「あと すこしで わ」。字は 出さない）
+		var near: bool = i == barriers and points >= int(marks[i]) - MARK_NEAR and points < int(marks[i]) and not (level != null and level.finished)
+		var k := 1.0 + 0.35 * sin(b * PI)
+		if near:
+			k *= 1.0 + MARK_NEAR_SWELL * (0.5 - 0.5 * cos(_near_t * TAU / MARK_NEAR_SEC))
+		mk.append({"center": Vector2(x, BAR_BOX.y * 0.5), "r": BAR_ICON * 0.5, "won": i < barriers, "k": k, "near": near})
+	return {"back": back, "fill": fill, "marks": mk}
+
+
+## 点の 棒（白い みぞに 緑が のびる）と バリアの しるし（しるしの 点の ところの わの 形。とる まで 灰色、とったら 緑）
+func _draw_bar(c: Control) -> void:
+	var bp := bar_parts()
+	if _bar_back == null:
+		_bar_back = T.rounded(Color(1, 1, 1, 0.92), int(BAR_H * 0.5), 2, Color(0.45, 0.36, 0.4))
+		_bar_front = T.rounded(BeadsScript.EDGE.lerp(BeadsScript.CORE, 0.5), int((BAR_H - 6.0) * 0.5), 0)
+	c.draw_style_box(_bar_back, bp["back"])
+	var f: Rect2 = bp["fill"]
+	if f.size.x > 0.5:
+		f.size.x = maxf(f.size.x, f.size.y)   # まるい はしが つぶれない はば
+		c.draw_style_box(_bar_front, f)
+	for m in bp["marks"]:
+		var won: bool = m["won"]
+		var r: float = m["r"]
+		c.draw_set_transform(m["center"], 0.0, Vector2.ONE * float(m["k"]))
+		# わの 形（船を かこむ バリアの わと 同じ 緑）
+		draw_barrier_icon(c, Vector2.ZERO, r, won)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _update_readout(delta: float) -> void:
+	_update_rings_fx(delta)
+	_update_placard(delta)
+	_update_tally(delta)
 	if _readout == null:
 		_make_readout()   # HUD は Level の あとに できる
 	if _readout == null or not is_instance_valid(_readout):
@@ -1252,39 +2469,63 @@ func _update_readout(delta: float) -> void:
 	if level != null and level.finished and not result_shown and not gates.is_empty():
 		result_shown = true
 		_pulse = 1.0
-		# ひとのみ（3）は スタンプの 色の まま（うすめると のって いる ときの 黄色と ほとんど 同じに 見えた）
+		# いちばん よい けっか（3）は スタンプの 色の まま（うすめると のって いる ときの 黄色と ほとんど 同じに 見えた）
 		var tier := int(result()["tier"])
 		var sc := RouteLine.stamp_color(tier)
 		_box_result = T.rounded(sc if tier >= 3 else sc.lightened(0.35), 18, 3, RouteLine.EDGE)
+		_pad_box(_box_result)
 	_pulse = maxf(_pulse - delta * 2.0, 0.0)
 	_slip_show = maxf(_slip_show - delta, 0.0)
-	_gate_show = maxf(_gate_show - delta, 0.0)
-	_readout_label.text = readout_text()
+	# 文の 行は いる ときだけ（「なみを まってね」「つるん！」・けっか）。のって いる あいだは かず・棒・しずく
+	var txt := readout_text()
+	_readout_label.text = txt
+	_readout_label.visible = txt != ""
+	if beads != null:
+		if points != _count_shown:
+			if _count_shown >= 0 and points > _count_shown:
+				_count_bounce = 1.0
+			_count_shown = points
+			_count_label.text = str(points)
+		_count_bounce = maxf(_count_bounce - delta / COUNT_BOUNCE_SEC, 0.0)
+		_count_label.scale = Vector2.ONE * (1.0 + COUNT_BOUNCE * sin(_count_bounce * PI))
+		# こぼした：かずが よこに ふるえる
+		_count_shake = maxf(_count_shake - delta / COUNT_SHAKE_SEC, 0.0)
+		_count_label.position.x = sin(_count_shake * PI * 5.0) * COUNT_SHAKE_PX * _count_shake
+		_count_label.modulate = Color(1.0, 1.0 - 0.55 * _count_shake, 1.0 - 0.55 * _count_shake)
+		_bar_fill = move_toward(_bar_fill, float(points) / float(maxi(points_max, 1)), delta * BAR_SPEED)
+		for i in _mark_bounce.size():
+			_mark_bounce[i] = maxf(_mark_bounce[i] - delta / MARK_BOUNCE_SEC, 0.0)
+		_near_t += delta
+		_bar.queue_redraw()
+	# しずくは「つるん！」の あいだも 見せる（1 つ へる ところ）。「なみを まってね」と けっかの ことばは しずくの ところに 出す
+	# （よみだしの 大きさを かえない：なみを まつ あいだと ついた あとは しずくを つかわない）
+	var nd := maxi(_saliva0, saliva)
+	if _drops.custom_minimum_size.x != nd * DROP_W:
+		_drops.custom_minimum_size.x = nd * DROP_W
+	_drops.visible = nd > 0 and (beads == null or txt == "" or txt == SLIP_SAY)
+	_drops.queue_redraw()
 	_readout.add_theme_stylebox_override("panel", _box_result if result_shown else (_box_on if riding else _box_off))
 	_readout.pivot_offset = _readout.size * 0.5
-	_readout.scale = Vector2.ONE * (1.0 + Game.HudScene.READOUT_PULSE * _pulse)
-	for c in _readout.get_child(0).get_child(0).get_children():
-		if not (c is Label):
-			c.queue_redraw()
-	_readout_icons.queue_redraw()
+	_readout.scale = Vector2.ONE * (1.0 + READOUT_SWELL * _pulse)
+	_readout.get_child(0).get_child(0).get_child(0).queue_redraw()
 
 
-## 左上の 文：なみに のって いない ときは「なみを まってね」（なみが 来て のせて くれる）。
-## のって いる ときの センチは おとなの 患者だけ（こどもの しょくどうの 長さは たしかで ない）
+## 左上の 文：なみに のって いない ときは「なみを まってね」（なみが 来て のせて くれる）、だえきで すべったら「つるん！」、
+## ついたら けっかの ことば。のって いる あいだは 文なし（かずと 棒が 言う。センチは 出さない）
 func readout_text() -> String:
 	if result_shown:
 		return EpisodeDB.result_word(result())
 	if _slip_show > 0.0:
 		return SLIP_SAY
-	if _gate_show > 0.0:
-		return GATE_SAY
 	if not riding:
 		return WAIT_TEXT
-	if show_cm:
-		return "%s %d センチ" % [RIDE_TEXT, ride_cm()]
-	return RIDE_TEXT
+	return ""
 
 
 func _exit_tree() -> void:
 	if _readout != null and is_instance_valid(_readout):
 		_readout.queue_free()
+	if _placard != null and is_instance_valid(_placard):
+		_placard.queue_free()
+	if _tally != null and is_instance_valid(_tally):
+		_tally.queue_free()

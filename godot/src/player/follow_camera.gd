@@ -42,6 +42,24 @@ var tube_mode := false
 ## 0〜1：はやく はこばれて いる（しょくどうの なみ）。画角を 少し ひろげる（peristalsis.gd が 入れる）
 var boost := 0.0
 const BOOST_FOV := 9.0
+## 0〜1：しょくどうの なみの カメラ（peristalsis.gd が 入れる）。船の うしろ 上から、くだの ゆかを 見おろす：
+## ・見おろす 角は 道の 坂に たす（RIDE_PITCH は 道の 向きから 下へ 何 rad か）。世界の 角で −30 ど に しても、くだが 15〜21 ど
+##   下って いるので ゆかからは 10 ど ほどしか 見おろせず、先の つぶが 船の すぐ 上に つぶれた（はかった：1 秒 先の つぶが
+##   船の 四角の 33〜50 px 上）
+## ・うで RIDE_DISTANCE m、高さ RIDE_HEIGHT m：船から くだに そって やく 6 m うしろ、ゆかから 直角に やく 3.5 m 上。これより
+##   高いと きんにくの わ（天井は 道の まんなかから 4.6 m。しまると 3.3 m）に 入る
+## ・カメラは RIDE_TILT だけ 上を むく（船は 画面の まん中より 下、先の 道が その 上に ひろがる）
+## ・よこは 船の よこの ずれの 半分だけ ついて いく（ride_shift。レーンを かえた 船が 画面の 中で よこに うごいて 見える。
+##   カメラは くだの まんなか よりに いて、よこの レーンでも わに 入らない）
+## 前の カメラ（高さ 0.8・−19 ど・5.2 m）は くだの 坂と 同じ 角で、0.45〜2 秒 先の 道が 船と 同じ 高さの 25 px の 帯に つぶれ、
+## 船の レーンの 先は 船の うしろに かくれた（つぶも じゃまものも 見えない）
+var ride := 0.0
+var ride_shift := Vector3.ZERO   # カメラの 見る 点を 船から ずらす ぶん（世界。peristalsis.gd が 毎コマ 入れる）
+const RIDE_HEIGHT := 2.6
+const RIDE_PITCH := -0.44
+const RIDE_DISTANCE := 5.0
+const RIDE_TILT := 0.12
+var _ride_tilt := 0.0
 ## 俯瞰モード（しんけいパズルで ぜんぶの しんけいを 見せるとき）
 var overview_center: Vector3 = Vector3.INF
 ## 俯瞰の 向き（rad。INF ＝ いまの 向きの まま）。俯瞰に なる あいだに この 向きへ まわる
@@ -89,15 +107,18 @@ func _ready() -> void:
 func snap_to_target() -> void:
 	if target == null:
 		return
-	global_position = target.global_position + Vector3.UP * height
+	_cur_height = lerpf(height, RIDE_HEIGHT, ride)
+	_cur_distance = lerpf(distance, RIDE_DISTANCE, ride)
+	_cur_pitch = lerpf(pitch, _ride_pitch(), ride)
+	_ride_tilt = RIDE_TILT * ride
+	_cam.rotation.x = _ride_tilt
+	global_position = target.global_position + ride_shift + Vector3.UP * _cur_height
 	yaw = _desired_yaw()
-	_cur_height = height
-	_cur_distance = distance
-	_cur_pitch = pitch
 	_rise = 0.0
 	_short = 0.0
 	_rise_hold = 0.0
-	rotation = Vector3(pitch, yaw, 0)
+	rotation = Vector3(_cur_pitch, yaw, 0)
+	_arm.spring_length = _cur_distance
 	if _keeps_distance():
 		# もどした すぐ あとも かべの 中から はじめない（目あての 角と 長さに すぐ 合わせる）
 		_arm.collision_mask = 0
@@ -106,6 +127,17 @@ func snap_to_target() -> void:
 		_short = _cur_distance - _arm_length(_cur_distance)
 		_arm.spring_length = _cur_distance - _short
 		_cam.position = Vector3(0, 0, _arm.spring_length)
+
+
+## なみの カメラの 見おろす 角（世界の rad）：船の ところの 道の 坂 ＋ RIDE_PITCH
+func _ride_pitch() -> float:
+	if ride <= 0.0 or target == null or level == null or level.get("path") == null or not level.path.is_valid():
+		return RIDE_PITCH
+	# path_direction_at は 平らな 向き（y を 0 に する）なので、坂は 道の サンプルから
+	var pd: Vector3 = level.path.sample(level.path.progress_at(target.global_position))["direction"]
+	if pd.length() < 0.1:
+		return RIDE_PITCH
+	return asin(clampf(pd.normalized().y, -1.0, 1.0)) + RIDE_PITCH
 
 
 func _desired_yaw() -> float:
@@ -140,16 +172,17 @@ func _physics_process(delta: float) -> void:
 
 func _step(delta: float) -> void:
 	var ov := overview_center != Vector3.INF
-	var want_h := overview_height if ov else height
-	var want_d := overview_dist if ov else distance
-	var want_p := overview_pitch if ov else pitch
+	var want_h := overview_height if ov else lerpf(height, RIDE_HEIGHT, ride)
+	var want_d := overview_dist if ov else lerpf(distance, RIDE_DISTANCE, ride)
+	var want_p := overview_pitch if ov else lerpf(pitch, _ride_pitch(), ride)
 	var want_fov := overview_fov if ov else 68.0 + BOOST_FOV * boost
 	var pw := 1.0 - exp(-3.0 * delta)
 	_cur_height = lerpf(_cur_height, want_h, pw)
 	_cur_distance = lerpf(_cur_distance, want_d, pw)
 	_cur_pitch = lerpf(_cur_pitch, want_p, pw)
 	_cam.fov = lerpf(_cam.fov, want_fov, pw)
-	var focus: Vector3 = target.global_position
+	_ride_tilt = lerpf(_ride_tilt, 0.0 if ov else RIDE_TILT * ride, pw)
+	var focus: Vector3 = target.global_position + ride_shift
 	if ov:
 		focus = overview_center - Vector3(-sin(yaw), 0, -cos(yaw)) * overview_back + Vector3(cos(yaw), 0, -sin(yaw)) * overview_side
 	var want := focus + Vector3.UP * _cur_height
@@ -448,7 +481,7 @@ func _finale_tilt(delta: float) -> void:
 	finale_tilt = finale_tilt.lerp(want, k)
 	if _finale_on or finale_tilt.length() > 0.001:
 		finale_tilt.x = minf(finale_tilt.x, _ship_up_limit(finale_tilt))
-	_cam.rotation = Vector3(finale_tilt.x, -finale_tilt.y, 0.0)
+	_cam.rotation = Vector3(finale_tilt.x + _ride_tilt, -finale_tilt.y, 0.0)
 
 
 ## むけた カメラ（tilt）で 船の 箱（hud.ship_rect と 同じ 8 すみ）の いちばん 下が 画面の 下から FINALE_SHIP_EDGE px より
