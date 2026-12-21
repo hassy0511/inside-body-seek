@@ -14415,17 +14415,28 @@ func _check_guide_yield(touch: bool) -> void:
 		_info(got)
 	if touch:
 		# この 走りで 下へ うつらなかった ときは、しらべが 下の 置き場へ うつして はかる（置き場の 高さは 本物の 関数が 決める）
+		# 手本は スティックを まだ うごかして いない 子に 出る：前の しらべが うごかした ままだと 出ない（全部の テストでは
+		# 出て いなくて、この しらべが 何も はからずに 通った）。ここで「まだ」に もどして から はかる
 		if _guide_gap > 9000.0:
+			var tc1 = Game.touch_controls
+			var used_was: bool = tc1 != null and tc1.stick_used
+			if tc1 != null:
+				tc1.stick_used = false
+			for i in 3:
+				await get_tree().physics_frame
 			g._yield_switch(g._yield_low_dy(g.position.y - g.yield_dy))
 			for i in 40:
 				await get_tree().physics_frame
-				var tc1 = Game.touch_controls
 				if g.yield_dy > 1.0 and absf(g.yield_dy - g._yield_want) < 0.5 and tc1 != null and tc1.visible and tc1.ghost_on and tc1.ghost_dir.y < 0.0:
 					_guide_gap = minf(_guide_gap, (tc1.button_rects()["stick"] as Rect2).position.y - 10.0 - (g.get_global_rect() as Rect2).end.y)
-		if _guide_gap < 12.0:
+			if tc1 != null:
+				tc1.stick_used = used_was   # あとの しらべは 前と 同じ ようすで 走る
+		if _guide_gap > 9000.0:
+			_fail("%s：下の 置き場の てびきと スティックの 手本の 三角の あきを はかれなかった（てびきが 下へ うつらない／手本が 出ない）" % where)
+		elif _guide_gap < 12.0:
 			_fail("%s：下の 置き場の てびきが スティックの 手本の 三角に つく（あき %.0f px。12 px いじょう）" % [where, _guide_gap])
 		else:
-			_info("%s：下の 置き場の てびきと スティックの 手本の 三角の あき %s px" % [where, ("%.0f" % _guide_gap) if _guide_gap < 9000.0 else "（下へ うつらなかった）"])
+			_info("%s：下の 置き場の てびきと スティックの 手本の 三角の あき %.0f px" % [where, _guide_gap])
 	Game.unload_level()
 	await get_tree().process_frame
 
