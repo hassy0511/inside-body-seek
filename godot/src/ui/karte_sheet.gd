@@ -2,6 +2,7 @@
 ## カルテ画面の 段 1 と、ずかんの ポップアップ（card.gd）が 同じ ものを 使う（見た目と はみ出しの 検査を 1 か所に）。
 ## 「げんいんの タイプ」は シリーズで 学ぶ こと（EpisodeDB.PATTERNS）：同じ タイプの 話を 子どもが つなげて 読める。
 ## 挿絵 cards/card_<ep>_karte.png が あれば 3 つの 段の 左に 出す（無ければ 文が 幅 いっぱい）。
+## 3 つの 段の 見出しの 左に しるしの 絵（karte_icon_what／why／next。W4-01 順 3）。
 ## いちばん 下に「とおった みち」（入口から とおった 場所の 順。やじるしは 形）と「げんいんの タイプ」。
 
 const T := preload("res://src/ui/ui_theme.gd")
@@ -15,6 +16,9 @@ const PIC_SIZE := Vector2(176, 220)   # 挿絵の わく。広く すると 文�
 const STAMP := Color(0.85, 0.42, 0.25)
 const ROUTE_INK := Color(0.55, 0.42, 0.1)
 const RouteLine := preload("res://src/ui/route_line.gd")
+## 3 つの 段の 見出しの しるし（karte_icon_*.png。96 px の 絵）の 1 辺と、字との 間
+const HEAD_ICON := 28.0
+const HEAD_ICON_GAP := 6
 ## げんいんの タイプ（PATTERNS）の 行の 見出し。子どもの ことばで（「げんいんの タイプ」は おとなの ことば）。
 ## タイプの 札と ひとことは「おぼえて おく こと」として 読める
 const PATTERN_HEAD := "おぼえて おこう"
@@ -53,7 +57,21 @@ static func build(ep: Dictionary, reserve_pic := false) -> VBoxContainer:
 		row.add_child(bar)
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 0)
-		col.add_child(T.label(HEADS[i], 20, COLORS[i]))
+		# 見出し：字の 左に 小さい しるし（karte_icon_what／why／next：虫めがね・くも・ふたば。見出しと 同じ 色）。
+		# しるしは 見出しの 行より 低い（28 < 字の 行 約 29）ので 紙の 高さは 変わらない。絵が 無ければ 字だけ
+		var head := T.label(HEADS[i], 20, COLORS[i])
+		var icon := T.icon_rect("karte_icon_%s" % KEYS[i], Vector2(HEAD_ICON, HEAD_ICON))
+		if icon != null:
+			icon.name = "HeadIcon"
+			icon.set_meta("key", KEYS[i])
+			icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			var hrow := HBoxContainer.new()
+			hrow.add_theme_constant_override("separation", HEAD_ICON_GAP)
+			hrow.add_child(icon)
+			hrow.add_child(head)
+			col.add_child(hrow)
+		else:
+			col.add_child(head)
 		var body := T.body(k[KEYS[i]], 22)
 		body.custom_minimum_size.x = text_w
 		col.add_child(body)

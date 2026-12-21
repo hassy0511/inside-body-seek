@@ -88,11 +88,13 @@ const ENDING := "みんな げんきに なった！\nミクロしんりょう�
 
 const MISSION_TYPES := ["defeat", "boss", "cheer", "collect", "deliver", "gate", "sequence", "reach"]
 const SPAWN_LOCKED := ["player", "goal", "path", "checkpoint"]
-## 文の 長さの 上限（字）。HUD に 出る 文（intro〜clear_say）は 短く：子どもは 操縦しながら 読む
+## 文の 長さの 上限（字）。HUD に 出る 文（intro〜clear_say）は 短く：子どもは 操縦しながら 読む。
+## banner（あとの はなしの 見出し。44 px の 字）は 16 字：見出しの ふだは 字の 左右に 82 px ずつ（絵 talk_banner の ほしの ぶん）
+## 広く、17 字より 長いと ふだの 左はしが「← もどる」の ボタン（x 24〜174）に かかる
 const MAX := {
 	"title": 24, "line": 90, "q": 40, "say": 70, "label": 20, "enter": 60, "exit": 60,
 	"intro": 45, "goal_say": 45, "clear_say": 30, "hint": 60, "mission": 30, "each_say": 30, "done_say": 30,
-	"banner": 20, "thanks": 60, "karte": 62, "quiz_q": 40, "quiz_choice": 20, "explain": 90,
+	"banner": 16, "thanks": 60, "karte": 62, "quiz_q": 40, "quiz_choice": 20, "explain": 90,
 	"pass_say": 70, "pass_to": 30, "twist": 40,
 }
 ## 1 話の 場面の 数：ぜんぶで MAX_SCENES こまで、とおりみちで ない 場面は MAX_PLAY_SCENES こまで

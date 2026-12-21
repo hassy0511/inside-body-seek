@@ -1,6 +1,8 @@
 extends Control
 ## はじめての そうじゅうの てびき。HUD の ひだり（ハートの 下）に 小さく 出す。ピコの ふきだしにも ミクロごうにも かからない。
 ## キーは 字の やじるしで なく 形で えがく（ブラウザ版の フォントに 無い 字は 四角に 化ける）。タッチの ときは タッチの 絵。
+## タッチの「うつ」の 行は、本物の ボタンの 絵（touch_button_medicine）が あれば その 絵を 小さく（無ければ 前からの 水色の まる）：
+## ボタンが 絵に なった あとも 水色の まるの ままだと、てびきの 絵が さして いる ボタンに 見えなかった
 ## 2 つの 形：
 ##  ひろい 場所（mode "wide"）：行は「むきを かえる」（ひだり／みぎ）・「まえへ すすむ」（うえ）・「うつ」（スペース／タッチの ボタン。
 ##    うてる てきが いる 場所だけ）。キーの 絵 ＋ みじかい 文の 行。やった 行は みどりに なって、すこし あとで たたむ。
@@ -55,6 +57,9 @@ var _mini: Control = null
 var _reopen := 0.0
 var reopens := 0                # まよって また ひらいた 回数（テストが 見る）
 var _glow_t := 0.0
+## タッチの「うつ」の 行の 絵（本物の ボタンと 同じ 絵。無ければ null ＝ コードの まる）。ここで 持つ：draw の 中で load しない
+var _tex_shot: Texture2D = null
+const SHOT_ICON_R := 15.0       # 絵の 中の 丸の 半径（コードの まると 同じ）
 
 
 ## 出す ときか：ひろい 場所は まだ 見て いない とき。くだの 場所は まだ やって いない 行が ある とき
@@ -235,6 +240,7 @@ func _has_targets() -> bool:
 
 func _build_wide() -> void:
 	fire = _has_targets()
+	_tex_shot = T.art("touch_button_medicine") if touch else null
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -254,6 +260,9 @@ func _build_wide() -> void:
 		var ic := Control.new()
 		ic.custom_minimum_size = Vector2(ROW_ICON, KEY)
 		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if k == "fire":
+			ic.name = "FireIcon"
+			ic.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # 200 px の 絵を 0.17 倍に 縮める
 		ic.draw.connect(_draw_row_icon.bind(ic, k))
 		hb.add_child(ic)
 		var l := T.label(tx[i], 18, T.INK)
@@ -417,6 +426,14 @@ func _draw_row_touch(ic: Control, k: String, done: bool) -> void:
 			var c := Vector2(ROW_ICON * 0.5, h * 0.5)
 			if fire_lit:
 				ic.draw_circle(c, 19.0, Color(LIT, 0.45 + 0.55 * absf(sin(_glow_t * 6.0))))
+			if _tex_shot != null:
+				# 本物の ボタンの 絵（白い 面・水色の わ・あわ）。光る ときも 絵は そのまま：黄色は うしろの まる だけ
+				# （本物の ボタンも 絵に 黄色を かけない）。ふちの 線は ほかの 行と 同じ（やったら みどり）
+				var side := SHOT_ICON_R * 2.0 * TouchControls.ART_SHOT
+				T.mark_art(ic, "touch_button_medicine", Vector2(side, side))
+				T.draw_pic(ic, _tex_shot, Rect2(c - Vector2(side, side) * 0.5, Vector2(side, side)))
+				ic.draw_arc(c, SHOT_ICON_R + 0.5, 0, TAU, 32, col, 2.0, true)
+				return
 			ic.draw_circle(c, 15.0, LIT if fire_lit else Color(0.6, 0.95, 1.0))
 			ic.draw_arc(c, 15.0, 0, TAU, 24, col, 2.5, true)
 

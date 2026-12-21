@@ -55,6 +55,12 @@ const Autopilot := preload("res://tests/autopilot.gd")
 ##   +nobanner  おいわいの かざり（result_banner）を 無い ことに して 撮る（絵が 無い ときの 形。T.art_off）
 ##   +noportrait 患者の 全身と 顔の 絵を 無い ことに して 撮る（コードの 人。かいけつの 段 karte:ep01+noportrait）
 ##   +hearts<N>／+mdone／+paused  場面・場所で：のこりの ハートを N こ／さいしょの ミッションを おえた ことに／ポーズ（mouth+hearts1+mdone）
+##   +tier<N>  hop: おえた 場面の スタンプ（上の hop の 説明）。clear:（しょくどう）：なみのりの けっかを その 段に して おえる
+##             （clear:ep02:1+tier3 ＝ 左上の よみだしが「バリア 2まい」の スタンプ）。karte:／review:：とおりみちの 場面の
+##             けっかを セーブに 入れる（紙の「とおった みち」の しるし）
+##   +tpulse<N>／+theld  タッチの ボタンの ようす（下の _touch_flags）：おくすりの ふくらみ N ％／さわって いる ようす。
+##             +tpulse は、そうじゅうの てびきが 出て いれば（guide:mouth+touch+tpulse100）その「うつ」の 行も 光らせ、てびきを うすく しない
+##   +noart    UI 順 3 の 絵（タッチ・はなしの 見出し・カルテの 見出しの しるし・とおる 遊びの スタンプ）を 無い ことに して 撮る（T.art_off）
 ## セーブは user://save_shot.json を 使う（本物の セーブを さわらない）。
 
 var _frames := 60
@@ -95,6 +101,8 @@ func _ready() -> void:
 		flags.remove_at(0)
 		_reset(touch or flags.has("touch"))
 		T_UI.art_off.assign(["result_banner"] if flags.has("nobanner") else [])
+		if flags.has("noart"):
+			T_UI.art_off.append_array(UI3_ART)
 		if flags.has("noportrait"):
 			for who in ["hana", "papa", "kenta", "jiji"]:
 				for mood in ["happy", "sick", "normal"]:
@@ -109,15 +117,78 @@ func _ready() -> void:
 			await _mouse_on_focus(flags.has("hold"))
 		if flags.has("upright") or flags.has("wideagain"):
 			await _upright_flags(flags.has("wideagain"))
+		var touch_forced := await _touch_flags(flags)
 		var img := get_viewport().get_texture().get_image()
 		var file := out.path_join(item.replace(":", "_").replace("+", "_") + ".png") if to_dir else out
 		img.save_png(file)
 		print("saved ", file, " ", img.get_size())
 		if _rects:
 			_save_rects(file.get_basename() + ".rects.txt")
+		if touch_forced:
+			_touch_flags_end()
 		await _close_overlays()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
 	get_tree().quit(code)
+
+
+## タッチの ボタンの ようすを 決めて 撮る（+touch と いっしょに。場面の うごきは その コマで 止める）：
+##   +tpulse<N>  おくすりの ボタンの「いま うてるよ」の ふくらみを N ％ に（+tpulse0 ちぢんだ とき、+tpulse100 いちばん 大きい）
+##   +theld      スティック・おくすり・ダッシュを さわって いる ようす（つまみは 右上）
+func _touch_flags(flags: PackedStringArray) -> bool:
+	var tc = Game.touch_controls
+	var pulse := -1.0
+	for f in flags:
+		if f.begins_with("tpulse") and f.substr(6).is_valid_int():
+			pulse = clampf(float(f.substr(6)) / 100.0, 0.0, 1.0)
+	if tc == null or not is_instance_valid(tc) or not tc.visible or (pulse < 0.0 and not flags.has("theld")):
+		return false
+	if Game.level != null and is_instance_valid(Game.level):
+		Game.level.set_physics_process(false)
+		Game.level.set_process(false)           # Level._process の _touch_buttons が まいコマ offer_shot・pulse_on を 決めなおす
+	tc.set_process(false)
+	tc.offer_shot = true
+	tc.offer_dash = true
+	tc.shot_alpha = 1.0
+	if pulse >= 0.0:
+		tc.pulse_on = true
+		tc.pulse = pulse
+		# そうじゅうの てびきの「うつ」の 行も 光る（本物も 同じ とき：てきが まえに いて まだ うって いない）
+		var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
+		if g != null and g.get("fire") == true:
+			g.set_process(false)
+			g.fire_lit = true
+			g._glow_t = asin(pulse) / 6.0
+			g.modulate.a = 1.0
+			for r in g._wide_rows.values():
+				(r["icon"] as Control).queue_redraw()
+	if flags.has("theld"):
+		tc._stick_touch = 97
+		tc._stick_center = tc._stick_home()
+		tc._knob = Vector2(52, -44)
+		tc._action_touch = 98
+		tc._dash_touch = 99
+	tc.queue_redraw()
+	for i in 3:
+		await get_tree().process_frame
+	return true
+
+
+func _touch_flags_end() -> void:
+	var tc = Game.touch_controls
+	tc._stick_touch = -1
+	tc._action_touch = -1
+	tc._dash_touch = -1
+	tc._knob = Vector2.ZERO
+	tc.pulse_on = false
+	tc.pulse = 0.0
+	tc.set_process(true)
+	tc.queue_redraw()
+	if Game.level != null and is_instance_valid(Game.level):
+		Game.level.set_process(true)
+		Game.level.set_physics_process(true)
+	var g = Game.hud.get_node_or_null("SteerGuide") if Game.hud != null and is_instance_valid(Game.hud) else null
+	if g != null:
+		g.set_process(true)
 
 
 func _reset(touch: bool) -> void:
@@ -190,6 +261,10 @@ func _save_rects(path: String) -> void:
 	f.store_string("\n".join(lines) + "\n")
 
 
+## UI 順 3 の 絵（+noart で 無い ことに する。smoke.gd の UI3_ART と 同じ 名前）
+const UI3_ART: Array[String] = ["touch_stick_base", "touch_stick_knob", "touch_button_medicine", "touch_button_dash", "talk_banner",
+	"karte_icon_what", "karte_icon_why", "karte_icon_next", "stamp_pass_wave_1", "stamp_pass_wave_2", "stamp_pass_wave_3",
+	"stamp_pass_drop_1", "stamp_pass_drop_2", "stamp_pass_drop_3"]
 const T_WJ := "\u2060"
 const T_UI := preload("res://src/ui/ui_theme.gd")
 const SelectScreen := preload("res://src/ui/episode_select.gd")
@@ -333,6 +408,15 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 				if id != ep_id:
 					SaveData.record_clear(id)
 					SaveData.record_quiz(id, true)
+		# +tier1〜3：とおりみちの 場面の けっかを セーブに 入れて おく（紙の「とおった みち」の 名前に スタンプの しるし）
+		for f in flags:
+			if f.begins_with("tier"):
+				var sc_list: Array = EpisodeDB.get_episode(ep_id)["scenes"]
+				for si in sc_list.size():
+					if sc_list[si].get("pass", false):
+						var kd := "saliva" if sc_list[si]["place"] == "mouth" else "wave"
+						var tr := int(f.substr(4))
+						SaveData.record_pass(ep_id, si, {"kind": kd, "tier": tr, "value": ([20, 45, 82] if kd == "wave" else [0, 1, 3])[tr - 1]})
 		var hs := SaveData.heart_scenes(ep_id)
 		for k in hs.size():
 			SaveData.record_scene(ep_id, hs[k], not (flags.has("hurt") and k == mini(1, hs.size() - 1)))
@@ -458,6 +542,16 @@ func _setup(stage: String, flags: PackedStringArray) -> bool:
 			m.current = m.count
 			m.done = true
 		lv.missions_changed.emit()
+		# +tier1〜3：しょくどうの なみのりの けっかを その 段に して から おえる（左上の よみだしの スタンプ。tier ＝ バリア ＋ 1）
+		for f in flags:
+			if f.begins_with("tier") and lv.get("peristalsis") != null and lv.peristalsis.beads != null:
+				var want := clampi(int(f.substr(4)), 1, 3) - 1
+				var pe = lv.peristalsis
+				pe.barriers = want
+				if want > 0 and pe.marks.size() >= want:
+					pe.points = maxi(pe.points, int(pe.marks[want - 1]) + 2)
+				elif want == 0 and not pe.marks.is_empty():
+					pe.points = mini(pe.points, int(pe.marks[0]) - 3)
 		lv.finish()
 		# +t<N>：おいわいの ほしを N ％ の 所で 止める（HUD の _process を 止める。ソフトウェア描画は おそくて ほしが すぐ おわる）
 		for f in flags:

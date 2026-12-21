@@ -64,6 +64,8 @@ var stamp: Dictionary = {}
 var stamp_fresh := false
 var stamp_loud := false
 var stamp_label: Label = null   # スタンプの ことば（ならびの ふだの 中。テストが 見る）
+var _stamp_tex: Texture2D = null   # スタンプの 絵（stamp_pass_*。無ければ コードの しるし。draw の 中で load しない）
+var _stamp_rim: Texture2D = null   # スタンプの 絵の 形（白）。地図の しるしの こい ふちに 使う（RouteLine.stamp_rim。絵が 無ければ null）
 var _stamp_played := false
 const STAMP_R := 18.0          # 地図の 上の しるしの 半径（ふちを 入れて 約 40 px。前は 30 ＋ ことばの ふだ）
 const STAMP_AT := 0.35         # ぽんと おちる 時刻（秒）
@@ -96,6 +98,9 @@ func _ready() -> void:
 	_map.position = MAP_POS
 	box.add_child(_map)
 	_build_paths()
+	if not stamp.is_empty():
+		_stamp_tex = RouteLine.stamp_art(String(stamp.get("kind", "")), int(stamp.get("tier", 1)))
+		_stamp_rim = RouteLine.stamp_rim(_stamp_tex)
 	_fx = Control.new()
 	_fx.position = MAP_POS
 	_fx.size = MAP_SIZE
@@ -254,9 +259,10 @@ func stamp_pop() -> float:
 	return 1.0 + 0.7 * (1.0 - u) * (1.0 - u) - 0.12 * sin(u * PI)
 
 
-## スタンプの しるしの 外の 半径（tier 3 の ひかりの すじ まで）
+## スタンプの しるしの 外の 半径（ふちの 外まで。段が 上がるほど 大きい：段 1 は 1.13 倍・段 2 は 1.27 倍・段 3 は 1.42 倍。
+## 絵が あっても 無くても 同じ：RouteLine.stamp_reach）
 func stamp_outer() -> float:
-	return STAMP_R * (1.42 if int(stamp.get("tier", 1)) >= 3 else 1.13)
+	return RouteLine.stamp_reach(STAMP_R, int(stamp.get("tier", 1)), true)
 
 
 ## スタンプの まんなか（地図の 中の 座標）：おえた 場所の 点の まわりで、「つぎは ここ」の ふだ・とまった 船・つぎの 輪・
@@ -340,7 +346,7 @@ func _draw_stamp() -> void:
 	var k := stamp_pop()
 	if k <= 0.0:
 		return
-	RouteLine.draw_stamp_mark(_fx, stamp_center(), STAMP_R * k, String(stamp.get("kind", "")), int(stamp["tier"]), _t)
+	RouteLine.draw_stamp_mark(_fx, stamp_center(), STAMP_R * k, String(stamp.get("kind", "")), int(stamp["tier"]), _t, true, _stamp_tex, _stamp_rim)
 
 
 func _chip(text: String, bg: Color, border: Color, ink: Color) -> PanelContainer:

@@ -276,6 +276,8 @@ var _slip_show := 0.0                 # 左上に「つるん！」を 出して
 var _box_on: StyleBoxFlat = T.rounded(Color(1.0, 0.86, 0.35, 0.92), 18, 0)
 var _box_off: StyleBoxFlat = T.rounded(Color(1, 1, 1, 0.82), 18, 0)
 var _box_result: StyleBoxFlat = null  # ついた あとの スタンプの 色の わく（_update_readout）
+var _result_tex: Texture2D = null     # ついた あとの スタンプの 絵（stamp_pass_wave_<段>。無ければ つぶ・なみの しるしの まま）
+const RESULT_MARK_R := 12.5           # よみだしの スタンプの 絵（しるしの 箱の まん中。絵の 1 辺 32 px ＝ ROW_H）
 var result_shown := false             # 左上の よみだしが けっかの スタンプに なった（テストが 見る）
 const BAR_W := 240.0             # 点の 棒（px）
 const BAR_H := 24.0
@@ -2454,6 +2456,7 @@ func _make_readout() -> void:
 	var icon := Control.new()
 	icon.custom_minimum_size = Vector2(28 if beads != null else 40, ROW_H)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.name = "WaveIcon"
 	icon.draw.connect(func(): _draw_wave_icon(icon))
 	hb.add_child(icon)
 	# かず（つぶの ある だん）。Label は ならべる 入れものの 子に しない（入れものは 子の scale を 1 に もどす）：
@@ -2508,6 +2511,10 @@ func _pad_box(sb: StyleBoxFlat) -> void:
 
 ## なみの しるし（字で なく 形で 描く：ブラウザ版の フォントに 無い 記号を つかわない）
 func _draw_wave_icon(c: Control) -> void:
+	if result_shown and _result_tex != null:
+		# ついた：みちの ちずに おちる のと 同じ スタンプの 絵（つぶ・なみの しるしの ところ。箱の 大きさは かわらない）
+		RouteLine.draw_stamp_mark(c, Vector2(c.size.x * 0.5, ROW_H * 0.5), RESULT_MARK_R, "wave", int(result()["tier"]), 0.0, false, _result_tex)
+		return
 	if beads != null:
 		# つぶの ある だん：つぶの しるし（緑の まる・こい ふち・白い 光の てん。つぶと 同じ 色）
 		draw_bead_icon(c, Vector2(14.0, ROW_H * 0.5), 13.0)
@@ -2596,10 +2603,12 @@ func _update_readout(delta: float) -> void:
 	if level != null and level.finished and not result_shown and not gates.is_empty():
 		result_shown = true
 		_pulse = 1.0
+		# スタンプの 絵が あれば 絵の 水色の わく（みちの ちずの ことばの 箱と 同じ 色）。絵が 無い ときは 前からの 色：
 		# いちばん よい けっか（3）は スタンプの 色の まま（うすめると のって いる ときの 黄色と ほとんど 同じに 見えた）
 		var tier := int(result()["tier"])
-		var sc := RouteLine.stamp_color(tier)
-		_box_result = T.rounded(sc if tier >= 3 else sc.lightened(0.35), 18, 3, RouteLine.EDGE)
+		_result_tex = RouteLine.stamp_art("wave", tier)
+		var cols := RouteLine.stamp_box_colors(tier, _result_tex != null, true)
+		_box_result = T.rounded(cols[0], 18, 3, cols[1])
 		_pad_box(_box_result)
 	_pulse = maxf(_pulse - delta * 2.0, 0.0)
 	_slip_show = maxf(_slip_show - delta, 0.0)

@@ -447,9 +447,15 @@ static func star_points(center: Vector2, r: float, inner := 0.45) -> PackedVecto
 
 ## 絵・形を 描いて、テストの ための 書きとめ（ci に メタ "ui_drawn"（配列）が ある ときだけ。smoke.gd の _check_ui_art が
 ## ハート・ほしで 何を どこに 描いたかを 見る。ヘッドレスでも draw は 走る）
-static func draw_pic(ci: CanvasItem, tex: Texture2D, rect: Rect2) -> void:
-	ci.draw_texture_rect(tex, rect, false)
-	_note_drawn(ci, {"tex": tex, "rect": rect})
+static func draw_pic(ci: CanvasItem, tex: Texture2D, rect: Rect2, mod := Color.WHITE) -> void:
+	ci.draw_texture_rect(tex, rect, false, mod)
+	_note_drawn(ci, {"tex": tex, "rect": rect, "mod": mod})
+
+
+## 絵の 一部（src：絵の 画素の 四角）を rect に 描く（はなしの 見出しの 3 分割）。書きとめに "src" も 入れる
+static func draw_pic_part(ci: CanvasItem, tex: Texture2D, rect: Rect2, src: Rect2) -> void:
+	ci.draw_texture_rect_region(tex, rect, src)
+	_note_drawn(ci, {"tex": tex, "rect": rect, "src": src, "mod": Color.WHITE})
 
 
 static func draw_poly(ci: CanvasItem, pts: PackedVector2Array, color: Color, center: Vector2) -> void:
@@ -460,6 +466,11 @@ static func draw_poly(ci: CanvasItem, pts: PackedVector2Array, color: Color, cen
 static func _note_drawn(ci: CanvasItem, d: Dictionary) -> void:
 	if ci.has_meta("ui_drawn"):
 		(ci.get_meta("ui_drawn") as Array).append(d)
+
+
+## 絵・形の ほかに 描いた もの（字 など）を 書きとめる（draw の 中から。テストが 見る）
+static func note_drawn(ci: CanvasItem, d: Dictionary) -> void:
+	_note_drawn(ci, d)
 
 
 static func draw_heart(ci: CanvasItem, center: Vector2, r: float, color: Color) -> void:

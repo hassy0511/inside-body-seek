@@ -500,6 +500,7 @@ func _ensure_touch_controls() -> void:
 		touch_controls = TouchControlsScene.new()
 		add_overlay(touch_controls)
 	touch_controls.visible = touch_controls.should_show()
+	touch_controls.load_art()
 
 
 ## ポーズの「この ばめんを やりなおす」：いまの 場面だけ 最初から（そうだんへは もどらない）

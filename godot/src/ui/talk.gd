@@ -49,9 +49,41 @@ static func text_fits(text: String) -> bool:
 	return lines_of(text, TEXT_SIZE, TEXT_WIDTH) <= TEXT_LINES
 
 
+## 見出しの ふだ：ふだの はしから 字までの あき（px）。絵 talk_banner の ほし（はしから 約 39〜69 px）の 内がわ
+const BANNER_SIDE := 82.0
+## 絵 talk_banner.png（1200×120）：ふだの 形は x 4〜1195・y 8〜111、両はし 160 px に ほしと 角。
+## いちばん 上の 行（y 8）は 描かない：アルファ 38 の うすい 行の 中に アルファ 255 の 画素が 99 こ ばらばらに あり、
+## ふだの 上に ぎざぎざの 点が 出た（y 9 から 下を 使う。形の 高さ 103）
+const BANNER_SRC_TOP := 9.0
+const BANNER_BODY_H := 103.0
+const BANNER_PAD_X := 4.0
+const BANNER_END := 160.0
+
+
 func setup(l: Array, o := {}) -> void:
 	lines = l
 	opts = o
+
+
+## 見出しの ふだの 絵を box（描く ノード ci の 座標）に 3 分割で 描く：両はし 160 px は 高さに 合わせて 同じ 倍率で、
+## まん中は 平らな ところを 同じ 倍率の まま 切りだす（足りなければ 横に のばす）。ひとつの 絵を まるごと 横に 縮めると
+## ほしが つぶれる（記録 W4_01 14.4）。絵の 中の ふだの 形（103 px）が box の 高さに なる（よはくは box の 外）
+static func _draw_banner(ci: CanvasItem, tex: Texture2D, box: Rect2) -> void:
+	var k := box.size.y / BANNER_BODY_H
+	var ts := tex.get_size()
+	var src_h := ts.y - BANNER_SRC_TOP
+	var o := box.position - Vector2(BANNER_PAD_X * k, 0)
+	var h := src_h * k
+	var end_w := BANNER_END * k
+	var full_w := box.size.x + BANNER_PAD_X * 2.0 * k
+	var mid_w := maxf(full_w - end_w * 2.0, 0.0)
+	var mid_src := minf(mid_w / k, ts.x - BANNER_END * 2.0)
+	T.mark_art(ci, "talk_banner", Vector2(end_w, h))   # 両はしの 1 まいぶん（絵の 160×111 を k 倍）
+	T.draw_pic_part(ci, tex, Rect2(o, Vector2(end_w, h)), Rect2(0, BANNER_SRC_TOP, BANNER_END, src_h))
+	if mid_w > 0.0:
+		# 小数の 位置の つぎ目に すきまが 出ない ように、まん中は 両はしに 1 px ずつ かぶせる
+		T.draw_pic_part(ci, tex, Rect2(o + Vector2(end_w - 1.0, 0), Vector2(mid_w + 2.0, h)), Rect2((ts.x - mid_src) * 0.5, BANNER_SRC_TOP, mid_src, src_h))
+	T.draw_pic_part(ci, tex, Rect2(o + Vector2(full_w - end_w, 0), Vector2(end_w, h)), Rect2(ts.x - BANNER_END, BANNER_SRC_TOP, BANNER_END, src_h))
 
 
 func _ready() -> void:
@@ -61,12 +93,29 @@ func _ready() -> void:
 	_back = add_back_button(_on_back)
 	var banner: String = opts.get("banner", "")
 	if banner != "":
-		# 見出しは 青（赤に しない：まちがいの 色に 見せない）。白い ふだに のせて ぽよんと 出す
+		# 見出しは 青（赤に しない：まちがいの 色に 見せない）。ふだに のせて ぽよんと 出す。
+		# ふだは 絵 talk_banner.png（両はしに ほし。3 分割で 描く：_draw_banner）、無ければ 白い 角丸。字は どちらも
+		# ふだの はしから BANNER_SIDE 内がわ（絵の ほしに かからない）：絵が あっても 無くても 箱は 同じ
 		var bp := PanelContainer.new()
-		bp.add_theme_stylebox_override("panel", T.rounded(Color.WHITE, 30, 5, Color(0.55, 0.78, 0.95)))
+		bp.name = "Banner"
+		var btex := T.art("talk_banner")   # 絵は ここで 持つ（下の draw の ラムダが にぎる）
+		var bsb: StyleBox = T.rounded(Color.WHITE, 30, 5, Color(0.55, 0.78, 0.95))
+		if btex != null:
+			bsb = StyleBoxEmpty.new()
+			bsb.content_margin_top = 12
+			bsb.content_margin_bottom = 12
+			var art := Control.new()   # 絵を 描く 子（字の 下。mipmaps の フィルタは この 子だけ）
+			art.name = "BannerArt"
+			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			art.draw.connect(func(): _draw_banner(art, btex, Rect2(-art.position, bp.size)))
+			bp.add_child(art)
+		bsb.content_margin_left = BANNER_SIDE
+		bsb.content_margin_right = BANNER_SIDE
+		bp.add_theme_stylebox_override("panel", bsb)
 		bp.add_child(T.label(banner, 44, Color(0.25, 0.5, 0.75), HORIZONTAL_ALIGNMENT_CENTER))
 		_box.add_child(bp)
-		bp.size = bp.get_combined_minimum_size() + Vector2(40, 0)
+		bp.size = bp.get_combined_minimum_size()
 		bp.position = Vector2((1180 - bp.size.x) * 0.5, 4)
 		bp.pivot_offset = bp.size * 0.5
 		bp.scale = Vector2(0.7, 0.7)

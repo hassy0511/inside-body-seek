@@ -174,7 +174,7 @@
 | `done_say` | String（任意） | この ミッションが おわった ときの ピコの ひとこと（30 字まで）。無ければ「やったね！「…」クリア！」。**さいごの 非 reach ミッションでは 出ない**（`goal_say` だけが 出る） |
 | `each_say` | Array[String]（任意） | 1 つ すすむ たびの ひとこと（i 番目。30 字まで）。さいごの 1 つは 出ない（`done_say`／`goal_say` に なる）。3 話の「しらべる」で 使う |
 
-**AFTER**：`{"banner": "い（胃）は げんき！", "lines": [LINE, …], "lines_hit": [LINE, …]}`。`banner` は 任意（20 字まで）。`lines` は 1〜3 ページ（**話の さいごの 場面だけ 4 ページまで**：`EpisodeDB.AFTER_LAST_PAGES`。げんいん・その わけ・子どもが した こと 2 つ まで。2 話が 使う）。`lines_hit`（任意。同じ ページ数）は、さいしょの よそうが `hit` だった 子に `lines` の かわりに 出す（3 話：しょうちょうを えらんだ 子に「きみの よそうどおり」と 言う）。
+**AFTER**：`{"banner": "い（胃）は げんき！", "lines": [LINE, …], "lines_hit": [LINE, …]}`。`banner` は 任意（16 字まで：見出しの ふだは 字の 左右に 82 px ずつ 広く、長いと「← もどる」の ボタンに かかる）。`lines` は 1〜3 ページ（**話の さいごの 場面だけ 4 ページまで**：`EpisodeDB.AFTER_LAST_PAGES`。げんいん・その わけ・子どもが した こと 2 つ まで。2 話が 使う）。`lines_hit`（任意。同じ ページ数）は、さいしょの よそうが `hit` だった 子に `lines` の かわりに 出す（3 話：しょうちょうを えらんだ 子に「きみの よそうどおり」と 言う）。
 ページ（LINE）に `"pic": "<場所 id>_<カードの キー>"`（任意。ピコの ページだけ）を 書くと、絵の わくに その ものしりカードの 挿絵（`assets/ui/cards/card_<pic>.png`）と カードの 名前、ピコは わくの 右下に 小さく 出る（`talk.gd`）。げんいんを 明かす ページ（「ピコッと はっけん！」）に 書く：1 話 `mouth_mushiba`、2 話 `stomach_pylori`（1・2 ページ）、3 話 `intestine_akudama`。子どもが した ことに こたえる ページにも、その ものの 挿絵：2 話 3 ページ目 `stomach_wallcell`（おうえんした かべの さいぼう）、3 話 2 ページ目 `intestine_zendama`、3 ページ目 `intestine_villus`。挿絵の ファイルが 無ければ ふだんの ページ。カードが `StageDB` に 無い 名前は `validate()` が 止める。テストは `_check_reveal_pics`。
 
 **KARTE**

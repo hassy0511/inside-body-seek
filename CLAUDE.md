@@ -61,7 +61,7 @@ tools/screenshot.sh "select,consult:ep01+p1,karte:ep02:3+hurt" /tmp/shots/   # �
 ```
 
 - `PROBE RESULT: OK`・`RESULT: OK`・`DASHBOARD: OK` が出ること。`SCRIPT ERROR` が 1 つも出ないこと。
-- 自動操縦は `godot/tests/autopilot.gd`（テストとスクリーンショットで共用）。テストと 撮影は 別の セーブ（`SaveData.use_path()`）を 使うので、手元の `user://save.json` は 変わらない。
+- 自動操縦は `godot/tests/autopilot.gd`（テストとスクリーンショットで共用）。テストと 撮影は 別の セーブ（`SaveData.use_path()`）を 使うので、手元の `user://save.json` は 変わらない。テスト（`smoke.gd`）は はじめに その セーブを まっさらに する：とちゅうで 止めた 走りが のこした `pass_ease` で、つぎの 走りの `_check_ladder` が 落ちた（セーブを 読む しらべを 足す ときは、前の 走りの のこりを あてに しない）。
 - 画面を 変えたら スクリーンショットで 見る（文の はみ出し・重なり。`--touch` も）。テストは 文の きまり・はみ出し・フォーカスの 行き先（本物の 入力）も 見るが、見た目の よしあしは 見ない。
 
 ## よくある落とし穴
@@ -219,6 +219,15 @@ tools/screenshot.sh "select,consult:ep01+p1,karte:ep02:3+hurt" /tmp/shots/   # �
 - ポップアップ（ものしりカード・ずかん・ポーズ・タイトルの たしかめ）の うしろの 幕は `T.popup_dim()`（灰色の かけ算。`CanvasItemMaterial` の BLEND_MODE_MUL）。色を まぜる ColorRect は クリーム色の へやを 茶色く にごらせ、色の ついた かけ算は へやの あざやかさを 半分に した。自分で ColorRect を 作らない。
 - UI の 小さい 絵（ハート・ほし・ミッションと よそうの しるし・ポーズ・錠・リボン・クリップ・はんこ・はなまる。`godot/assets/ui/<名前>.png`）は 絵ごとに 受け口が ある（`docs/art_orders/W4_01_取り込みの結果.md` 12.2 の 表）。どれも「絵が あれば 絵、無ければ 前からの コードの 絵」。TextureRect は `T.icon_rect()`、draw で 描く もの（ハート・ほし）は `T.draw_pic()` で 描いて `T.mark_art()` で しるす。絵は 0.2〜0.6 倍に 縮めるので、描く ノードは `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS`（2D の 既定は 線形だけで、縮めると ぎざぎざ）。受け口を 足したら `smoke.gd` の `_check_ui_art` にも 足す（絵あり・絵なし（`T.art_off`）で 箱が 同じ・絵を ファイルより 大きく 描かない・描いた ものを メタ `ui_drawn` の 書きとめで 見る）。
 - draw の 中で 絵を `load` しない：描いた あと、画面に 出る 前に 絵が 手ばなされて 白い 四角に なる（ほしで 起きた。テストは 書きとめが 絵を にぎるので 見のがす：撮影で 見る）。絵は ノードか 呼ぶ がわが 持つ（`T.stars()` が 持って `T.star_parts()` に わたす）。
+- UI の 順 3 の 絵の 受け口（`docs/art_orders/W4_01_取り込みの結果.md` 15 章）：
+  - タッチ（`touch_controls.gd`）：台・つまみ・おくすり・ダッシュは 絵（こさは `ART_ALPHA`：[ふだん, さわった とき]）。字は 絵の しるし（あわ・二重の 山がた）に かけず、ボタンの 下の ふちの 名札（`_plate()`。四角は `plate_rects()`）。`button_rects()` は 変えない。「いま うてるよ」の あいだ 絵に 黄色を かけない（あわが 緑に くすんだ）：絵を こく して、黄色は 外の わ だけ。台を こく すると 下の 場面が 見えない（テストは 0.5 まで）。
+  - はなしの 見出し（`talk.gd` の `_draw_banner()`）：`talk_banner` を 3 分割（両はし 160 px は たてよこ 同じ 倍率）。絵の y=8 の 行は 描かない（うすい 行に こい 点が まばら：ふだの 上に ぎざぎざ）。ふだの 幅は 字 ＋ 左右 `BANNER_SIDE`（絵の ほしが 字に かからない。絵が 無くても 同じ 幅）。
+  - とおる 遊びの スタンプ（`route_line.gd`）：絵は `stamp_art(kind, tier)` を 呼ぶ がわが 持って `draw_stamp_mark(…, tex)` に わたす。コードの `"saliva"` は ファイルの `drop`（`STAMP_ART_KIND`）。ことばの 箱の 色は `stamp_box_colors()`：絵の 水色を 白へ 大きく よせる（近い 水色だと 絵が 箱に とける）。段 3 の 2 枚は 左を 丸く 直した 写し（`tools/round_cut_edge.py`）：修正版は `stamp_pass_<wave|drop>_3_r2.png` の 名前で 届くので、名前から `_r2` を 取って 置きかえる（`_r2` の ままでは だれも 読まない）。
+  - 地図の 上の スタンプ（`draw_stamp_mark` の rays）は、絵の 外形に そった こい ふち（`RouteLine.stamp_rim()` の 白い 形を `EDGE` の 色で まわりに ずらして 描く。`hop.gd` が 持つ）と、段ごとの 大きさ（`MAP_GROW`）。ふちの ない うすい 水色は 服の 上で とけ、段 2 の 絵は 同じ 倍率だと 段 1 の 8 わりに 見えた。`hop.stamp_outer()` は ふちの 外まで（段で ちがう）：絵を 入れかえたら 段が 上がって 小さく 見えないかを テスト（`_ui_art3_stamps`）と 撮影（`hop:ep02:1+tier<N>`）で 見る。
+  - タッチの てびきの「うつ」の 行（`steer_guide.gd`）は 本物の ボタンの 絵（`touch_button_medicine`）を 小さく 描く。ボタンの 絵を かえたら てびきも 同じ 絵に なる。ボタンを コードの まるで まねた 絵を べつに 作らない（絵に なった ボタンを さして 見えない）。
+  - あとの はなしの 見出し（`banner`）は 16 字まで（`EpisodeDB.MAX`）：ふだは 字 ＋ 左右 82 px で、長いと「← もどる」の ボタンに かかる。
+  - テスト：毎コマ 描きなおす ノード（タッチ・地図の しるし・よみだし）の 書きとめは 2 コマに 2〜3 回ぶん たまる。`draw` の 合図（`_draw` の 前に 出る）で 区切って 1 回ぶんだけ 読む（`smoke.gd` の `_ui_art_drawn1`）。タッチの ボタンを 手で 決める ときは Level の `_process` も 止める（`_touch_buttons` は `_process` が 呼ぶ：`set_physics_process(false)` だけでは 毎コマ もどされる）。しらべを コードの 定数と くらべない（見出しの「y=8 を 描かない」は 定数を こわしても 通った：絵から はかる）。1 つだけ 走らせる：`tools/run_tests.sh --pack=ui_art`（みちの ちずの ふだと しるしの かさなり だけは `--pack=hop_tags`）。
+  - 撮影の しるし：`+noart`（順 3 の 絵 なし）、`+tier<N>`（スタンプの 段。`hop:`・`clear:`・`karte:`・`review:`）、`+tpulse<N>`（おくすりの ふくらみ N ％。てびきの「うつ」の 行も 光らせる）、`+theld`（さわって いる ようす）。
 - ハートの 絵の うしろには 白い 板（`hud.gd` の `HEART_PLATE`。題・ミッションの 札と 同じ 色）。板が 無いと、のこりの ハートの コーラルが 赤い かべ（しょくどう・けっかん）に とけて ふちだけ 見える。
 - カルテの げんいんの はんこ（`karte_sheet.gd` の `_place_stamps`）は、どれも いちばん 長い ひとことの 右の 同じ 列。D・F の 既定の ひとことは 長くて はんこが 字に かかる（テストが その 話で 落ちる）：その タイプを 使う 話は `karte` の `"pattern_msg"` を みじかく する。`mission_dot_done.png` は 納品の 穴を うめた 写し（`tools/fill_enclosed_alpha.py`）：修正版（`_r2`）が 届いたら 置きかえる。
 - わく・ふきだし・ボタンの 絵（9 分割。`godot/assets/ui/<名前>_9.png`）は `T.slice(名前, 前の StyleBoxFlat)` で 使う。絵は 元の 大きさ（2 倍）の まま 置き、`slice_box.gd`（`StyleBox` を 継ぐ）が 0.5 倍で 描く。`StyleBoxTexture` は 角を 絵の 画素の まま 描くので、半分の 写しだと 全画面で 角が ぼける。GDScript で `StyleBoxTexture` を 継いでも 描きかたは 変えられない（`StyleBox` を 継いで `_draw`・`_get_draw_rect`）。絵を 使って いるかは `T.is_slice(sb)` で 見る。高さが 角の 2 倍より 低い 箱には 使わない。9 分割の 絵に mipmaps は 使わない（低い 札で よこの ふちが ぬける）。
